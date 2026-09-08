@@ -573,16 +573,16 @@ fn normalize_entry_components(entry_path: &str, policy: UnsafePathPolicy) -> Res
     // it into a safe-looking one. The record fixes both the error variant
     // and the wording ("unsafe path components"), so callers and tests can
     // match on it.
-    if policy == UnsafePathPolicy::Reject {
-        if let Some(detail) = unsafe_entry_path_reason(entry_path) {
-            return Err(ArchiveError::OperationBlocked {
-                operation: crate::error::ops::EXTRACT.to_string(),
-                reason: format!(
-                    "unsafe path components in entry '{entry_path}': {detail} \
+    if policy == UnsafePathPolicy::Reject
+        && let Some(detail) = unsafe_entry_path_reason(entry_path)
+    {
+        return Err(ArchiveError::OperationBlocked {
+            operation: crate::error::ops::EXTRACT.to_string(),
+            reason: format!(
+                "unsafe path components in entry '{entry_path}': {detail} \
                      (ExtractionLimits::reject_unsafe_paths is set)"
-                ),
-            });
-        }
+            ),
+        });
     }
 
     let normalized = Path::new(entry_path)
@@ -868,10 +868,10 @@ fn archive_internal_path_reason(
             ".." => return Some("must not contain '..' segments"),
             _ => {}
         }
-        if policy == ArchivePathPolicy::Portable {
-            if let Some(reason) = portable_segment_reason(segment, index == 0) {
-                return Some(reason);
-            }
+        if policy == ArchivePathPolicy::Portable
+            && let Some(reason) = portable_segment_reason(segment, index == 0)
+        {
+            return Some(reason);
         }
     }
 
@@ -1665,16 +1665,16 @@ pub(crate) fn verify_crc32_value(
     expected_crc: Option<u32>,
     file_path: &str,
 ) -> Result<()> {
-    if let Some(expected) = expected_crc {
-        if actual != expected {
-            return Err(ArchiveError::Corruption {
-                path: file_path.to_string(),
-                details: format!(
-                    "CRC32 mismatch: expected {:08X}, got {:08X}",
-                    expected, actual
-                ),
-            });
-        }
+    if let Some(expected) = expected_crc
+        && actual != expected
+    {
+        return Err(ArchiveError::Corruption {
+            path: file_path.to_string(),
+            details: format!(
+                "CRC32 mismatch: expected {:08X}, got {:08X}",
+                expected, actual
+            ),
+        });
     }
     Ok(())
 }

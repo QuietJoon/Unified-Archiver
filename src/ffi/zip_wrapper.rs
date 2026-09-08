@@ -451,15 +451,15 @@ impl ZipArchive {
         let found = crate::fs_identity::FileIdentity::from_metadata(&meta);
         // Compare-only: an existing binding is enforced before a single
         // byte of the replacement is parsed.
-        if let Some(&expected) = self.identity.get() {
-            if expected != found {
-                return Err(crate::fs_identity::identity_drift(
-                    expected,
-                    Some(found),
-                    &self.path,
-                    Self::IDENTITY_OP,
-                ));
-            }
+        if let Some(&expected) = self.identity.get()
+            && expected != found
+        {
+            return Err(crate::fs_identity::identity_drift(
+                expected,
+                Some(found),
+                &self.path,
+                Self::IDENTITY_OP,
+            ));
         }
         let zip = RawZipArchive::new(file).map_err(|e| {
             ArchiveError::format(Some(ArchiveFormat::Zip), format!("Invalid ZIP: {}", e))
@@ -638,10 +638,10 @@ impl ZipArchive {
                     // OI-0080-003: `zip.len()` is the count the `zip` crate
                     // already parsed from the central directory; reject before
                     // allocating our `Vec` past the budget.
-                    if let Some(budget) = budget {
-                        if zip.len() > budget {
-                            return Err(crate::security::too_many_entries_parsed(budget));
-                        }
+                    if let Some(budget) = budget
+                        && zip.len() > budget
+                    {
+                        return Err(crate::security::too_many_entries_parsed(budget));
                     }
 
                     let mut entries = Vec::new();
@@ -1140,10 +1140,10 @@ impl ZipArchive {
             let total_bytes: u64 = if progress.is_some() {
                 let mut total = 0u64;
                 for i in 0..zip.len() {
-                    if let Some(sel) = selection {
-                        if !sel.contains(&i) {
-                            continue;
-                        }
+                    if let Some(sel) = selection
+                        && !sel.contains(&i)
+                    {
+                        continue;
                     }
                     // R0080-0062: propagate central-directory read errors
                     // instead of dropping them. A damaged entry that
@@ -1190,10 +1190,10 @@ impl ZipArchive {
                     crate::error::ops::EXTRACT_ALL,
                 )?;
 
-                if let Some(sel) = selection {
-                    if !sel.contains(&i) {
-                        continue;
-                    }
+                if let Some(sel) = selection
+                    && !sel.contains(&i)
+                {
+                    continue;
                 }
 
                 // R0080-0028: classify the entry from raw central-directory

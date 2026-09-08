@@ -1483,10 +1483,9 @@ impl Archive {
         #[cfg(feature = "zip-write")]
         if let (Some(extras), ArchiveBackend::ZipWriter(w)) =
             (zip_extras.as_ref(), &mut new_archive.backend)
+            && !extras.archive_comment.is_empty()
         {
-            if !extras.archive_comment.is_empty() {
-                w.set_archive_comment(&extras.archive_comment)?;
-            }
+            w.set_archive_comment(&extras.archive_comment)?;
         }
 
         // Finalize new archive

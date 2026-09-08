@@ -197,18 +197,18 @@ pub(crate) type PayloadVisitor<'v> =
 /// Shared by the trait-default `extract_to_memory_with_limit` and the
 /// RAR override so the diagnostic keeps one shape.
 fn check_decoded_cap(buf: &[u8], max_bytes: Option<u64>, file_path: &str) -> Result<()> {
-    if let Some(cap) = max_bytes {
-        if buf.len() as u64 > cap {
-            return Err(ArchiveError::OperationBlocked {
-                operation: crate::error::ops::EXTRACT_TO_MEMORY.to_string(),
-                reason: format!(
-                    "Decoded payload for '{}' is {} bytes; exceeds the configured per-entry limit of {} bytes",
-                    file_path,
-                    buf.len(),
-                    cap
-                ),
-            });
-        }
+    if let Some(cap) = max_bytes
+        && buf.len() as u64 > cap
+    {
+        return Err(ArchiveError::OperationBlocked {
+            operation: crate::error::ops::EXTRACT_TO_MEMORY.to_string(),
+            reason: format!(
+                "Decoded payload for '{}' is {} bytes; exceeds the configured per-entry limit of {} bytes",
+                file_path,
+                buf.len(),
+                cap
+            ),
+        });
     }
     Ok(())
 }

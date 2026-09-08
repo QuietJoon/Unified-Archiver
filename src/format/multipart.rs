@@ -838,26 +838,26 @@ fn continuity_defects(set: &VolumeSet) -> Vec<VolumeSetDefect> {
 
     // Leading gap: reported as its own defect so "this set starts in the
     // middle" stays distinguishable from "this set has a hole".
-    if let Some(&first_present) = by_number.keys().next() {
-        if first_present > 1 {
-            defects.push(VolumeSetDefect::FirstVolumeMissing {
-                first_present,
-                expected_first: set.expected_name(1),
-            });
-        }
+    if let Some(&first_present) = by_number.keys().next()
+        && first_present > 1
+    {
+        defects.push(VolumeSetDefect::FirstVolumeMissing {
+            first_present,
+            expected_first: set.expected_name(1),
+        });
     }
 
     // Interior gaps: one defect per contiguous run of absent numbers.
     let mut previous: Option<u32> = None;
     for &number in by_number.keys() {
-        if let Some(prev) = previous {
-            if number > prev + 1 {
-                defects.push(VolumeSetDefect::MissingVolumes {
-                    first: prev + 1,
-                    last: number - 1,
-                    expected_first: set.expected_name(prev + 1),
-                });
-            }
+        if let Some(prev) = previous
+            && number > prev + 1
+        {
+            defects.push(VolumeSetDefect::MissingVolumes {
+                first: prev + 1,
+                last: number - 1,
+                expected_first: set.expected_name(prev + 1),
+            });
         }
         previous = Some(number);
     }

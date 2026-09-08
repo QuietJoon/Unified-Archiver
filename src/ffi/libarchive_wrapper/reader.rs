@@ -763,16 +763,16 @@ unsafe fn copy_data(
                 ));
             }
         };
-        if let Some(cap) = max_bytes {
-            if block_end > cap {
-                return Err(ArchiveError::operation_blocked(
-                    op,
-                    format!(
-                        "Decoded payload for '{}' exceeds the configured per-entry limit of {} bytes",
-                        entry_path, cap
-                    ),
-                ));
-            }
+        if let Some(cap) = max_bytes
+            && block_end > cap
+        {
+            return Err(ArchiveError::operation_blocked(
+                op,
+                format!(
+                    "Decoded payload for '{}' exceeds the configured per-entry limit of {} bytes",
+                    entry_path, cap
+                ),
+            ));
         }
 
         let r = unsafe { archive_write_data_block(aw, buff, size, offset) };
@@ -797,12 +797,11 @@ unsafe fn copy_data(
         // R0080-0015: poll the (rate-limited) cancellation hook after
         // each committed block so a `Break` vote aborts the copy with
         // the typed Cancelled error instead of running to the entry end.
-        if let Some(cb) = cancel.as_mut() {
-            if rate_limiter.should_call() {
-                if let std::ops::ControlFlow::Break(()) = cb(total) {
-                    return Err(ArchiveError::Cancelled { operation: op });
-                }
-            }
+        if let Some(cb) = cancel.as_mut()
+            && rate_limiter.should_call()
+            && let std::ops::ControlFlow::Break(()) = cb(total)
+        {
+            return Err(ArchiveError::Cancelled { operation: op });
         }
     }
 
@@ -810,16 +809,16 @@ unsafe fn copy_data(
     // authoritative declared size produced a truncated file. Compare the
     // logical extent (sparse-aware) with the declared size and surface a
     // corruption error naming the entry, declared, and decoded counts.
-    if let Some(expected) = expected_size {
-        if logical_end != expected {
-            return Err(ArchiveError::corruption(
-                entry_path.to_string(),
-                format!(
-                    "Declared size {} bytes but decoded {} bytes",
-                    expected, logical_end
-                ),
-            ));
-        }
+    if let Some(expected) = expected_size
+        && logical_end != expected
+    {
+        return Err(ArchiveError::corruption(
+            entry_path.to_string(),
+            format!(
+                "Declared size {} bytes but decoded {} bytes",
+                expected, logical_end
+            ),
+        ));
     }
 
     Ok(total)
@@ -1433,10 +1432,10 @@ impl LibarchiveArchive {
                     // hold `budget` entries and another header has parsed, stop
                     // before reading/skipping the rest so libarchive never
                     // processes past the budget-th record.
-                    if let Some(budget) = budget {
-                        if entries.len() >= budget {
-                            return Err(crate::security::too_many_entries_parsed(budget));
-                        }
+                    if let Some(budget) = budget
+                        && entries.len() >= budget
+                    {
+                        return Err(crate::security::too_many_entries_parsed(budget));
                     }
 
                     // Raw format (standalone .gz/.bz2/.xz) returns "data" as the
@@ -1688,11 +1687,11 @@ impl LibarchiveArchive {
                     }
                 }
 
-                if let Some(sel) = selection {
-                    if !sel.contains(&current_idx) {
-                        checked_data_skip(archive)?;
-                        continue;
-                    }
+                if let Some(sel) = selection
+                    && !sel.contains(&current_idx)
+                {
+                    checked_data_skip(archive)?;
+                    continue;
                 }
 
                 // Skip symlinks and hard links for security (FR-022)
@@ -1948,17 +1947,17 @@ impl LibarchiveArchive {
                 // streams). This cumulative counter feeds the optional
                 // `max_total_size` budget below.
                 bytes_processed = bytes_processed.saturating_add(actual_bytes);
-                if let Some(total_cap) = max_total_size {
-                    if bytes_processed > total_cap {
-                        cleanup_staging(&staged_path);
-                        return Err(ArchiveError::operation_blocked(
-                            crate::error::ops::EXTRACT_ALL,
-                            format!(
-                                "Cumulative decoded payload exceeded the configured archive total of {} bytes after entry '{}'",
-                                total_cap, entry_archive_path
-                            ),
-                        ));
-                    }
+                if let Some(total_cap) = max_total_size
+                    && bytes_processed > total_cap
+                {
+                    cleanup_staging(&staged_path);
+                    return Err(ArchiveError::operation_blocked(
+                        crate::error::ops::EXTRACT_ALL,
+                        format!(
+                            "Cumulative decoded payload exceeded the configured archive total of {} bytes after entry '{}'",
+                            total_cap, entry_archive_path
+                        ),
+                    ));
                 }
 
                 // R0080-0065: advance the progress numerator only for
@@ -1983,17 +1982,17 @@ impl LibarchiveArchive {
                 // through the atomic noclobber primitive so the
                 // pre-check race window cannot clobber a file that
                 // appeared mid-extract (R0079-0016).
-                if let Some(stage) = staged_path.as_ref() {
-                    if let Err(e) = install_staged_file(
+                if let Some(stage) = staged_path.as_ref()
+                    && let Err(e) = install_staged_file(
                         stage.as_path(),
                         resolved.as_path(),
                         overwrite,
                         crate::error::ops::EXTRACT_ALL,
                         &entry_archive_path,
-                    ) {
-                        cleanup_staging(&staged_path);
-                        return Err(e);
-                    }
+                    )
+                {
+                    cleanup_staging(&staged_path);
+                    return Err(e);
                 }
             }
 
@@ -2401,13 +2400,13 @@ impl LibarchiveArchive {
                 };
 
                 let mut buffer = Vec::new();
-                if let Some(size) = size_usize {
-                    if buffer.try_reserve(size).is_err() {
-                        return Err(ArchiveError::operation_blocked(
-                            crate::error::ops::EXTRACT_TO_MEMORY,
-                            format!("Failed to allocate {} bytes", size),
-                        ));
-                    }
+                if let Some(size) = size_usize
+                    && buffer.try_reserve(size).is_err()
+                {
+                    return Err(ArchiveError::operation_blocked(
+                        crate::error::ops::EXTRACT_TO_MEMORY,
+                        format!("Failed to allocate {} bytes", size),
+                    ));
                 }
 
                 let mut buff: *const c_void = std::ptr::null();
@@ -2575,17 +2574,17 @@ impl LibarchiveArchive {
                 // are accepted at whatever EOF the decoder
                 // delivers — that is the contract for raw
                 // gzip/bzip2/xz inputs.
-                if let Some(declared) = size_usize {
-                    if buffer.len() < declared {
-                        return Err(ArchiveError::corruption(
-                            file_path.to_string(),
-                            format!(
-                                "extract_to_memory: backend returned {} bytes, expected {}",
-                                buffer.len(),
-                                declared
-                            ),
-                        ));
-                    }
+                if let Some(declared) = size_usize
+                    && buffer.len() < declared
+                {
+                    return Err(ArchiveError::corruption(
+                        file_path.to_string(),
+                        format!(
+                            "extract_to_memory: backend returned {} bytes, expected {}",
+                            buffer.len(),
+                            declared
+                        ),
+                    ));
                 }
 
                 return Ok(buffer);
@@ -2978,12 +2977,11 @@ impl LibarchiveArchive {
                 // (or past) the entry's authoritative declared size did
                 // not reproduce the payload, even though no checksum
                 // fired. Unknown-size entries skip the check.
-                if !failed {
-                    if let Some(declared) = declared_size {
-                        if logical_end != declared {
-                            failed = true;
-                        }
-                    }
+                if !failed
+                    && let Some(declared) = declared_size
+                    && logical_end != declared
+                {
+                    failed = true;
                 }
 
                 if failed {

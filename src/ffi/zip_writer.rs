@@ -497,10 +497,10 @@ impl ZipWriter {
         let expected_len = metadata.len();
         self.with_writer("add_file_from_path", |writer, path, options, notify| {
             let mut file_options = options.large_file(needs_zip64(Some(expected_len)));
-            if let Ok(mtime) = metadata.modified() {
-                if let Some(dt) = super::common::system_time_to_zip_datetime(mtime) {
-                    file_options = file_options.last_modified_time(dt);
-                }
+            if let Ok(mtime) = metadata.modified()
+                && let Some(dt) = super::common::system_time_to_zip_datetime(mtime)
+            {
+                file_options = file_options.last_modified_time(dt);
             }
             #[cfg(unix)]
             {
@@ -555,10 +555,10 @@ impl ZipWriter {
         self.with_writer("add_directory_entry", |writer, _path, options, notify| {
             let dir_path = super::common::ensure_trailing_slash(archive_path);
             let mut dir_options = options;
-            if let Some(mtime) = mtime {
-                if let Some(dt) = super::common::system_time_to_zip_datetime(mtime) {
-                    dir_options = dir_options.last_modified_time(dt);
-                }
+            if let Some(mtime) = mtime
+                && let Some(dt) = super::common::system_time_to_zip_datetime(mtime)
+            {
+                dir_options = dir_options.last_modified_time(dt);
             }
             #[cfg(unix)]
             if let Some(mode) = mode {
@@ -755,10 +755,10 @@ fn apply_metadata_to_full_options(
     options: &mut FullFileOptions<'static>,
     metadata: &crate::entry::ArchiveEntry,
 ) -> Result<()> {
-    if let Some(mtime) = metadata.modified {
-        if let Some(dt) = super::common::system_time_to_zip_datetime(mtime) {
-            *options = std::mem::take(options).last_modified_time(dt);
-        }
+    if let Some(mtime) = metadata.modified
+        && let Some(dt) = super::common::system_time_to_zip_datetime(mtime)
+    {
+        *options = std::mem::take(options).last_modified_time(dt);
     }
     #[cfg(unix)]
     if let Some(perm) = metadata.permissions {

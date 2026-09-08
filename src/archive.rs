@@ -2562,22 +2562,22 @@ impl Archive {
         // A failed `stat` is `Io { operation: "stat", .. }`, not a swap
         // report — the crate does not know anything was replaced.
         let found = crate::fs_identity::FileIdentity::stat(path)?;
-        if let Some(expected) = self.bound_file_identity() {
-            if found != expected {
-                // The caller's own op, threaded from the six ratio-gate
-                // call sites. A fixed label was tried first and was
-                // wrong: this gate runs *before* the backend re-opens,
-                // so its label wins the race, and a fixed one silently
-                // downgraded refusals that used to name `extract_file`
-                // or `extract_to_memory` precisely. Two 7z tests caught
-                // it — see the note on `Archive::payload_size_for_ratio`.
-                return Err(crate::fs_identity::identity_drift(
-                    expected,
-                    Some(found),
-                    path,
-                    op,
-                ));
-            }
+        if let Some(expected) = self.bound_file_identity()
+            && found != expected
+        {
+            // The caller's own op, threaded from the six ratio-gate
+            // call sites. A fixed label was tried first and was
+            // wrong: this gate runs *before* the backend re-opens,
+            // so its label wins the race, and a fixed one silently
+            // downgraded refusals that used to name `extract_file`
+            // or `extract_to_memory` precisely. Two 7z tests caught
+            // it — see the note on `Archive::payload_size_for_ratio`.
+            return Err(crate::fs_identity::identity_drift(
+                expected,
+                Some(found),
+                path,
+                op,
+            ));
         }
         match &self._backing_tempfile {
             Some(PayloadSource::InPlace { offset }) => Ok(found.len.saturating_sub(*offset)),
@@ -2607,20 +2607,20 @@ impl Archive {
             ));
         }
         #[cfg(feature = "modify")]
-        if self.mode == ArchiveMode::Modify {
-            if let Some(modifications) = self.modifications.as_ref() {
-                let pending = modifications.added.len()
-                    + modifications.removed.len()
-                    + modifications.added_directories.len();
-                if pending > 0 {
-                    return Err(ArchiveError::operation_blocked(
-                        crate::error::ops::FINISH,
-                        format!(
-                            "{} pending modify operation(s); call commit_changes() to apply or clear_operations() to discard before close()/finish()",
-                            pending
-                        ),
-                    ));
-                }
+        if self.mode == ArchiveMode::Modify
+            && let Some(modifications) = self.modifications.as_ref()
+        {
+            let pending = modifications.added.len()
+                + modifications.removed.len()
+                + modifications.added_directories.len();
+            if pending > 0 {
+                return Err(ArchiveError::operation_blocked(
+                    crate::error::ops::FINISH,
+                    format!(
+                        "{} pending modify operation(s); call commit_changes() to apply or clear_operations() to discard before close()/finish()",
+                        pending
+                    ),
+                ));
             }
         }
         if self.mode == ArchiveMode::Write {

@@ -327,23 +327,22 @@ impl UnrarArchive {
             // snapshot a safety gate already ruled on, and there the
             // appended archive is exactly what must be refused.
             #[cfg(unix)]
-            if let Some(expected) = identity {
-                if crate::fs_identity::FileIdentity::capture(&path_buf).map(|found| found.inode)
+            if let Some(expected) = identity
+                && crate::fs_identity::FileIdentity::capture(&path_buf).map(|found| found.inode)
                     != Some(expected.inode)
-                {
-                    // The handle was bound to whatever the open saw; close it
-                    // before surfacing the swap. We already hold the lock, so
-                    // the raw close is correctly serialized (re-acquiring would
-                    // trip the re-entrancy sentinel).
-                    RARCloseArchive(handle);
-                    return Err(ArchiveError::operation_blocked(
-                        "open",
-                        format!(
-                            "archive path {} identity changed during open; refusing to bind a handle whose recorded identity may not match the opened bytes",
-                            path_buf.display()
-                        ),
-                    ));
-                }
+            {
+                // The handle was bound to whatever the open saw; close it
+                // before surfacing the swap. We already hold the lock, so
+                // the raw close is correctly serialized (re-acquiring would
+                // trip the re-entrancy sentinel).
+                RARCloseArchive(handle);
+                return Err(ArchiveError::operation_blocked(
+                    "open",
+                    format!(
+                        "archive path {} identity changed during open; refusing to bind a handle whose recorded identity may not match the opened bytes",
+                        path_buf.display()
+                    ),
+                ));
             }
 
             // Every walk on this handle from here on can answer a volume
@@ -563,17 +562,17 @@ impl UnrarArchive {
         // reader added to this type.
         fresh.payload_offset = self.payload_offset;
 
-        if let Some(expected) = self.identity {
-            if fresh.identity != Some(expected) {
-                // `fresh` is dropped on the way out, which closes its
-                // native handle (see the `Drop` impl).
-                return Err(crate::fs_identity::identity_drift(
-                    expected,
-                    fresh.identity,
-                    &self.path,
-                    op,
-                ));
-            }
+        if let Some(expected) = self.identity
+            && fresh.identity != Some(expected)
+        {
+            // `fresh` is dropped on the way out, which closes its
+            // native handle (see the `Drop` impl).
+            return Err(crate::fs_identity::identity_drift(
+                expected,
+                fresh.identity,
+                &self.path,
+                op,
+            ));
         }
 
         Ok(fresh)
@@ -671,10 +670,10 @@ impl UnrarArchive {
             // alone would let an archive of a million `SPLITBEFORE` headers
             // walk forever under any budget.
             headers_seen += 1;
-            if let Some(budget) = budget {
-                if entries.len() >= budget || headers_seen > budget.saturating_add(1) {
-                    return Err(crate::security::too_many_entries_parsed(budget));
-                }
+            if let Some(budget) = budget
+                && (entries.len() >= budget || headers_seen > budget.saturating_add(1))
+            {
+                return Err(crate::security::too_many_entries_parsed(budget));
             }
 
             // 3b4d15: a split file is stored once per volume, each part
@@ -683,27 +682,27 @@ impl UnrarArchive {
             // one path, which triples a content total and makes every
             // extraction guard reject the archive. UnRAR already says which
             // headers are continuations; the listing just has to honour it.
-            if flags & RHDF_SPLITBEFORE != 0 {
-                if let Some(prev) = entries.last_mut() {
-                    // Packed bytes accumulate across parts; unpacked size is
-                    // the same full-file value in every part, so it is kept
-                    // from the first rather than summed.
-                    prev.compressed_size = match (prev.compressed_size, entry.compressed_size) {
-                        (Some(a), Some(b)) => Some(a.saturating_add(b)),
-                        (a, b) => a.or(b),
-                    };
-                    // Each part carries a CRC over its own chunk, not over the
-                    // file. Surfacing one of them as the entry's CRC would be a
-                    // checksum that verifies nothing, so the coalesced entry
-                    // reports none — `None` already means "not available here".
-                    prev.crc32 = None;
-                    self.skip_entry()?;
-                    continue;
-                }
-                // A continuation with nothing before it: the caller opened a
-                // middle volume directly. There is no predecessor to fold
-                // into, so it stands alone.
+            if flags & RHDF_SPLITBEFORE != 0
+                && let Some(prev) = entries.last_mut()
+            {
+                // Packed bytes accumulate across parts; unpacked size is
+                // the same full-file value in every part, so it is kept
+                // from the first rather than summed.
+                prev.compressed_size = match (prev.compressed_size, entry.compressed_size) {
+                    (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                    (a, b) => a.or(b),
+                };
+                // Each part carries a CRC over its own chunk, not over the
+                // file. Surfacing one of them as the entry's CRC would be a
+                // checksum that verifies nothing, so the coalesced entry
+                // reports none — `None` already means "not available here".
+                prev.crc32 = None;
+                self.skip_entry()?;
+                continue;
             }
+            // A continuation with nothing before it: the caller opened a
+            // middle volume directly. There is no predecessor to fold
+            // into, so it stands alone.
 
             entry.id = index;
             entries.push(entry);
@@ -1047,11 +1046,11 @@ impl UnrarArchive {
                 None => return Err(listing_drift_extra(current_idx, listing.len())),
             }
 
-            if let Some(sel) = selection {
-                if !sel.contains(&current_idx) {
-                    fresh.skip_entry()?;
-                    continue;
-                }
+            if let Some(sel) = selection
+                && !sel.contains(&current_idx)
+            {
+                fresh.skip_entry()?;
+                continue;
             }
 
             // Skip symlinks and hardlinks for security
@@ -1301,18 +1300,17 @@ impl UnrarArchive {
                     // `total_remaining` would have the pre-check judge
                     // against the combined budget, which is the correct
                     // conservative reading.
-                    if let Some(c) = ctx.as_deref() {
-                        if let (Some(cap), Some(declared)) = (c.entry_cap, entry.size) {
-                            if declared > cap {
-                                return Err(ArchiveError::OperationBlocked {
-                                    operation: op.to_string(),
-                                    reason: format!(
-                                        "Entry '{}' declares {} bytes; exceeds the configured per-entry limit of {} bytes",
-                                        validated_path, declared, cap
-                                    ),
-                                });
-                            }
-                        }
+                    if let Some(c) = ctx.as_deref()
+                        && let (Some(cap), Some(declared)) = (c.entry_cap, entry.size)
+                        && declared > cap
+                    {
+                        return Err(ArchiveError::OperationBlocked {
+                            operation: op.to_string(),
+                            reason: format!(
+                                "Entry '{}' declares {} bytes; exceeds the configured per-entry limit of {} bytes",
+                                validated_path, declared, cap
+                            ),
+                        });
                     }
 
                     // Sanitize the validated listing path to prevent
@@ -1474,17 +1472,17 @@ impl UnrarArchive {
         // allocating. The facade precheck uses metadata; if the decoder
         // wrote more bytes than promised, we stop here instead of
         // committing the over-sized payload.
-        if let Some(cap) = max_bytes {
-            if len > cap {
-                return Err(ArchiveError::operation_blocked(
-                    // R5 (ti-581bcda4): caller's operation label.
-                    op,
-                    format!(
-                        "File '{}' decoded to {} bytes; exceeds the configured per-entry limit of {} bytes",
-                        file_path, len, cap
-                    ),
-                ));
-            }
+        if let Some(cap) = max_bytes
+            && len > cap
+        {
+            return Err(ArchiveError::operation_blocked(
+                // R5 (ti-581bcda4): caller's operation label.
+                op,
+                format!(
+                    "File '{}' decoded to {} bytes; exceeds the configured per-entry limit of {} bytes",
+                    file_path, len, cap
+                ),
+            ));
         }
 
         // R1 (DCR-006 Amendment 4): hold the staged payload to the
@@ -2290,26 +2288,23 @@ impl<'a> UnrarExtractContext<'a> {
     /// [`crate::ffi::common::check_extraction_cancelled`] but shares this
     /// context's rate limiter with the in-callback poll.
     fn poll_between_entries(&mut self) -> Result<()> {
-        if let Some(cb) = self.progress.as_mut() {
-            if self.rate_limiter.should_call() {
-                if let std::ops::ControlFlow::Break(()) =
-                    cb.on_progress(self.bytes_before, Some(self.total_bytes))
-                {
-                    return Err(ArchiveError::Cancelled { operation: self.op });
-                }
-            }
+        if let Some(cb) = self.progress.as_mut()
+            && self.rate_limiter.should_call()
+            && let std::ops::ControlFlow::Break(()) =
+                cb.on_progress(self.bytes_before, Some(self.total_bytes))
+        {
+            return Err(ArchiveError::Cancelled { operation: self.op });
         }
         Ok(())
     }
 
     /// Unconditional final 100% callback (R0070-0038 parity).
     fn poll_final(&mut self) -> Result<()> {
-        if let Some(cb) = self.progress.as_mut() {
-            if let std::ops::ControlFlow::Break(()) =
+        if let Some(cb) = self.progress.as_mut()
+            && let std::ops::ControlFlow::Break(()) =
                 cb.on_progress(self.total_bytes, Some(self.total_bytes))
-            {
-                return Err(ArchiveError::Cancelled { operation: self.op });
-            }
+        {
+            return Err(ArchiveError::Cancelled { operation: self.op });
         }
         Ok(())
     }
@@ -2321,44 +2316,45 @@ impl<'a> UnrarExtractContext<'a> {
     fn on_process_data(&mut self, data: *const u8, block: u64) -> c_int {
         self.entry_decoded = self.entry_decoded.saturating_add(block);
 
-        if let Some(cap) = self.entry_cap {
-            if self.entry_decoded > cap {
-                self.abort = Some(UnrarAbort::CapExceeded);
-                return -1;
-            }
+        if let Some(cap) = self.entry_cap
+            && self.entry_decoded > cap
+        {
+            self.abort = Some(UnrarAbort::CapExceeded);
+            return -1;
         }
 
         // DEF-004: feed the sink before the progress poll, so a cancellation
         // cannot swallow bytes the caller has already been promised.
-        if let Some(sink) = self.sink.as_mut() {
-            if !data.is_null() && block > 0 {
-                // SAFETY: the SDK passes a pointer to `block` bytes of decoded
-                // output that stay valid for the duration of this callback, and
-                // the slice never escapes it. A saturating cast is used rather
-                // than an unwrap so a hostile length can never panic inside a C
-                // callback.
-                let len = usize::try_from(block).unwrap_or(usize::MAX);
-                let chunk = unsafe { std::slice::from_raw_parts(data, len) };
-                if let Err(e) = sink(chunk) {
-                    self.sink_error = Some(e);
-                    self.abort = Some(UnrarAbort::CallbackError);
-                    return -1;
-                }
+        if let Some(sink) = self.sink.as_mut()
+            && !data.is_null()
+            && block > 0
+        {
+            // SAFETY: the SDK passes a pointer to `block` bytes of decoded
+            // output that stay valid for the duration of this callback, and
+            // the slice never escapes it. A saturating cast is used rather
+            // than an unwrap so a hostile length can never panic inside a C
+            // callback.
+            let len = usize::try_from(block).unwrap_or(usize::MAX);
+            let chunk = unsafe { std::slice::from_raw_parts(data, len) };
+            if let Err(e) = sink(chunk) {
+                self.sink_error = Some(e);
+                self.abort = Some(UnrarAbort::CallbackError);
+                return -1;
             }
         }
 
-        if let Some(cb) = self.progress.as_mut() {
-            if self.rate_limiter.should_call() {
-                let processed = self
-                    .bytes_before
-                    .saturating_add(self.entry_decoded)
-                    .min(self.total_bytes);
-                if let std::ops::ControlFlow::Break(()) =
-                    cb.on_progress(processed, Some(self.total_bytes))
-                {
-                    self.abort = Some(UnrarAbort::Cancelled);
-                    return -1;
-                }
+        if let Some(cb) = self.progress.as_mut()
+            && self.rate_limiter.should_call()
+        {
+            let processed = self
+                .bytes_before
+                .saturating_add(self.entry_decoded)
+                .min(self.total_bytes);
+            if let std::ops::ControlFlow::Break(()) =
+                cb.on_progress(processed, Some(self.total_bytes))
+            {
+                self.abort = Some(UnrarAbort::Cancelled);
+                return -1;
             }
         }
         1
@@ -2452,16 +2448,16 @@ fn check_staged_length(
     staged_len: u64,
     declared: Option<u64>,
 ) -> Result<()> {
-    if let Some(declared) = declared {
-        if staged_len != declared {
-            return Err(ArchiveError::corruption(
-                file_path,
-                format!(
-                    "{}: staged payload is {} bytes, listing declares {}",
-                    op, staged_len, declared
-                ),
-            ));
-        }
+    if let Some(declared) = declared
+        && staged_len != declared
+    {
+        return Err(ArchiveError::corruption(
+            file_path,
+            format!(
+                "{}: staged payload is {} bytes, listing declares {}",
+                op, staged_len, declared
+            ),
+        ));
     }
     Ok(())
 }
@@ -2785,10 +2781,10 @@ fn unrar_extract_atomic(
         // If the callback aborted for a known reason, surface that
         // (cancellation / cap violation) instead of UnRAR's generic
         // user-break code.
-        if let Some(ctx) = ctx {
-            if let Some(err) = ctx.take_abort_error(archive_path) {
-                return Err(err);
-            }
+        if let Some(ctx) = ctx
+            && let Some(err) = ctx.take_abort_error(archive_path)
+        {
+            return Err(err);
         }
         return Err(map_unrar_error(result, archive_path));
     }

@@ -2,7 +2,8 @@
 name = "unified-archive"
 version = "0.4.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.93"  # raised 2026-09-09 (R0002-0013): sevenz-rust2 0.21+ requires it, and
+                       # the 1.85 declaration was already a promise the source could not keep
 authors = ["YongJoon Joe <developer@yongjoon.net>"]
 license = "MIT"
 description = "Unified archive library for Rust — read and extract ZIP/7z/RAR/TAR (gz/bz2/xz/zst/lz4/lzma)/ISO and standalone .gz/.bz2/.xz/.zst/.lz4/.lzma; create ZIP/7z/TAR (gz/bz2/xz/zst/lz4/lzma) and modify ZIP/7z. RAR is read-only via the main facade (creation requires the optional external-rar-create feature on Windows)."
@@ -15,7 +16,7 @@ once_cell = "1.20"
 crc32fast = "1.4"
 secstr = "0.5"
 walkdir = "2.4"
-sevenz-rust2 = { version = "0.19", optional = true }  # Native Rust 7z backend with CRC32 metadata access (maintained fork); gated by the `sevenzip` feature
+sevenz-rust2 = { version = "0.22", optional = true }  # Native Rust 7z backend with CRC32 metadata access (maintained fork); gated by the `sevenzip` feature
 zip = { version = "2.2", default-features = false, features = ["deflate"] }  # Native Rust ZIP backend — sole reader/extractor + creator for all ZIP; AES read is the `zip-crypto` feature
 tempfile = "3.0"  # Atomic write helper backing AtomicOutputFile and modification temp paths
 fs4 = "1"  # Advisory file locking for Modify mode (MADR-0009, MADR-0016); maintained fs2 successor

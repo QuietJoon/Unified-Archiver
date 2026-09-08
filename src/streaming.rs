@@ -547,12 +547,12 @@ impl<R: Read> Read for HardCapReader<R> {
             // `want >= 1` here (non-empty `buf`, `seen < cap`), so an
             // inner `Ok(0)` is a genuine end of stream — not the
             // "nothing was asked for" case.
-            if let Some(expected) = self.expected {
-                if self.seen < expected {
-                    // R3 (ti-4ba1ff1a): latch, same as the overrun arm.
-                    self.violation = Some(CapViolation::Truncated);
-                    return Err(self.truncation_error());
-                }
+            if let Some(expected) = self.expected
+                && self.seen < expected
+            {
+                // R3 (ti-4ba1ff1a): latch, same as the overrun arm.
+                self.violation = Some(CapViolation::Truncated);
+                return Err(self.truncation_error());
             }
             return Ok(0);
         }

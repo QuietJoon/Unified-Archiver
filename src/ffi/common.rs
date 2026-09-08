@@ -504,7 +504,7 @@ pub(crate) fn ymd_hms_to_system_time(
         return None;
     }
 
-    let is_leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let is_leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
 
     // Reject impossible calendar dates (e.g., April 31, Feb 30, non-leap Feb 29).
     const DAYS_IN_MONTH: [u64; 13] = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -737,16 +737,16 @@ pub(crate) fn read_entry_to_memory_capped<R: Read + ?Sized>(
     expected_crc: Option<u32>,
     require_exact: bool,
 ) -> Result<Vec<u8>> {
-    if let Some(cap) = max_bytes {
-        if declared_size > cap {
-            return Err(ArchiveError::OperationBlocked {
-                operation: op.to_string(),
-                reason: format!(
-                    "Entry '{}' declares {} bytes; exceeds the configured per-entry limit of {} bytes",
-                    entry_path, declared_size, cap
-                ),
-            });
-        }
+    if let Some(cap) = max_bytes
+        && declared_size > cap
+    {
+        return Err(ArchiveError::OperationBlocked {
+            operation: op.to_string(),
+            reason: format!(
+                "Entry '{}' declares {} bytes; exceeds the configured per-entry limit of {} bytes",
+                entry_path, declared_size, cap
+            ),
+        });
     }
     read_entry_to_memory_bounded(
         reader,
@@ -826,10 +826,10 @@ pub(crate) fn check_extraction_cancelled(
     total_bytes: u64,
     operation: &'static str,
 ) -> Result<()> {
-    if let Some(cb) = progress.as_mut() {
-        if let ControlFlow::Break(()) = cb.on_progress(bytes_processed, Some(total_bytes)) {
-            return Err(ArchiveError::Cancelled { operation });
-        }
+    if let Some(cb) = progress.as_mut()
+        && let ControlFlow::Break(()) = cb.on_progress(bytes_processed, Some(total_bytes))
+    {
+        return Err(ArchiveError::Cancelled { operation });
     }
     Ok(())
 }
@@ -1163,12 +1163,12 @@ pub(crate) fn notify_creation_progress(
     additional: u64,
 ) -> Result<()> {
     *bytes_written = bytes_written.saturating_add(additional);
-    if let Some(cb) = progress.as_mut() {
-        if let ControlFlow::Break(()) = cb.on_progress(*bytes_written, None) {
-            return Err(ArchiveError::Cancelled {
-                operation: crate::error::ops::CREATE,
-            });
-        }
+    if let Some(cb) = progress.as_mut()
+        && let ControlFlow::Break(()) = cb.on_progress(*bytes_written, None)
+    {
+        return Err(ArchiveError::Cancelled {
+            operation: crate::error::ops::CREATE,
+        });
     }
     Ok(())
 }
@@ -1330,19 +1330,19 @@ pub(crate) fn copy_with_optional_crc_bounded<R: Read + ?Sized, W: Write>(
         if n == 0 {
             break;
         }
-        if let Some(c) = cap {
-            if total.saturating_add(n as u64) > c {
-                // Surface the originating public operation
-                // (`extract_all`, `extract_file`, …) instead of the
-                // generic `extract` so downstream callers can match on
-                // the caller-side method name.
-                return Err(ArchiveError::operation_blocked(
-                    op,
-                    format!(
-                        "Decoded payload for '{entry_path}' exceeds the configured per-entry limit of {c} bytes",
-                    ),
-                ));
-            }
+        if let Some(c) = cap
+            && total.saturating_add(n as u64) > c
+        {
+            // Surface the originating public operation
+            // (`extract_all`, `extract_file`, …) instead of the
+            // generic `extract` so downstream callers can match on
+            // the caller-side method name.
+            return Err(ArchiveError::operation_blocked(
+                op,
+                format!(
+                    "Decoded payload for '{entry_path}' exceeds the configured per-entry limit of {c} bytes",
+                ),
+            ));
         }
         writer
             .write_all(&buffer[..n])
@@ -1354,10 +1354,10 @@ pub(crate) fn copy_with_optional_crc_bounded<R: Read + ?Sized, W: Write>(
         // guards its own addition, but the unbounded (`cap == None`)
         // branch reaches this site without one.
         total = total.saturating_add(n as u64);
-        if let Some(cb) = on_chunk.as_mut() {
-            if let std::ops::ControlFlow::Break(()) = cb(total) {
-                return Err(ArchiveError::Cancelled { operation: op });
-            }
+        if let Some(cb) = on_chunk.as_mut()
+            && let std::ops::ControlFlow::Break(()) = cb(total)
+        {
+            return Err(ArchiveError::Cancelled { operation: op });
         }
     }
 
@@ -1367,16 +1367,16 @@ pub(crate) fn copy_with_optional_crc_bounded<R: Read + ?Sized, W: Write>(
     // would otherwise commit truncated output silently. Kept as a
     // nested `if` rather than a let-chain to stay within the crate's
     // 1.85 MSRV.
-    if let CopyByteBudget::Exact(expected) = budget {
-        if total != expected {
-            return Err(ArchiveError::corruption(
-                entry_path.to_string(),
-                format!(
-                    "Decoder produced {} bytes for '{}'; archive metadata declared {} bytes",
-                    total, entry_path, expected
-                ),
-            ));
-        }
+    if let CopyByteBudget::Exact(expected) = budget
+        && total != expected
+    {
+        return Err(ArchiveError::corruption(
+            entry_path.to_string(),
+            format!(
+                "Decoder produced {} bytes for '{}'; archive metadata declared {} bytes",
+                total, entry_path, expected
+            ),
+        ));
     }
 
     if let Some(h) = hasher {

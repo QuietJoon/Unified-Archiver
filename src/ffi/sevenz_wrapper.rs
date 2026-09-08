@@ -371,7 +371,7 @@ impl SevenZArchive {
         let total_len = chain.total_len();
         let window = PayloadWindow::from_sized(chain, self.payload_offset, total_len)
             .map_err(|e| ArchiveError::io("open payload window", self.path.clone(), e))?;
-        let reader = ArchiveReader::new(window, password).map_err(|e| {
+        let mut reader = ArchiveReader::new(window, password).map_err(|e| {
             let msg = e.to_string();
             // R0075-0027: phrase-based classifier so an archive whose
             // generic error text incidentally mentions "password" /
@@ -388,6 +388,18 @@ impl SevenZArchive {
                 )
             }
         })?;
+
+        // R0002-0009: LZMA2's dictionary — the sliding history window the
+        // decoder must allocate up front — comes from the archive header, and
+        // upstream multiplies that reservation by its thread count (the LZMA2
+        // arm of `add_decoder` is the only place `threads` is consulted). A
+        // few-hundred-byte hostile .7z therefore reserves the declared window
+        // once per worker, which no output-size cap can prevent: those caps
+        // count bytes produced, and this allocation happens before the first
+        // byte comes out. Clamping to one worker removes the multiplication
+        // and the per-worker whole-block decode buffer. It does not bound the
+        // declared window itself — that ceiling is deliberately not built here.
+        reader.set_thread_count(1);
         // Close the bracket: a replacement that landed between the stat
         // above and the open just now is caught here, before the caller
         // ever sees the reader.
@@ -837,10 +849,10 @@ impl SevenZArchive {
         // OI-0080-003: `archive.files` is the TOC sevenz-rust2 already parsed
         // on reader construction; reject before allocating our `Vec` past the
         // budget (see trait rustdoc for the residual).
-        if let Some(budget) = budget {
-            if archive.files.len() > budget {
-                return Err(crate::security::too_many_entries_parsed(budget));
-            }
+        if let Some(budget) = budget
+            && archive.files.len() > budget
+        {
+            return Err(crate::security::too_many_entries_parsed(budget));
         }
 
         let encrypted_files = self.encrypted_file_flags(archive)?;
@@ -1080,11 +1092,10 @@ impl SevenZArchive {
                 }
             }
 
-            if let Some(sel) = selection {
-                if !sel.contains(&current_idx) {
+            if let Some(sel) = selection
+                && !sel.contains(&current_idx) {
                     return Ok(true);
                 }
-            }
 
             // R0075-0053 / R0075-0052: classify and skip link entries
             // *before* sanitising the destination path so a symlink
