@@ -613,15 +613,15 @@ fn test_validation_failed_list_contains_paths() {
     if let Ok(arc) = archive {
         let report = arc.validate_integrity();
 
-        if let Ok(rep) = report {
-            if !rep.failed.is_empty() {
-                // Failed list should contain valid path strings
-                for path in &rep.failed {
-                    assert!(!path.is_empty(), "Failed file paths should not be empty");
-                    println!("Failed file: {}", path);
-                }
-                println!("✓ Failed list contains {} file paths", rep.failed.len());
+        if let Ok(rep) = report
+            && !rep.failed.is_empty()
+        {
+            // Failed list should contain valid path strings
+            for path in &rep.failed {
+                assert!(!path.is_empty(), "Failed file paths should not be empty");
+                println!("Failed file: {}", path);
             }
+            println!("✓ Failed list contains {} file paths", rep.failed.len());
         }
     }
 }

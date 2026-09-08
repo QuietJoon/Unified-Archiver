@@ -27,12 +27,14 @@ synced_hash: 1a10c1623050066b404239ca9a7880ec79043277745ff1f0e3d0be0569173442
 
 | Target | Rust | libarchive | pkg-config | C++ toolchain |
 |---|---|---|---|---|
-| macOS | 1.85 or newer | required; either a Homebrew keg prefix carrying `lib/libarchive.dylib`, or an installation visible to pkg-config | required only for the pkg-config fallback path | required when `rar-support` is enabled (the default); `cc` selects the platform compiler |
-| Linux and other non-Windows targets | 1.85 or newer | required, with pkg-config metadata (`libarchive.pc`, shipped in the development package) | required | required when `rar-support` is enabled |
-| Windows | 1.85 or newer | not configured by the build script — no link directives are emitted (see [Platform support status](#platform-support-status)) | not used | required when `rar-support` is enabled; `cc` selects MSVC for an `msvc` target environment |
+| macOS | 1.93 or newer | required; either a Homebrew keg prefix carrying `lib/libarchive.dylib`, or an installation visible to pkg-config | required only for the pkg-config fallback path | required when `rar-support` is enabled (the default); `cc` selects the platform compiler |
+| Linux and other non-Windows targets | 1.93 or newer | required, with pkg-config metadata (`libarchive.pc`, shipped in the development package) | required | required when `rar-support` is enabled |
+| Windows | 1.93 or newer | not configured by the build script — no link directives are emitted (see [Platform support status](#platform-support-status)) | not used | required when `rar-support` is enabled; `cc` selects MSVC for an `msvc` target environment |
 
-The toolchain floor is the same for every target: Rust 1.85 or newer, because the
-crate declares `edition = "2024"` and `rust-version = "1.85"`.
+The toolchain floor is the same for every target: Rust 1.93 or newer, because the
+crate declares `rust-version = "1.93"`. The edition is not what sets it — edition 2024
+needs only 1.85. The floor is 1.93 because `sevenz-rust2` 0.21+ requires it
+(raised 2026-09-09).
 
 `make` is not part of the build. `build.rs` shells out to nothing directly; the only
 child processes are the ones the `pkg-config` and `cc` crates start — the `pkg-config`

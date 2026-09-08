@@ -28,7 +28,7 @@ This project implements a unified archive library for Rust that provides a singl
 
 ## Technical Context
 
-**Language/Version**: Rust 2024 edition (minimum version 1.85)
+**Language/Version**: Rust 2024 edition (minimum version 1.93)
 **Primary Dependencies** (split-backend architecture):
 - Core: once_cell 1.20+, crc32fast 1.4+, rayon 1.8+, walkdir 2.4+ (secstr deferred — passwords use `Option<String>`)
 - Piz 0.5+ (ZIP extraction with parallel decompression), memmap2 0.9+ (memory-mapped file access for Piz)

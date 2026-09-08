@@ -40,10 +40,10 @@ fn main() {
 
     let options =
         ExtractionOptions::new(destination).progress(|current: u64, total: Option<u64>| {
-            if let Some(t) = total {
-                if t > 0 {
-                    print!("\rProgress: {:.0}%", (current as f64 / t as f64) * 100.0);
-                }
+            if let Some(t) = total
+                && t > 0
+            {
+                print!("\rProgress: {:.0}%", (current as f64 / t as f64) * 100.0);
             }
             ControlFlow::Continue(())
         });

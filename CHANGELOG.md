@@ -48,6 +48,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **MSRV raised 1.85 → 1.93.** Forced, not chosen: `sevenz-rust2` 0.21+ requires it, and that is
+  the first release carrying the fix for a panic on a malformed LZMA coder (see below). The old
+  1.85 declaration was in any case a promise the source could not keep. Consumers pinned below
+  1.93 cannot take this release.
+- **`sevenz-rust2` 0.19 → 0.22**, which also moves `lzma-rust2` 0.15.1 → 0.20.1. Two hostile-input
+  defects close with it:
+  - A `.7z` whose LZMA coder declared a properties field shorter than five bytes **panicked**
+    out of the `Result`-returning 7z read API (upstream sliced `properties[1..5]` with its length
+    guard running *after* the slice). A caller had nothing to match on, and under a
+    `panic = "abort"` profile could not install `catch_unwind`.
+  - A damaged LZMA2 region made `validate_integrity` **hang indefinitely** — measured at exit 124
+    after 300 s. It now returns in 0.08 s. Attribution measured: the fix is `lzma-rust2`, not the
+    thread clamp below.
+- **7z decode is clamped to one worker thread.** LZMA2's dictionary — the history window the
+  decoder allocates before emitting any output — is read from the archive header, and upstream
+  multiplied that reservation by thread count, so a few-hundred-byte hostile archive reserved
+  ~48 GiB of address space on a 12-core host before any output-size cap could apply. The declared
+  window itself is still not bounded; that ceiling is deliberately not built here.
+
 - **The exact-content-total APIs return a typed `SizedContentTotal`, not a bare `u64`**
   (OI-0001-007). `Archive::calculate_content_multiset_digest_and_size`, its
   `calculate_manifest_summary` shim, and both `ReadArchive` mirrors now return

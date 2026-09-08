@@ -10,7 +10,7 @@ This project adheres to professional standards of behavior. Please be respectful
 
 ### Prerequisites
 
-- **Rust 1.85+** (stable channel, 2024 edition)
+- **Rust 1.93+** (stable channel, 2024 edition)
 - **libarchive** (system library)
   - macOS: `brew install libarchive`
   - Ubuntu/Debian: `sudo apt-get install libarchive-dev`

@@ -346,16 +346,16 @@ fn test_id_consistency_across_formats() {
         .collect();
 
     for (path, format) in test_archives {
-        if let Ok(archive) = Archive::open(path) {
-            if let Ok(entries) = archive.list_files() {
-                // Verify IDs are 0-based and sequential
-                for (i, entry) in entries.iter().enumerate() {
-                    assert_eq!(
-                        entry.id, i,
-                        "{} format: Entry {} should have ID {}, got {}",
-                        format, entry.path, i, entry.id
-                    );
-                }
+        if let Ok(archive) = Archive::open(path)
+            && let Ok(entries) = archive.list_files()
+        {
+            // Verify IDs are 0-based and sequential
+            for (i, entry) in entries.iter().enumerate() {
+                assert_eq!(
+                    entry.id, i,
+                    "{} format: Entry {} should have ID {}, got {}",
+                    format, entry.path, i, entry.id
+                );
             }
         }
     }

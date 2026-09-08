@@ -92,7 +92,7 @@ status: active
 ## System Shape
 - Monolith / multi-binary / multi-process: **Single library crate** (no binaries, no processes)
 - Communication style: Direct function calls (Rust API)
-- Languages / frameworks: Rust 2024 edition (minimum 1.85), FFI to C/C++ (UnRAR SDK, libarchive)
+- Languages / frameworks: Rust 2024 edition (minimum 1.93), FFI to C/C++ (UnRAR SDK, libarchive)
 - Contract format: Rust trait/struct signatures + prose contracts at `specs/001-unified-archive/contracts/`
 - Verification preference: `cargo test` (integration tests, property-based tests via proptest). Criterion benchmarks exist in `benches/` for profiling but are not part of correctness verification.
 

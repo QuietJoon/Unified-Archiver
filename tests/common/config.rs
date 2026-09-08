@@ -26,10 +26,10 @@ pub fn temp_dir() -> PathBuf {
             }
 
             // Priority 2: Config file
-            if let Some(config_dir) = read_config_file() {
-                if config_dir.exists() || std::fs::create_dir_all(&config_dir).is_ok() {
-                    return config_dir;
-                }
+            if let Some(config_dir) = read_config_file()
+                && (config_dir.exists() || std::fs::create_dir_all(&config_dir).is_ok())
+            {
+                return config_dir;
             }
 
             // Priority 3: System default
@@ -46,10 +46,10 @@ fn read_config_file() -> Option<PathBuf> {
     let mut current = std::env::current_dir().ok()?;
     loop {
         let config_path = current.join(".unified-archive.toml");
-        if config_path.exists() {
-            if let Ok(content) = fs::read_to_string(&config_path) {
-                return parse_config_toml(&content);
-            }
+        if config_path.exists()
+            && let Ok(content) = fs::read_to_string(&config_path)
+        {
+            return parse_config_toml(&content);
         }
 
         // Move to parent directory

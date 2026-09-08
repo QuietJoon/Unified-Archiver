@@ -16,7 +16,7 @@ sources:
   - { id: external-mod, resource: src/external.rs }
   - { id: build-script, resource: build.rs }
   - { id: api-reference, resource: docs/API_REFERENCE.md }
-synced_hash: f65ba796afe2de96974016c1aa962f8366632e913e2de9744d989074d8014a7e
+synced_hash: 49cb05f95e5f3e6155371ee6c359d164e5831954627f2aab10c806d5254ebf78
 ---
 
 # Cargo features and MSRV
@@ -30,7 +30,7 @@ All ten keys the manifest's `[package]` table declares, in manifest order:
 | `name` | `unified-archive` |
 | `version` | `0.4.0` |
 | `edition` | `2024` |
-| `rust-version` | `1.85` |
+| `rust-version` | `1.93` |
 | `authors` | `YongJoon Joe <developer@yongjoon.net>` |
 | `license` | `MIT` |
 | `description` | `Unified archive library for Rust — read and extract ZIP/7z/RAR/TAR (gz/bz2/xz/zst/lz4/lzma)/ISO and standalone .gz/.bz2/.xz/.zst/.lz4/.lzma; create ZIP/7z/TAR (gz/bz2/xz/zst/lz4/lzma) and modify ZIP/7z. RAR is read-only via the main facade (creation requires the optional external-rar-create feature on Windows).` |
@@ -48,12 +48,14 @@ whichever one invokes Cargo.
 
 ## Edition and MSRV
 
-`edition = "2024"` and `rust-version = "1.85"`. Edition 2024 requires every `extern`
+`edition = "2024"` and `rust-version = "1.93"`. Edition 2024 requires every `extern`
 block to be written `unsafe extern`, and requires explicit `unsafe` blocks inside
 `unsafe fn` bodies; the FFI declarations in `src/ffi/libarchive.rs` and
 `src/ffi/unrar.rs` are written in that form. `rust-version` is a Cargo-level floor: a
-toolchain older than 1.85 is rejected by Cargo before compilation, and edition 2024
-itself is unavailable before 1.85.
+toolchain older than 1.93 is rejected by Cargo before compilation. Note the floor is
+not set by the edition: edition 2024 needs only 1.85. It is 1.93 because `sevenz-rust2`
+0.21 raised its own floor to 1.93, and 0.21 is the first release carrying the fix for a
+panic on a malformed LZMA coder (raised 2026-09-09, review 0002 R0002-0008/0013).
 
 No feature raises or lowers the MSRV. One feature does add a dependency —
 `sevenzip = ["dep:sevenz-rust2"]` — and `zip-crypto` turns on the `zip` crate's own

@@ -52,5 +52,5 @@ Configuration categories, ownership, and usage.
 |---|---|---|---|---|
 | `build.rs` UnRAR compilation | `build.rs` | `src/ffi/unrar.rs` | Compile and statically link UnRAR SDK from bundled C++ source | Requires a C++ compiler; the sources are compiled through the `cc` crate, so the vendored makefile is not a build input |
 | `build.rs` libarchive linking | `build.rs` | `src/ffi/libarchive.rs` | Dynamically link system libarchive | Requires `libarchive-dev` (Linux), `brew install libarchive` (macOS) |
-| Rust edition | `Cargo.toml` | All source | Rust 2024 edition with minimum version 1.85 | All `extern` blocks must be `unsafe`; explicit `unsafe` blocks inside `unsafe fn` |
+| Rust edition | `Cargo.toml` | All source | Rust 2024 edition with minimum version 1.93 | All `extern` blocks must be `unsafe`; explicit `unsafe` blocks inside `unsafe fn` |
 | `CARGO_TARGET_DIR` | Environment | `cargo` | Redirect build artifacts to an external directory | Currently set to `/Volumes/Scratch/cargo_target` in the development environment; not required for consumers |

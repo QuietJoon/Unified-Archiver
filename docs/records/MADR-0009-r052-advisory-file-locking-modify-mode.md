@@ -123,3 +123,28 @@ now rides on **`fs4` 1.x**, the maintained continuation of `fs2` with the same
 `std::fs::File::lock`/`try_lock` (stabilised in Rust 1.89) would remove the
 dependency entirely but exceeds the recorded 1.85 MSRV floor; revisit on the
 next MSRV bump.
+
+
+## Amendment (2026-09-09, the MSRV trigger this record named has fired)
+
+This record closes by saying `std::fs::File::lock`/`try_lock` (stabilised in Rust
+1.89) "would remove the dependency entirely but exceeds the recorded 1.85 MSRV
+floor; revisit on the next MSRV bump."
+
+**The next MSRV bump has happened.** `rust-version` moved 1.85 → 1.93 on
+2026-09-09, forced by the `sevenz-rust2` 0.19 → 0.22 upgrade (review 0002,
+findings R0002-0008 / R0002-0009 / R0002-0013): 0.21 is the first release
+carrying the fix for a panic on a malformed LZMA coder, and 0.21 raised its own
+floor to 1.93.
+
+So the stated blocker is gone — 1.89 ≤ 1.93 — and the std route is now
+available. The ruling itself is untouched: `fs4::FileExt::try_lock` is still what
+ships, the `OperationBlocked` contract is unchanged, and
+`test_second_modify_blocked_by_advisory_lock` still pins it. What changed is only
+that the revisit this record asked for is now possible rather than blocked.
+
+Deliberately not done in the same pass. Dropping `fs4` for std is a dependency
+removal with its own contract surface to re-verify, and it is not a finding of
+review 0002 — folding it into that review's gate run would have put an
+unrequested change behind a ticket filed for something else. `docs/backlog.md`
+carries the note.

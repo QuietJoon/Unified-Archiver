@@ -15,7 +15,7 @@ sources:
   - { id: user-manual, resource: docs/USER_MANUAL.md }
   - { id: libarchive-writer, resource: src/ffi/libarchive_wrapper/writer.rs }
   - { id: open-issues, resource: docs/project/open-issues.md }
-synced_hash: a988b99a3d918ffaba98a17273bbffe3e3e2c5d9de112a233a89c49280793025
+synced_hash: 5c379854cdf75fb2dc9ddaf63bf950c4614746b293a6fe8cd0ebd4600f0fc051
 ---
 
 # How to satisfy the native build dependencies
@@ -26,7 +26,7 @@ and the two checks that catch the failures people actually hit.
 
 ## Preconditions that hold on every platform
 
-- Rust 1.85 or newer (the crate is on edition 2024).
+- Rust 1.93 or newer. Edition 2024 alone only needs 1.85; the floor is 1.93 because `sevenz-rust2` 0.21+ requires it (raised 2026-09-09).
 - libarchive is optional as of AD-0058 Stage 1, but it is on by default. `src/ffi.rs` declares
   its module behind `#[cfg(feature = "libarchive")]`, and `build.rs` runs its whole pkg-config
   and Homebrew probe only when `CARGO_FEATURE_LIBARCHIVE` is set, so a build that leaves the

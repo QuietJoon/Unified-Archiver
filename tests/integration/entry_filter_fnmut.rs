@@ -20,7 +20,7 @@ fn entry_filter_supports_mutable_state() {
     let mut counter: u32 = 0;
     let filter: EntryFilter = Box::new(move |_entry| {
         counter += 1;
-        counter % 2 == 0
+        counter.is_multiple_of(2)
     });
 
     let dest = std::env::temp_dir().join("entry_filter_fnmut_dest");

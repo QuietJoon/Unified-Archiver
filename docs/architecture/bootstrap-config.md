@@ -34,7 +34,7 @@ This runs:
 
 The library depends on native FFI. Local execution requires:
 
-- **Rust toolchain:** 1.85+ (stable, 2024 edition).
+- **Rust toolchain:** 1.93+ (stable, 2024 edition). Raised from 1.85 on 2026-09-09: `sevenz-rust2` 0.21+ requires it, and the 1.85 declaration was already a promise the source could not keep (R0002-0013).
 - **UnRAR SDK:** linked via `build.rs`. RAR/RAR5 support is feature-gated behind `rar-support`, which is enabled by default. Build without it by turning defaults off and naming an explicit feature set that omits `rar-support` — e.g. `cargo build --no-default-features --features read,zip-read` (the `read-minimal` floor). A bare `--no-default-features` build is rejected by a `compile_error!` in `src/lib.rs`, because at least one backend feature must be selected.
 - **libarchive:** required only when the `libarchive` feature is selected (it is in `default` and `full`, and `modify` implies it per AD-0071). It backs TAR and ISO read, TAR/7z creation, and *all* modification. Expected to be discoverable by `pkg-config` (Homebrew keg prefix probed first on macOS). The `read,zip-read` and `read,zip-read,zip-crypto,sfx` profiles need no C library at all.
 - **Optional CLI tooling for fixtures / examples:**

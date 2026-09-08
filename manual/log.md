@@ -1,5 +1,30 @@
 # Manual Log
 
+## 2026-09-09
+
+* **MSRV retarget (5 English pages) — not a sync.** `rust-version` moved 1.85 → 1.93 (review 0002,
+  findings R0002-0008 / R0002-0009 / R0002-0013: `sevenz-rust2` 0.21+ requires 1.93, and 0.21 is the
+  first release carrying the fix for a panic on a malformed LZMA coder). Every page that names the
+  floor was retargeted: `install-native-dependencies`, `cargo-features` (the `rust-version` row and
+  the Edition/MSRV paragraph), `build-environment` (three platform rows and the floor sentence),
+  `build-and-test-from-source` (the prose, the sample `rustc` output line, and the "at or above"
+  sentence), `getting-started`. Body edits only — no page added, removed or retitled and no
+  `description` changed, so `index.md` and the sub-indexes are untouched. `generated.at` was left
+  alone: this was a version retarget, not a re-derivation from the tree.
+* **Each page now says why the floor exceeds the edition's own requirement.** The previous wording
+  in four of the five derived the floor *from* edition 2024 ("because the crate is on edition
+  2024"), which was true when 1.85 was both. It is no longer: edition 2024 needs 1.85, and the
+  floor is 1.93 for a dependency reason. Leaving the old causal phrasing with a new number would
+  have made every page assert something false about *why*, so the 1.85 mentions that remain are
+  deliberate and now appear as the contrast.
+* **Two pages fixed but deliberately NOT rehashed.** `reference/operator/build-environment` and
+  `tutorials/user/getting-started` were already in drift before this session touched anything —
+  their canonical body hash disagreed with `synced_hash` at HEAD. Recomputing here would erase the
+  drift signal for body changes nobody in this session read or reviewed, so the version strings are
+  corrected and the stale hashes stand. The other three were in sync at HEAD and were rehashed with
+  the canonical trimmed-body command and verified to settle.
+
+
 ## 2026-09-08
 
 * **Drift fix (4 English pages) — not a sync.** A documentation audit against the shipped

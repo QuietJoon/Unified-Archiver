@@ -100,10 +100,11 @@ fn contract_progress_monotonic_for_rar() {
                 mv.fetch_add(1, Ordering::SeqCst);
             }
             // current should not exceed total (if total is known)
-            if let Some(t) = total {
-                if t > 0 && current > t {
-                    mv.fetch_add(1, Ordering::SeqCst);
-                }
+            if let Some(t) = total
+                && t > 0
+                && current > t
+            {
+                mv.fetch_add(1, Ordering::SeqCst);
             }
             std::ops::ControlFlow::Continue(())
         });

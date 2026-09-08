@@ -103,4 +103,4 @@ See `docs/architecture/persistence-and-files.md` for detailed file lifecycle.
 - RAR format is proprietary: the vendored UnRAR sources are free of charge for handling RAR archives, but may not be used to build a RAR-compatible archiver or re-create the RAR compression algorithm
 - `Archive` is `Send` but not `Sync` — one handle per thread
 - Symlinks/hardlinks intentionally skipped during extraction with warnings
-- Rust 2024 edition (minimum 1.85): all `extern` blocks must be `unsafe`, explicit unsafe blocks inside `unsafe fn`
+- Rust 2024 edition (minimum 1.93): all `extern` blocks must be `unsafe`, explicit unsafe blocks inside `unsafe fn`

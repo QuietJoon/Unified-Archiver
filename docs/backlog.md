@@ -3194,7 +3194,11 @@ Completed 2026-08-04/05 (details in `docs/log.md` and `CHANGELOG.md`):
   non-acquisition still maps to `OperationBlocked`. Pinned by a new
   `test_second_modify_blocked_by_advisory_lock` regression, which the `fs2` path never had.
   Recorded as the MADR-0009 amendment (2026-08-05), including why the dependency-free
-  `std::fs::File::try_lock` route stays rejected (Rust 1.89 > the 1.85 MSRV floor).
+  `std::fs::File::try_lock` route stayed rejected (Rust 1.89 > the then-current 1.85 MSRV floor).
+  **That basis is gone as of 2026-09-09**: the floor moved to 1.93 for the `sevenz-rust2` 0.22
+  upgrade, so 1.89 is now satisfied and the `fs4` dependency could be dropped for std. MADR-0009
+  said "revisit on the next MSRV bump" and carries a dated amendment recording that the trigger
+  fired. Not done here — it is a dependency removal, not part of review 0002.
 - **Compressed-tar creation filters (zstd / lz4 / lzma)** — done: three `archive_write_add_filter_*`
   externs, three writer format arms, `can_create()` / `capabilities()` flipped, and level plumbing
   for all six compressed tars (with `Store` → zstd level 1, because zstd reads 0 as "library

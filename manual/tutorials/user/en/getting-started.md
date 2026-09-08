@@ -33,7 +33,7 @@ command is identical.
 
 ## What you need
 
-- **Rust 1.85 or newer.** The crate declares `rust-version = "1.85"` and edition
+- **Rust 1.93 or newer.** The crate declares `rust-version = "1.93"` and edition
   2024 in `Cargo.toml`, so an older toolchain refuses to compile it. Check with
   `rustc --version`.
 - **libarchive and `pkg-config`.** On every non-Windows target the build script

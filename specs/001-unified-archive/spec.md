@@ -185,7 +185,7 @@ A Rust developer needs to identify whether a file is a self-extracting archive (
 
 ### Language & Edition
 
-This project uses **Rust 2024 edition** (minimum version 1.85). For detailed edition-specific requirements and rationale, see constitution.md "Technology Stack" section (lines 108-117).
+This project uses **Rust 2024 edition** (minimum version 1.93). For detailed edition-specific requirements and rationale, see constitution.md "Technology Stack" section (lines 108-117).
 
 ### Core Dependencies
 

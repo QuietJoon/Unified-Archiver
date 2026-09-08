@@ -15,7 +15,7 @@ sources:
   - { id: manifest, resource: Cargo.toml }
   - { id: test-layout, resource: tests/README.md }
   - { id: architecture-overview, resource: docs/architecture/README.md }
-synced_hash: 1f2db3b7395b0a0f253485bf292941a6c98ec87eb54e5ec7d16e31cf9d8c3bae
+synced_hash: 806038c397ecb9ab23b17156f678d505a7a79f133b3266ae669e9736c99a3ae0
 ---
 
 # Building and testing unified-archive from source
@@ -30,17 +30,18 @@ is written for them. Windows can be built, but it needs a different set of steps
 [How to satisfy the native build dependencies](../../../how-to/operator/en/install-native-dependencies.md)
 covers it.
 
-You also need Rust 1.85 or newer, because the crate is on edition 2024. Check:
+You also need Rust 1.93 or newer. Edition 2024 alone would only need 1.85; the floor is 1.93
+because `sevenz-rust2` 0.21+ requires it (raised 2026-09-09). Check:
 
 ```bash
 rustc --version
 ```
 
 ```
-rustc 1.85.0 (4d91de4e4 2025-02-17)
+rustc 1.93.0 (or newer)
 ```
 
-Any version at or above `1.85.0` is fine. If yours is older, update your toolchain before going
+Any version at or above `1.93.0` is fine. If yours is older, update your toolchain before going
 on.
 
 ## Step 1 — install the native prerequisites
