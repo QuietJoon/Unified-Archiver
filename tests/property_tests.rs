@@ -28,9 +28,12 @@
 //! functions, and only they take the lock.
 #![cfg(feature = "read")]
 
+#[cfg(all(feature = "zip-read", feature = "zip-write", feature = "create"))]
 use proptest::prelude::*;
 use std::path::PathBuf;
-use unified_archive::{Archive, ArchiveFormat, EntryType};
+#[cfg(feature = "rar-support")]
+use unified_archive::EntryType;
+use unified_archive::{Archive, ArchiveFormat};
 
 /// Helper to get test fixtures directory
 fn fixtures_dir() -> PathBuf {
@@ -48,6 +51,7 @@ fn fixtures_dir() -> PathBuf {
 /// `Archive::create` opens with `create_new`, so two cases that pick the same
 /// name collide with `File exists` — which is how the first version of these
 /// properties failed, having keyed the name on the member count.
+#[cfg(all(feature = "zip-read", feature = "zip-write", feature = "create"))]
 fn generated_name(prefix: &str) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -58,6 +62,7 @@ fn generated_name(prefix: &str) -> String {
     )
 }
 
+#[cfg(all(feature = "zip-read", feature = "zip-write", feature = "create"))]
 fn generated_dir() -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/generated");
     std::fs::create_dir_all(&dir).expect("create tests/generated");
@@ -397,13 +402,41 @@ proptest! {
             1..6,
         ),
     ) {
-        // Names must be unique: two members at one path is a different
-        // property (the duplicate-handling one), not this one.
+        // The generated set has to be a COHERENT namespace, because an
+        // incoherent one tests a different property.
+        //
+        // Two members at one path is the duplicate-handling property, and one
+        // member's name being another's parent directory is the
+        // file-versus-directory conflict property — both are owned by their own
+        // tests, and both are correctly REFUSED by the write namespace gate.
+        // Generating them here produced failures about the gate doing its job:
+        // this property found `["-/-", "-"]`, where `-` is both the parent
+        // directory of the first member and a file in its own right.
+        //
+        // Filtering here rather than in the strategy keeps the strategy about
+        // what a *name* may look like and this about what a *set* may contain.
         let mut seen = std::collections::HashSet::new();
-        let members: Vec<_> = members
+        let mut members: Vec<_> = members
             .into_iter()
             .filter(|(name, _)| seen.insert(name.clone()))
             .collect();
+        // Drop any member that is an ancestor path of another. Shortest first,
+        // so an ancestor is always considered before its descendants.
+        members.sort_by_key(|(name, _)| name.len());
+        let mut kept: Vec<(String, Vec<u8>)> = Vec::new();
+        for (name, data) in members {
+            let is_ancestor_of_kept = kept
+                .iter()
+                .any(|(other, _)| other.starts_with(&format!("{name}/")));
+            let has_kept_ancestor = kept
+                .iter()
+                .any(|(other, _)| name.starts_with(&format!("{other}/")));
+            if !is_ancestor_of_kept && !has_kept_ancestor {
+                kept.push((name, data));
+            }
+        }
+        let members = kept;
+        prop_assume!(!members.is_empty());
 
         let path = generated_dir().join(generated_name("roundtrip"));
 
