@@ -1113,7 +1113,7 @@ fn test_zip_raw_index_reads_the_cached_handle_not_the_path() {
     std::fs::rename(&staged, &path).unwrap();
 
     let raw = archive
-        .raw_central_directory()
+        .raw_central_directory(None)
         .expect("the index must come from the open descriptor");
     assert_eq!(
         raw.raw_len(),

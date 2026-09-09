@@ -686,15 +686,26 @@ impl ZipArchive {
         // returning it. Ordered after the budget check on purpose: an
         // over-budget archive must be refused without walking its directory
         // a second time.
-        self.reject_if_unlocalizable(crate::error::ops::LIST_FILES)?;
+        self.reject_if_unlocalizable(crate::error::ops::LIST_FILES, budget)?;
         Ok(entries)
     }
 
     /// The one raw central-directory index, built on first use and shared
     /// by every operation that consults it (OI-0001-003).
-    fn raw_central_directory(&self) -> Result<&RawCentralDirectory> {
+    ///
+    /// `budget` (R0002-0010) caps the number of *raw* records this may
+    /// materialize. It has to be asked separately from the listing budget
+    /// because the two count different things: `zip.len()` is the `zip`
+    /// crate's deduplicated entry count, so an archive of a million
+    /// byte-identical names can report a handful of entries, sail through
+    /// `list_files_budgeted`, and then allocate a million names here. Like
+    /// the listing budget it bounds only this crate's own allocation, and it
+    /// applies to the first materialization: a cache hit ignores it, and a
+    /// refused scan leaves the cell empty (`get_or_try_init` does not cache
+    /// errors), so a later unbudgeted call can still build it.
+    fn raw_central_directory(&self, budget: Option<usize>) -> Result<&RawCentralDirectory> {
         self.raw_directory
-            .get_or_try_init(|| self.scan_raw_central_directory())
+            .get_or_try_init(|| self.scan_raw_central_directory(budget))
     }
 
     /// Refuse a by-name single-entry extraction when the requested
@@ -711,7 +722,7 @@ impl ZipArchive {
     /// its unambiguous entries, which is the contract the cross-backend
     /// single-entry parity suite pins.
     fn reject_if_duplicate(&self, validated_path: &str, op: &'static str) -> Result<()> {
-        let raw = self.raw_central_directory()?;
+        let raw = self.raw_central_directory(None)?;
         if raw.any_undetected || raw.duplicate_names.contains(validated_path) {
             return Err(ArchiveError::OperationBlocked {
                 operation: op.to_string(),
@@ -734,7 +745,7 @@ impl ZipArchive {
     /// to extract it *with*; the honest answer is to refuse the whole-view
     /// operation and let the caller address the unambiguous entries by name.
     fn reject_if_collapsed(&self, op: &'static str) -> Result<()> {
-        let raw = self.raw_central_directory()?;
+        let raw = self.raw_central_directory(None)?;
         if raw.is_collapsed() {
             return Err(ArchiveError::OperationBlocked {
                 operation: op.to_string(),
@@ -757,8 +768,8 @@ impl ZipArchive {
     /// lists. When attribution fails there is no name to attach the refusal
     /// to, so no downstream guard can protect the caller and the listing
     /// itself must fail closed.
-    fn reject_if_unlocalizable(&self, op: &'static str) -> Result<()> {
-        let raw = self.raw_central_directory()?;
+    fn reject_if_unlocalizable(&self, op: &'static str, budget: Option<usize>) -> Result<()> {
+        let raw = self.raw_central_directory(budget)?;
         if raw.any_undetected {
             return Err(ArchiveError::OperationBlocked {
                 operation: op.to_string(),
@@ -799,7 +810,7 @@ impl ZipArchive {
     /// collapses this scan pinned to listed names. Any shortfall means a
     /// collapse escaped attribution, and `any_undetected` then refuses even
     /// the archive's by-name single-entry surface.
-    fn scan_raw_central_directory(&self) -> Result<RawCentralDirectory> {
+    fn scan_raw_central_directory(&self, budget: Option<usize>) -> Result<RawCentralDirectory> {
         const CD_HEADER_SIGNATURE: u32 = 0x0201_4b50;
         const EOCD_SIGNATURE: u32 = 0x0605_4b50;
         const ZIP64_EOCD_SIGNATURE: u32 = 0x0606_4b50;
@@ -893,6 +904,15 @@ impl ZipArchive {
                     .map_err(|e| ArchiveError::io("seek", self.path.clone(), e))?;
 
                 raw_names.push(name_bytes);
+
+                // R0002-0010: refuse as soon as the raw record count passes
+                // the budget, so the ceiling bounds what is allocated rather
+                // than being checked after the fact.
+                if let Some(budget) = budget
+                    && raw_names.len() > budget
+                {
+                    return Err(crate::security::too_many_entries_parsed(budget));
+                }
             }
 
             Ok(raw_names)
