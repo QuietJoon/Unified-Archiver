@@ -224,3 +224,16 @@ name = "sfx_detection"
 harness = false
 required-features = ["sfx"]
 
+# SC-010's extraction-ratio comparison, moved here from an `#[ignore]`d test
+# (R0074-0070). `test = false` is load-bearing: `cargo test` runs a
+# `harness = false` bench target unless told not to, and this crate declares no
+# `[profile]` section, so a plain `cargo test` would build the comparison at
+# opt-level 0 and race it against a release `7zz` — the artifact that made the
+# lane report 5.14x. `cargo bench` uses the `bench` profile, which inherits
+# `release`, and is the only way this should run.
+[[bench]]
+name = "extraction_ratio"
+harness = false
+test = false
+required-features = ["read", "zip-read"]
+

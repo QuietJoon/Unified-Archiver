@@ -6,6 +6,10 @@
 //! defaults — chain the setters for the fields that differ.
 
 pub mod config;
+/// SC-010's measurement criteria. Shared with `benches/extraction_ratio.rs`,
+/// which includes the same file via `#[path]` so the ceiling has one
+/// definition rather than one per target.
+pub mod sc010;
 
 use std::fs;
 use std::path::{Path, PathBuf};
