@@ -856,13 +856,17 @@ impl SevenZArchive {
         }
 
         let encrypted_files = self.encrypted_file_flags(archive)?;
+        // R0002-0002: only an entry that is the sole member of its block has
+        // a compressed size of its own to publish.
+        let placements = block_placements(archive);
 
         let mut entries = Vec::new();
 
         for (index, entry) in archive.files.iter().enumerate() {
             let is_encrypted = encrypted_files.get(index).copied().unwrap_or(false);
+            let placement = placements.get(index).copied().unwrap_or_default();
 
-            let mut parsed_entry = self.parse_entry(entry, is_encrypted)?;
+            let mut parsed_entry = self.parse_entry(entry, is_encrypted, placement)?;
 
             // CRC32 from 7z metadata (R0079-0005): only file entries
             // that actually carry the optional kCRC digest get a
@@ -885,6 +889,7 @@ impl SevenZArchive {
         &self,
         entry: &sevenz_rust2::ArchiveEntry,
         is_encrypted: bool,
+        placement: BlockPlacement,
     ) -> Result<ArchiveEntry> {
         // Normalize path separators to forward slashes
         let path = normalize_path(&entry.name);
@@ -904,7 +909,12 @@ impl SevenZArchive {
         // them. Previously 7z surfaced `Some(entry.compressed_size)`
         // unconditionally, which broke cross-format consumers comparing
         // directory invariants.
-        let compressed_size = if is_dir {
+        //
+        // R0002-0002: a solid block's members share one compressed stream
+        // and have no compressed size of their own, so they report `None`
+        // too — see `BlockPlacement::sole_member` for why the alternative
+        // was not just inaccurate but extraction-blocking.
+        let compressed_size = if is_dir || !placement.sole_member {
             None
         } else {
             Some(entry.compressed_size)
@@ -1029,6 +1039,10 @@ impl SevenZArchive {
         // pass compares against the same stable base.
         let canonical_dest = canonicalize_dest_base(dest_path)?;
 
+        // R0002-0001: which entries must be drained rather than merely
+        // skipped, so the shared block cursor stays where the TOC says.
+        let placements = block_placements(reader.archive());
+
         // Extract using for_each_entries
         let result = reader.for_each_entries(|entry, entry_reader| {
             // R0079-0024: upstream discards the per-block stop flag, so
@@ -1094,7 +1108,12 @@ impl SevenZArchive {
 
             if let Some(sel) = selection
                 && !sel.contains(&current_idx) {
-                    return Ok(true);
+                    return skip_entry(
+                        entry,
+                        entry_reader,
+                        placements.get(current_idx).copied().unwrap_or_default(),
+                        &mut extraction_error,
+                    );
                 }
 
             // R0075-0053 / R0075-0052: classify and skip link entries
@@ -1110,7 +1129,14 @@ impl SevenZArchive {
                     path: normalized_path.clone(),
                     target: None,
                 });
-                return Ok(true); // skip, continue to next entry
+                // A 7z symlink's target path IS its payload, so it occupies
+                // stream bytes exactly like a file does (R0002-0001).
+                return skip_entry(
+                    entry,
+                    entry_reader,
+                    placements.get(current_idx).copied().unwrap_or_default(),
+                    &mut extraction_error,
+                );
             }
             // R0001-0022: special Unix modes (FIFO/char/block/socket) are
             // neither regular files nor directories; skip them rather than
@@ -1119,7 +1145,12 @@ impl SevenZArchive {
             // variant describes a skipped special entry yet, so the skip is
             // silent — the listing already reports the entry as `Other`.
             if entry_type == EntryType::Other {
-                return Ok(true); // skip, continue to next entry
+                return skip_entry(
+                    entry,
+                    entry_reader,
+                    placements.get(current_idx).copied().unwrap_or_default(),
+                    &mut extraction_error,
+                );
             }
 
             // Sanitize entry path to prevent path traversal (link
@@ -1331,6 +1362,9 @@ impl SevenZArchive {
         let output_path = sanitize_entry_path(&validated_path, dest_path)?;
         let mut extraction_error: Option<ArchiveError> = None;
         let mut callback_pos: usize = 0;
+        // R0002-0001: entries walked past on the way to the target still have
+        // to be consumed when a later member of their block reads after them.
+        let placements = block_placements(reader.archive());
 
         let result = reader.for_each_entries(|entry, entry_reader| {
             // R0079-0024: upstream discards the per-block stop flag, so
@@ -1353,7 +1387,7 @@ impl SevenZArchive {
             callback_pos += 1;
 
             if current_idx != target_id {
-                return Ok(true); // Continue
+                return skip_entry(entry, entry_reader, placements.get(current_idx).copied().unwrap_or_default(), &mut extraction_error);
             }
             found = true;
 
@@ -1510,6 +1544,8 @@ impl SevenZArchive {
         let mut result: Option<Vec<u8>> = None;
         let mut extraction_error: Option<ArchiveError> = None;
         let mut callback_pos: usize = 0;
+        // R0002-0001: see the note in the extract-to-disk path.
+        let placements = block_placements(reader.archive());
 
         let extract_result = reader.for_each_entries(|entry, entry_reader| {
             // R0079-0024: upstream discards the per-block stop flag, so
@@ -1532,7 +1568,7 @@ impl SevenZArchive {
             callback_pos += 1;
 
             if current_idx != target_id {
-                return Ok(true); // Continue
+                return skip_entry(entry, entry_reader, placements.get(current_idx).copied().unwrap_or_default(), &mut extraction_error);
             }
 
             // OI-0076-002 drift guard: the AD 0065 listing snapshot can
@@ -1649,6 +1685,8 @@ impl SevenZArchive {
         let mut done = false;
         let mut stashed: Option<ArchiveError> = None;
         let mut callback_pos: usize = 0;
+        // R0002-0001: see the note in the extract-to-disk path.
+        let placements = block_placements(reader.archive());
 
         let walk = reader.for_each_entries(|entry, entry_reader| {
             if done || stashed.is_some() {
@@ -1663,7 +1701,7 @@ impl SevenZArchive {
             };
             callback_pos += 1;
             if current_idx != target_id {
-                return Ok(true);
+                return skip_entry(entry, entry_reader, placements.get(current_idx).copied().unwrap_or_default(), &mut stashed);
             }
 
             // Same drift guard as the buffering path: the AD 0065 snapshot can
@@ -1821,6 +1859,10 @@ impl SevenZArchive {
         // flattening it to a `Format` error.
         let mut operational_error: Option<ArchiveError> = None;
         let mut callback_pos: usize = 0;
+        // R0002-0001: a non-regular 7z entry can still own stream bytes — a
+        // symlink's target path is its payload — so skipping one inside a
+        // solid block has to consume them.
+        let placements = block_placements(reader.archive());
 
         // Single-pass: sevenz-rust2 verifies CRC32 during decompression.
         // R0070-0051: skip non-regular entries (directories, symlinks,
@@ -1837,17 +1879,22 @@ impl SevenZArchive {
             // completeness check can prove the whole file table was
             // visited, and reject a walk that overruns the declared
             // census — the same guard the extraction paths apply.
-            if callback_pos >= visit_order.len() {
+            let Some(current_idx) = visit_order.get(callback_pos).copied() else {
                 operational_error = Some(ArchiveError::corruption(
                     self.path.display().to_string(),
                     "test_integrity: archive walk visited more entries than the table of contents declares",
                 ));
                 return Ok(false);
-            }
+            };
             callback_pos += 1;
 
             if Self::classify_entry_type(entry) != EntryType::File {
-                return Ok(true);
+                return skip_entry(
+                    entry,
+                    &mut entry_reader,
+                    placements.get(current_idx).copied().unwrap_or_default(),
+                    &mut operational_error,
+                );
             }
 
             let path = normalize_path(&entry.name);
@@ -2100,6 +2147,162 @@ fn drain_to_realign(
             Err(e) => return Err(format!("{CURSOR_LOST}: {e}")),
         }
     }
+}
+
+/// Where each file sits inside its compression block.
+///
+/// Two independent questions are answered from one census because both
+/// turn on the same fact — how many files share a block — and computing
+/// it twice would let the two answers drift apart.
+///
+/// Membership is counted from the public `stream_map.file_block_index`;
+/// upstream's own `num_unpack_sub_streams` is crate-private. Anything the
+/// census cannot account for resolves to the conservative answer for each
+/// field: no per-entry compressed size, and drain before skipping.
+#[derive(Clone, Copy, Default)]
+struct BlockPlacement {
+    /// Sole member of its block, so upstream's `compressed_size`
+    /// describes this entry and nothing else (R0002-0002).
+    ///
+    /// `sevenz-rust2` credits a block's whole pack size to that block's
+    /// FIRST file (`reader.rs`, at the comment "set `compressed_size` of
+    /// first file in block") and leaves every other file at the `Default`
+    /// `0`. For a non-solid archive that is exactly right: one block holds
+    /// one file, so the block's pack size *is* that file's compressed
+    /// size. For a solid block it is wrong twice over — the first member
+    /// is credited with the compressed bytes of every member, and members
+    /// 2..N report `0`.
+    ///
+    /// The `0` was the damaging half. `SecurityLimits::check_ratio` reads
+    /// zero-compressed-with-nonzero-uncompressed as an undefined ratio and
+    /// refuses the operation (R0069-0015) — a deliberate anti-bomb rule
+    /// that a well-formed archive should never trip. Publishing `Some(0)`
+    /// therefore did not merely mislead a caller reading the field: it
+    /// made every solid-block member after the first impossible to
+    /// extract, through every path that gates on the ratio.
+    ///
+    /// Solid compression has no per-entry compressed size to report. That
+    /// is what solid *means*: the members share one compressed stream, and
+    /// no division of its bytes among them exists to be reported. `None`
+    /// is the honest answer and is already a supported state rather than a
+    /// new one — `check_single_entry_safe` falls back to the archive-level
+    /// ratio gate for entries without a per-entry compressed size
+    /// (R0071-0003), so the bomb defence stays armed.
+    ///
+    /// Residual, deliberately not addressed here: upstream reads only
+    /// `pack_sizes[block_first_pack_stream_index[b]]`, so a single-file
+    /// block built from several packed streams (BCJ2 binds four) still
+    /// under-reports. That under-report inflates the apparent ratio, which
+    /// is the fail-closed direction, and no fixture in this repo produces
+    /// such a block.
+    sole_member: bool,
+
+    /// A later file in this same block reads after this one, so skipping
+    /// this entry without consuming it misaligns the shared cursor
+    /// (R0002-0001).
+    ///
+    /// False for the last member of a block as well as for a lone member:
+    /// in both cases nothing else reads from this block decoder, and
+    /// `ArchiveReader::for_each_entries` builds a fresh `BlockDecoder`
+    /// (which re-seeks) for the next block. Misalignment is strictly a
+    /// within-block effect, and draining where it cannot occur would be
+    /// pure waste — in a non-solid archive, enough waste to decode an
+    /// entire archive in order to extract one small file from it.
+    followed_in_block: bool,
+}
+
+/// Census `archive.files` into [`BlockPlacement`]s, indexed by file
+/// position.
+fn block_placements(archive: &sevenz_rust2::Archive) -> Vec<BlockPlacement> {
+    let mapping = &archive.stream_map.file_block_index;
+
+    let mut population: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    // Tracked explicitly rather than assuming a block's files are a
+    // contiguous run of indices: the "is anyone behind me" question has a
+    // wrong answer that silently corrupts data, so it is worth answering
+    // from the mapping itself rather than from a layout convention.
+    let mut last_in_block: std::collections::HashMap<usize, usize> =
+        std::collections::HashMap::new();
+    for (file_index, block_index) in mapping
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| b.map(|b| (i, b)))
+    {
+        *population.entry(block_index).or_insert(0) += 1;
+        last_in_block
+            .entry(block_index)
+            .and_modify(|last| *last = (*last).max(file_index))
+            .or_insert(file_index);
+    }
+
+    (0..archive.files.len())
+        .map(|file_index| {
+            let Some(block_index) = mapping.get(file_index).copied().flatten() else {
+                return BlockPlacement::default();
+            };
+            BlockPlacement {
+                sole_member: population.get(&block_index).copied() == Some(1),
+                followed_in_block: last_in_block
+                    .get(&block_index)
+                    .is_some_and(|last| file_index < *last),
+            }
+        })
+        .collect()
+}
+
+/// Consume a skipped entry so the shared solid-block cursor stays aligned
+/// (R0002-0001).
+///
+/// `sevenz-rust2` layers every entry's reader over ONE decoder per block
+/// (`reader.rs`, `BlockDecoder::for_each_entries`), the bounded view it hands
+/// the callback is advanced only by reading, and the crate defines no `Drop`
+/// for it — the single `impl Drop` in the whole crate is `AutoFinisher`, a
+/// writer facility. So returning `Ok(true)` without consuming leaves the
+/// cursor parked *before* this entry's bytes, and the next member of the same
+/// block decodes its predecessor's payload as its own. Upstream's solid
+/// `read_file` shows the required discipline: it `read_to_end`s every entry it
+/// walks past and throws the bytes away.
+///
+/// Call only when [`BlockPlacement::followed_in_block`] is set. Where nothing
+/// reads after this entry the decode is pure waste, and in a non-solid archive
+/// — one block per file — it would mean decoding an entire archive to extract
+/// one small file from it.
+///
+/// A failure here is not recoverable by continuing. It means either that the
+/// cursor could not be advanced (every later member of the block would read
+/// from the wrong offset) or that the skipped entry failed its own CRC, in
+/// which case the block's decoder state cannot certify what it produces next.
+/// Callers abort and say which entry did it, rather than returning bytes they
+/// cannot stand behind.
+fn drain_skipped_entry(mut reader: &mut dyn std::io::Read, size: u64) -> Result<()> {
+    let mut buf = [0u8; 8192];
+    drain_to_realign(&mut reader, &mut buf, size).map_err(|reason| {
+        ArchiveError::format(
+            Some(ArchiveFormat::SevenZip),
+            format!("7z solid block: {reason}"),
+        )
+    })
+}
+
+/// Skip the entry the walk is currently on, keeping the block cursor aligned.
+///
+/// Returns what the `for_each_entries` callback should return, stashing any
+/// drain failure in `stash` the way every other fatal condition in these
+/// callbacks is stashed — the callback's own error type can only carry a
+/// `sevenz_rust2::Error`, which would flatten ours.
+fn skip_entry(
+    entry: &sevenz_rust2::ArchiveEntry,
+    entry_reader: &mut dyn std::io::Read,
+    placement: BlockPlacement,
+    stash: &mut Option<ArchiveError>,
+) -> std::result::Result<bool, sevenz_rust2::Error> {
+    if placement.followed_in_block
+        && let Err(e) = drain_skipped_entry(entry_reader, entry.size)
+    {
+        *stash = Some(e);
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// Does a `for_each_entries` read error mark a corrupt entry payload
