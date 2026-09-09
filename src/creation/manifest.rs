@@ -339,7 +339,19 @@ impl SourceManifest {
     /// name the children's archive paths are rooted at. An empty source
     /// directory therefore still yields exactly one entry (R0070-0047)
     /// without a special case.
-    pub(crate) fn write_into(&self, backend: WriteBackend<'_>, op: &'static str) -> Result<()> {
+    /// `emitted` counts the entries that reached the backend successfully,
+    /// and is written even when this returns `Err` (R0002-0019).
+    ///
+    /// The caller needs that count to tell a failure that wrote nothing from
+    /// one that wrote something: a `verify_unchanged` mismatch is raised here,
+    /// not by the backend, so the writer does not self-poison, yet whatever
+    /// was emitted before it is already in the stream.
+    pub(crate) fn write_into(
+        &self,
+        backend: WriteBackend<'_>,
+        op: &'static str,
+        emitted: &mut usize,
+    ) -> Result<()> {
         match backend {
             #[cfg(feature = "zip-write")]
             WriteBackend::Zip(w) => {
@@ -355,6 +367,7 @@ impl SourceManifest {
                             entry.mode,
                         )?,
                     }
+                    *emitted += 1;
                 }
             }
             #[cfg(feature = "libarchive")]
@@ -371,10 +384,35 @@ impl SourceManifest {
                             entry.mode,
                         )?,
                     }
+                    *emitted += 1;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Drop directory entries whose headers have already been written
+    /// (R0002-0018).
+    ///
+    /// The recursive planner writes directory headers itself, so it needs the
+    /// same emission ledger `Archive::add_directory` keeps. Without it,
+    /// adding a directory explicitly and then recursively adding a tree that
+    /// contains it wrote two headers for the same path — or hit the backend's
+    /// own duplicate-name refusal, turning a reasonable call sequence into an
+    /// error.
+    ///
+    /// `mark` is the ledger: it returns `true` for a path being written for
+    /// the first time and `false` for one already written. Directories are the
+    /// only kind filtered, because a duplicate *file* is a genuine namespace
+    /// conflict and is rejected during planning, not silently coalesced.
+    ///
+    /// Retained directory metadata is unaffected for the entries that do get
+    /// written; only redundant ones are removed.
+    pub(crate) fn suppress_already_emitted_dirs(&mut self, mut mark: impl FnMut(&str) -> bool) {
+        self.entries.retain(|entry| match entry.kind {
+            ManifestKind::Dir => mark(&entry.archive_path),
+            ManifestKind::File => true,
+        });
     }
 
     /// Recorded entries, in walk order.

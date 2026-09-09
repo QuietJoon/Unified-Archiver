@@ -25,6 +25,21 @@ use std::collections::HashSet;
 pub(crate) struct NamespaceTracker {
     pub(crate) file_paths: HashSet<String>,
     pub(crate) dir_paths: HashSet<String>,
+    /// Directory paths for which a directory *header* has actually been
+    /// written (R0002-0017).
+    ///
+    /// Kept apart from `dir_paths` because that set answers a different
+    /// question. `record_file` reserves every ancestor of a file as a
+    /// directory, so after `add_file_from_data("a/b.txt")` the key `a` is in
+    /// `dir_paths` without any `a/` entry existing in the archive. The
+    /// emission guard read `dir_paths`, concluded `a` was already written, and
+    /// so `add_directory("a")` returned `Ok(())` having written nothing — the
+    /// caller asked for a directory record and was told it got one, while the
+    /// same two calls in the opposite order produced both entries.
+    ///
+    /// Reserved-or-implied is not the same fact as emitted, and only one of
+    /// them may drive a skip.
+    pub(crate) emitted_dirs: HashSet<String>,
 }
 
 impl NamespaceTracker {
@@ -51,8 +66,28 @@ impl NamespaceTracker {
     /// skip re-emitting a directory entry whose normalized path was
     /// already emitted (R0081-0038) without reaching into the private
     /// `normalize_dup_check_path` helper from another module.
+    ///
+    /// **Not the emission guard.** `record_file` reserves every ancestor of a
+    /// file here, so a `true` from this may mean nothing was ever written at
+    /// that path — reading it as "already emitted" is R0002-0017. Use
+    /// [`Self::dir_already_emitted`] for that question.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn contains_dir(&self, path: &str) -> bool {
         self.dir_paths.contains(&normalize_dup_check_path(path))
+    }
+
+    /// Whether a directory *header* for `path` has already been written
+    /// (R0002-0017) — the emission question, as distinct from
+    /// [`Self::contains_dir`]'s namespace one.
+    pub(crate) fn dir_already_emitted(&self, path: &str) -> bool {
+        self.emitted_dirs.contains(&normalize_dup_check_path(path))
+    }
+
+    /// Note that a directory header is being written for `path`. Returns
+    /// `false` when one already was, which is the caller's signal to skip the
+    /// backend emit and coalesce a genuine duplicate (R0081-0038).
+    pub(crate) fn mark_dir_emitted(&mut self, path: &str) -> bool {
+        self.emitted_dirs.insert(normalize_dup_check_path(path))
     }
 }
 
@@ -126,7 +161,10 @@ pub(crate) fn record_file(
 /// *namespace* unique; the emission paths must still avoid writing the
 /// same directory entry twice, so callers skip re-emitting a directory
 /// whose normalized path was already emitted (the modification commit
-/// loop and `Archive::add_directory` both do this, R0081-0038). See
+/// loop and `Archive::add_directory` both do this, R0081-0038). That skip
+/// keys on [`NamespaceTracker::emitted_dirs`], never on `dir_paths`: this
+/// function and `record_file` both reserve ancestors there, so `dir_paths`
+/// holds directories that were only ever implied (R0002-0017). See
 /// [`record_file`] for the rationale of the `op` argument.
 pub(crate) fn record_dir(
     op: &'static str,

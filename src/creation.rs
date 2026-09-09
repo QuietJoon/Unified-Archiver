@@ -424,21 +424,31 @@ impl Archive {
         const OP: &str = crate::error::ops::ADD_DIRECTORY;
         self.require_write_mode(OP)?;
         crate::security::validate_archive_internal_path(path)?;
-        // R0081-0038: skip re-emitting a directory whose normalized
-        // path was already recorded. The namespace tracker coalesces
-        // duplicate directory reservations, but the backend emit is
-        // per-call, so without this guard `add_directory("d")` twice
-        // would write two `d/` entries.
+        // R0081-0038: skip re-emitting a directory whose header was already
+        // written. The namespace tracker coalesces duplicate directory
+        // reservations, but the backend emit is per-call, so without this
+        // guard `add_directory("d")` twice would write two `d/` entries.
+        //
+        // R0002-0017: the guard asks whether a header was *emitted*, not
+        // whether the path is reserved. `record_file` reserves every ancestor
+        // of a file as a directory, so reading `contains_dir` here made
+        // `add_directory("a")` after `add_file_from_data("a/b.txt")` a silent
+        // no-op — it returned `Ok(())` and wrote nothing, while the same two
+        // calls in the opposite order produced both entries.
         if self
             .write_namespace
             .as_ref()
-            .is_some_and(|ns| ns.contains_dir(path))
+            .is_some_and(|ns| ns.dir_already_emitted(path))
         {
             return Ok(());
         }
         self.staged_add(
             OP,
-            |ns| ns.record_dir(OP, path),
+            |ns| {
+                ns.record_dir(OP, path)?;
+                ns.mark_dir_emitted(path);
+                Ok(())
+            },
             |backend| match backend {
                 #[cfg(feature = "zip-write")]
                 WriteBackend::Zip(w) => w.add_directory_entry(path),
@@ -514,16 +524,50 @@ impl Archive {
         validate_directory_path(dir_path, OP)?;
 
         let output_path = self.path.clone();
-        self.staged_add_planned(
+        // R0002-0019: how far the write phase got, so a mid-write failure can
+        // be told from one that wrote nothing.
+        let mut emitted = 0usize;
+        let result = self.staged_add_planned(
             OP,
             |ns| {
-                SourceManifest::build(dir_path, &output_path, OP, |entry| match entry.kind {
-                    ManifestKind::Dir => ns.record_dir(OP, &entry.archive_path),
-                    ManifestKind::File => ns.record_file(OP, &entry.archive_path),
-                })
+                // R0002-0018: the recursive planner emits directory headers
+                // itself, so it has to share the same emission ledger as
+                // `add_directory` — otherwise adding a directory explicitly
+                // and then recursively adding the tree containing it wrote two
+                // headers for it, or hit the backend's own duplicate-name
+                // refusal. `mark_dir_emitted` returning false means a header
+                // already exists, and the manifest skips writing another.
+                let mut manifest =
+                    SourceManifest::build(dir_path, &output_path, OP, |entry| match entry.kind {
+                        ManifestKind::Dir => ns.record_dir(OP, &entry.archive_path),
+                        ManifestKind::File => ns.record_file(OP, &entry.archive_path),
+                    })?;
+                manifest.suppress_already_emitted_dirs(|path| ns.mark_dir_emitted(path));
+                Ok(manifest)
             },
-            |backend, manifest| manifest.write_into(backend, OP),
-        )
+            |backend, manifest| manifest.write_into(backend, OP, &mut emitted),
+        );
+
+        // R0002-0019: a write-phase failure here is terminal for the handle.
+        //
+        // The namespace transaction releases the reservations, which is right
+        // for a planning failure — nothing was written, so a corrected retry
+        // must not be blocked. But this walk can fail *mid-write*: a
+        // `verify_unchanged` mismatch (the source moved under us) is raised by
+        // the manifest, not by the backend, so the writer does not
+        // self-poison, and entries emitted before it are already in the
+        // stream. Releasing their reservations then leaves the facade
+        // believing those paths are free, so a later add can claim a name the
+        // archive already contains — a duplicate the namespace gate exists to
+        // prevent.
+        //
+        // The rustdoc already told callers to discard a partial recursive add;
+        // this makes the handle enforce it instead of trusting them to. A
+        // planning failure never reaches here, so it stays retryable.
+        if result.is_err() && emitted > 0 {
+            self.write_poisoned = true;
+        }
+        result
     }
 
     /// Run a create-side add as a namespace transaction: record the
@@ -632,6 +676,10 @@ struct NamespaceTxn {
 struct NamespaceUndo {
     files: Vec<String>,
     dirs: Vec<String>,
+    /// Emission-ledger keys this transaction added (R0002-0017). Undone with
+    /// the reservations: a directory whose header the backend refused to write
+    /// must not be remembered as written, or a corrected retry would skip it.
+    emitted: Vec<String>,
 }
 
 impl NamespaceTxn {
@@ -657,6 +705,19 @@ impl NamespaceTxn {
         probe.record_dir(op, path)?;
         self.journal(probe);
         self.live.record_dir(op, path)
+    }
+
+    /// Note that a directory header is being emitted for `path`
+    /// (R0002-0017). `false` means one already exists and the caller should
+    /// skip the backend write.
+    fn mark_dir_emitted(&mut self, path: &str) -> bool {
+        let fresh = self.live.mark_dir_emitted(path);
+        if fresh {
+            self.undo
+                .emitted
+                .push(crate::write_namespace::normalize_dup_check_path(path));
+        }
+        fresh
     }
 
     /// Journal the keys `probe` — the same reservation recorded against
@@ -694,6 +755,9 @@ impl NamespaceUndo {
         }
         for key in &self.dirs {
             live.dir_paths.remove(key);
+        }
+        for key in &self.emitted {
+            live.emitted_dirs.remove(key);
         }
     }
 }
