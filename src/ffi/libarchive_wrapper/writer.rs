@@ -462,6 +462,10 @@ impl LibarchiveArchive {
                 write_poisoned: false,
                 finish_failure: None,
                 cached_listing: OnceCell::new(),
+                // Write-mode handles list nothing and are never staged, so
+                // neither raw-naming input applies (R0002-0033 / R0002-0034).
+                raw_format_bid: false,
+                logical_source_name: None,
                 // OI-0001-002: the identity binding exists to prove a
                 // *read* handle is still looking at the file its cached
                 // listing describes. A write handle has no cached
@@ -1254,6 +1258,8 @@ mod close_write_state_tests {
             finish_failure: finish_failure.map(str::to_string),
             cached_listing: OnceCell::new(),
             identity: None,
+            raw_format_bid: false,
+            logical_source_name: None,
             backend_warnings: std::cell::RefCell::new(Vec::new()),
         }
     }

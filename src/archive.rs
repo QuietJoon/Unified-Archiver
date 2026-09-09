@@ -676,6 +676,20 @@ impl Archive {
     ) -> Result<std::sync::Arc<Vec<ArchiveEntry>>> {
         self.list_files_shared_budgeted(budget)
     }
+    /// Forward a logical source name to the libarchive backend for raw
+    /// pseudo-entry naming (R0002-0034).
+    ///
+    /// A no-op for every other backend: only libarchive synthesises a `"data"`
+    /// member for raw single-file compressed payloads and needs a name for it.
+    fn set_logical_source_name_for_raw_naming(&mut self, name: &Path) {
+        #[cfg(feature = "libarchive")]
+        if let ArchiveBackend::Libarchive(backend) = &mut self.backend {
+            backend.set_logical_source_name(name);
+        }
+        #[cfg(not(feature = "libarchive"))]
+        let _ = name;
+    }
+
     /// Private constructor for read-mode archives
     fn new_read(backend: ArchiveBackend, path_buf: PathBuf, format: ArchiveFormat) -> Self {
         Self {
@@ -1442,6 +1456,14 @@ impl Archive {
         )?;
         let mut archive = Self::open(&temp_path)?;
         archive.path = path_ref.to_path_buf();
+        // R0002-0034: the backend still reads the tempfile, and it derives a
+        // raw payload's pseudo-entry name from the path it reads. Restoring
+        // only the facade's `path` left a bare `.gz`/`.bz2` payload named from
+        // the staging file's random stem, so the same input listed under a
+        // different name on every open. Give the backend the logical name for
+        // naming only — the physical path must stay what it opens and
+        // identity-checks.
+        archive.set_logical_source_name_for_raw_naming(path_ref);
         archive._backing_tempfile = Some(PayloadSource::Staged(temp_path));
         Ok(archive)
     }
@@ -1891,6 +1913,14 @@ impl Archive {
         )?;
         let mut archive = Self::open_encrypted(&temp_path, password)?;
         archive.path = path_ref.to_path_buf();
+        // R0002-0034: the backend still reads the tempfile, and it derives a
+        // raw payload's pseudo-entry name from the path it reads. Restoring
+        // only the facade's `path` left a bare `.gz`/`.bz2` payload named from
+        // the staging file's random stem, so the same input listed under a
+        // different name on every open. Give the backend the logical name for
+        // naming only — the physical path must stay what it opens and
+        // identity-checks.
+        archive.set_logical_source_name_for_raw_naming(path_ref);
         archive._backing_tempfile = Some(PayloadSource::Staged(temp_path));
         Ok(Some(archive))
     }

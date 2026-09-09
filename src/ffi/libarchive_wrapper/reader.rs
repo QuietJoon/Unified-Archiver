@@ -610,6 +610,20 @@ fn install_staged_file(
 /// [`is_raw_compressed_archive`] so a TAR/ZIP/ISO entry literally named
 /// `data` is not rewritten (R0070-0023).
 ///
+/// **R0002-0033: the extension is not sufficient on its own.**
+/// `raw_format_bid` says whether libarchive actually bid its raw format for
+/// this file, captured at open. Without it, a real TAR or ZIP stored as
+/// `sample.gz` passed the extension test and had its literal `data` member
+/// renamed to `sample` — renaming a valid archive on disk changed its listed
+/// internal namespace. Both conditions are required: the format proves the
+/// member is libarchive's synthetic pseudo-entry, and the extension is what
+/// makes a stem the right name for it.
+///
+/// `archive_path` is the *logical* source name where one was supplied — see
+/// `LibarchiveArchive::logical_source_name` (R0002-0034) — because a staged
+/// payload's physical path is a random tempfile and would name the entry
+/// differently on every open.
+///
 /// **The returned string stays lossy by design (R0076-0041 / AD 0064
 /// Option A, OI-0076-001 Required Action 3).** The name this synthesises
 /// becomes `ArchiveEntry::path`, which is a `String` and which AD 0064
@@ -621,8 +635,12 @@ fn install_staged_file(
 /// that the raw bytes stay *reachable*: see
 /// [`raw_pseudo_entry_raw_name`], which the listing walk pairs with this
 /// call so `raw_path` does not go on claiming `path` is byte-exact.
-fn raw_format_name<'a>(name: &'a str, archive_path: &Path) -> std::borrow::Cow<'a, str> {
-    if name == "data" && is_raw_compressed_archive(archive_path) {
+fn raw_format_name<'a>(
+    name: &'a str,
+    archive_path: &Path,
+    raw_format_bid: bool,
+) -> std::borrow::Cow<'a, str> {
+    if name == "data" && raw_format_bid && is_raw_compressed_archive(archive_path) {
         archive_path
             .file_stem()
             .map(|s| std::borrow::Cow::Owned(s.to_string_lossy().into_owned()))
@@ -1355,6 +1373,8 @@ impl LibarchiveArchive {
         // header. The A.6 compressed-tar assertion below needs it: an empty
         // container cannot have bid a format, so it is judged differently.
         let probe_hit_eof;
+        // R0002-0033: whether libarchive bid its raw format for this file.
+        let raw_format_bid;
 
         // Verify file exists by attempting to open
         let c_path = path_to_cstring_checked(&path_buf)?;
@@ -1405,6 +1425,12 @@ impl LibarchiveArchive {
             // so it stays a success (subject to the A.6 format assertion
             // below).
             let probe_status = next_header_status(archive, &path_buf, &mut entry_ptr)?;
+            // R0002-0033: record whether libarchive actually bid its raw
+            // format, while the probed handle is still open. This is the
+            // question the pseudo-entry remap should have been asking instead
+            // of reading the pathname's extension.
+            raw_format_bid =
+                archive_format(archive) & ARCHIVE_FORMAT_BASE_MASK == ARCHIVE_FORMAT_RAW_BASE;
             if let HeaderStatus::Warned(message) = probe_status {
                 open_advisories.push(libarchive_advisory("open", message));
                 // A warned probe still read a header, so it is not EOF.
@@ -1467,8 +1493,31 @@ impl LibarchiveArchive {
             finish_failure: None,
             cached_listing: OnceCell::new(),
             identity,
+            raw_format_bid,
+            logical_source_name: None,
             backend_warnings: std::cell::RefCell::new(open_advisories),
         })
+    }
+
+    /// The path raw pseudo-entry naming should read (R0002-0034).
+    ///
+    /// The logical source name where the caller supplied one, otherwise the
+    /// file actually being read. Only naming consults this: `self.path` stays
+    /// the path that is opened, re-opened and identity-checked, because those
+    /// must refer to the real file.
+    fn naming_path(&self) -> &Path {
+        self.logical_source_name.as_deref().unwrap_or(&self.path)
+    }
+
+    /// Declare the logical source name for raw pseudo-entry naming
+    /// (R0002-0034).
+    ///
+    /// Set by the facade after it stages an SFX or offset-opened payload to a
+    /// tempfile: the backend reads the tempfile, but a raw `.gz`/`.bz2`
+    /// payload carrying no stored filename would otherwise be named from that
+    /// file's random stem and list differently on every open.
+    pub fn set_logical_source_name(&mut self, name: impl Into<PathBuf>) {
+        self.logical_source_name = Some(name.into());
     }
 
     /// List all files in the archive (metadata only).
@@ -1569,7 +1618,8 @@ impl LibarchiveArchive {
                     // Raw format (standalone .gz/.bz2/.xz) returns "data" as the
                     // entry name. Replace with the archive filename sans compression
                     // extension for a meaningful path.
-                    let resolved = raw_format_name(&entry.path, &self.path);
+                    let resolved =
+                        raw_format_name(&entry.path, self.naming_path(), self.raw_format_bid);
                     if let std::borrow::Cow::Owned(s) = resolved {
                         entry.path = s;
                         // R0076-0041 / AD 0064: `path` is now the *lossy*
@@ -1809,7 +1859,8 @@ impl LibarchiveArchive {
                     };
                     let raw_name =
                         CStr::from_ptr(archive_entry_pathname(entry_ptr)).to_string_lossy();
-                    let walked_name = raw_format_name(&raw_name, &self.path);
+                    let walked_name =
+                        raw_format_name(&raw_name, self.naming_path(), self.raw_format_bid);
                     if walked_name.as_ref() != expected {
                         return Err(listing_drift_mismatch(current_idx, expected, &walked_name));
                     }
@@ -1907,7 +1958,7 @@ impl LibarchiveArchive {
                 let stage_atomically = entry_filetype == AE_IFREG;
                 // Pathname is non-null per the R0079-0022 guard above.
                 let raw_name = CStr::from_ptr(archive_entry_pathname(entry_ptr)).to_string_lossy();
-                let pathname = raw_format_name(&raw_name, &self.path);
+                let pathname = raw_format_name(&raw_name, self.naming_path(), self.raw_format_bid);
                 let entry_archive_path = pathname.as_ref().to_string();
                 let resolved = crate::security::sanitize_entry_path_with_base(
                     pathname.as_ref(),
@@ -2258,7 +2309,8 @@ impl LibarchiveArchive {
                 {
                     let raw_name =
                         CStr::from_ptr(archive_entry_pathname(entry_ptr)).to_string_lossy();
-                    let walked_name = raw_format_name(&raw_name, &self.path);
+                    let walked_name =
+                        raw_format_name(&raw_name, self.naming_path(), self.raw_format_bid);
                     if walked_name.as_ref() != validated_path {
                         return Err(listing_drift_mismatch(
                             current_idx,
@@ -2507,7 +2559,8 @@ impl LibarchiveArchive {
                 {
                     let entry_name_raw =
                         CStr::from_ptr(archive_entry_pathname(entry)).to_string_lossy();
-                    let entry_name = raw_format_name(&entry_name_raw, &self.path);
+                    let entry_name =
+                        raw_format_name(&entry_name_raw, self.naming_path(), self.raw_format_bid);
                     if entry_name.as_ref() != validated_path {
                         return Err(listing_drift_mismatch(
                             current_idx,
@@ -2816,8 +2869,13 @@ impl LibarchiveArchive {
             file_path,
             crate::error::ops::EXTRACT_TO_STREAM,
         )?;
-        let mut reader =
-            LibarchiveStreamReader::open(&self.path, self.identity, target.id(), target.path())?;
+        let mut reader = LibarchiveStreamReader::open(
+            &self.path,
+            self.naming_path(),
+            self.identity,
+            target.id(),
+            target.path(),
+        )?;
         // The header seek that positioned this reader is a header read like
         // any other, so anything libarchive reported there joins this
         // handle's sink instead of dying with the local.
@@ -2849,8 +2907,13 @@ impl LibarchiveArchive {
         id: usize,
         validated_path: &str,
     ) -> Result<crate::streaming::StreamingExtractor> {
-        let mut reader =
-            LibarchiveStreamReader::open(&self.path, self.identity, id, validated_path)?;
+        let mut reader = LibarchiveStreamReader::open(
+            &self.path,
+            self.naming_path(),
+            self.identity,
+            id,
+            validated_path,
+        )?;
         for warning in reader.take_backend_warnings() {
             self.record_backend_warning(warning);
         }
@@ -2876,8 +2939,13 @@ impl LibarchiveArchive {
         validated_path: &str,
         sink: &mut crate::backend::PayloadChunkSink<'_>,
     ) -> Result<u64> {
-        let mut reader =
-            LibarchiveStreamReader::open(&self.path, self.identity, id, validated_path)?;
+        let mut reader = LibarchiveStreamReader::open(
+            &self.path,
+            self.naming_path(),
+            self.identity,
+            id,
+            validated_path,
+        )?;
         for warning in reader.take_backend_warnings() {
             self.record_backend_warning(warning);
         }
@@ -2992,7 +3060,7 @@ impl LibarchiveArchive {
                 // OI-0076-002 drift guard — refuse a header whose name
                 // disagrees with the listing name resolved for this id.
                 let name_raw = CStr::from_ptr(archive_entry_pathname(entry)).to_string_lossy();
-                let name = raw_format_name(&name_raw, &self.path);
+                let name = raw_format_name(&name_raw, self.naming_path(), self.raw_format_bid);
                 if name.as_ref() != target.validated_path {
                     return Err(listing_drift_mismatch(
                         current_idx,
@@ -3287,6 +3355,7 @@ impl LibarchiveStreamReader {
     /// the binding is skipped.
     fn open(
         archive_path: &Path,
+        naming_path: &Path,
         identity: Option<FileIdentity>,
         target_id: usize,
         validated_path: &str,
@@ -3342,7 +3411,11 @@ impl LibarchiveStreamReader {
 
                 // OI-0076-002 drift guard.
                 let name_raw = CStr::from_ptr(archive_entry_pathname(entry)).to_string_lossy();
-                let name = raw_format_name(&name_raw, archive_path);
+                // R0002-0033: this walk holds the live handle, so it asks
+                // libarchive directly rather than trusting a cached answer.
+                let raw_format_bid =
+                    archive_format(archive) & ARCHIVE_FORMAT_BASE_MASK == ARCHIVE_FORMAT_RAW_BASE;
+                let name = raw_format_name(&name_raw, naming_path, raw_format_bid);
                 if name.as_ref() != validated_path {
                     return Err(listing_drift_mismatch(current_idx, validated_path, &name));
                 }

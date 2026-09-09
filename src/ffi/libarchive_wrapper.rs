@@ -90,6 +90,40 @@ pub struct LibarchiveArchive {
     /// Write-mode handles set this to `None`: they never re-open by path
     /// and never take a listing snapshot, so there is nothing to bind.
     identity: Option<FileIdentity>,
+    /// Did libarchive actually bid its **raw** format for this file
+    /// (R0002-0033)?
+    ///
+    /// The raw pseudo-entry remap — turning libarchive's synthetic `"data"`
+    /// member into the archive's file stem, so a standalone `payload.gz` lists
+    /// as `payload` — was decided from the *pathname extension* alone. A real
+    /// TAR or ZIP stored as `sample.gz` therefore had its literal `data` member
+    /// renamed to `sample`: renaming a valid archive on disk changed its listed
+    /// internal namespace. Detection everywhere else in this crate is
+    /// magic-based, so the suffix-based reinterpretation was inconsistent with
+    /// it as well.
+    ///
+    /// Captured once at open, where the format probe already runs, rather than
+    /// re-derived per walk: the answer is a property of the file, every
+    /// operation re-opens the same file by name under the `identity` binding
+    /// above, and threading a handle through seven call sites would put the
+    /// same question in seven places.
+    ///
+    /// `false` for write-mode handles, which never list anything.
+    raw_format_bid: bool,
+    /// Logical source name to use for raw pseudo-entry naming, when it differs
+    /// from the physical file being read (R0002-0034).
+    ///
+    /// An SFX or offset-opened payload is staged to a tempfile with a random
+    /// suffix, and the backend reads *that*. The facade restores its own
+    /// `path` afterwards, but the remap above ran against the backing path, so
+    /// raw `.gz`/`.bz2` payloads carrying no stored filename inherited the
+    /// random staging stem — the same payload listed under a different name on
+    /// every open.
+    ///
+    /// Kept separate from `path` on purpose: `path` must stay the file that is
+    /// actually opened, re-opened and identity-checked. This is only ever
+    /// consulted for naming.
+    logical_source_name: Option<PathBuf>,
     /// Free-form `ARCHIVE_WARN` text libarchive produced while reading
     /// headers, in production order (OI-0080-006 / ticgit 12d431).
     ///
