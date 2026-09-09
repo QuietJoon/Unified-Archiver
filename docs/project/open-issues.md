@@ -3732,3 +3732,71 @@ mode; general archive creation has no covering decision.
 - OI-0080-005 (RESOLVED 2026-09-02) — manifest-based recursive creation with single-walk pinning; the same walk
 
 ---
+
+## OI-0002-001: Readonly RAR members cannot be finalized reliably on Windows
+
+- **Source:** R0002-0027 (Review 0002)
+- **Date:** 2026-09-09
+- **Decision:** ACCEPT (user-routed `track`, Phase 2)
+- **Status:** OPEN — Windows-only, and untestable on the machine this was found on. Filed rather
+  than fixed under the standing instruction to defer non-macOS-dependent work until called for.
+
+### Problem
+
+`finalize_staged_file` (`src/ffi/wrapper.rs`) reopens the RAR staging file read+write after UnRAR
+has written it. The Unix branch handles the case where the archived mode denies access: it captures
+the mode UnRAR applied, forces `0o600` so the reopen can succeed, and restores the archived mode
+afterwards only when preservation was requested.
+
+The non-Unix branch does none of that. It discards `preserve_permissions` (`let _ =
+preserve_permissions;`) and goes straight to an `OpenOptions::new().read(true).write(true)` open.
+UnRAR can already have applied `FILE_ATTRIBUTE_READONLY` to that staging file from the archived
+attributes, and a readonly file cannot be opened for writing on Windows — so the reopen fails with
+a permission error after the decompression itself succeeded.
+
+Passing `preserve_permissions(false)` does not avoid it: the attribute was applied by the SDK while
+extracting, before this function runs, so there is nothing the flag can suppress.
+
+### Impact
+
+Extracting a RAR member that carries the readonly attribute fails on Windows, at
+`open_staged`, with an I/O error that describes a permission problem rather than the archived
+attribute that caused it. The same archive extracts on Unix. This is the Windows counterpart of
+R0002-0026 (fixed 2026-09-09 in `c304e83`, which stopped the *memory* path restoring an
+unreadable mode onto its own staging file) — the two share a function and a cause, and only the
+Unix half could be verified here.
+
+### Required Actions
+
+1. On Windows, clear `FILE_ATTRIBUTE_READONLY` on the staging file before the read+write reopen.
+   The file is a just-created `O_EXCL`-equivalent temp this crate owns, so no other name resolves
+   to it and clearing the attribute cannot affect anything else — the same ownership argument the
+   Unix branch's `chmod` relies on.
+2. Restore the attribute only when `preserve_permissions` is set, mirroring the Unix branch's
+   `if preserve_permissions { applied } else { 0o600 }` decision so both platforms honour the
+   caller's opt-out identically.
+3. Decide whether the restore belongs before or after the `sync_all` that follows — on Unix the
+   mode is applied to the open descriptor, and the Windows attribute API is path-based, so the
+   ordering is not automatically the same.
+4. Add Windows coverage. Note that the fixture problem is the same one R0002-0026 hit: `rar` must
+   be able to *read* a file to archive it, so an archive carrying an inaccessible mode cannot be
+   produced by the obvious route. `tests/fixtures/test_mode000.rar` exists and was built by
+   clearing the mode bits while granting read through an ACL
+   (`scripts/generate-rar-fixtures.sh`); a Windows equivalent needs the readonly attribute set
+   without denying the archiver, which may need a different trick or a hand-built header.
+
+### Verification
+
+- [ ] A readonly RAR member extracts on Windows with `preserve_permissions(true)`
+- [ ] The same member extracts with `preserve_permissions(false)`, and the installed file does
+      *not* carry the archived attribute
+- [ ] A Windows fixture exists and its construction is recorded in `scripts/generate-rar-fixtures.sh`
+
+### Related
+
+- R0002-0026 (RESOLVED 2026-09-09, `c304e83`) — the Unix half of the same function; the memory path
+  was restoring an unreadable mode onto its own staging file
+- OI-0065-001 — the Windows libarchive hold; a different backend, and it does not cover this path
+- R0080-0023 — introduced the `preserve_permissions` opt-out this branch ignores
+
+---

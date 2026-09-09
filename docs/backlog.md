@@ -886,6 +886,28 @@ have hit a decision wall on three of four.
 
 ---
 
+### Readonly RAR members cannot be finalized on Windows (OI-0002-001)
+- **Type:** 3
+- **Verified:** yes — Review 0002 finding (R0002-0027), gate-accepted, user-routed track
+- **Blocked by:** platform. The defect is in `finalize_staged_file`'s `cfg(not(unix))` branch and
+  cannot be observed, fixed or tested on the macOS host this was found on. Held under the standing
+  instruction to defer non-macOS-dependent work until called for.
+- **Sources:** ticgit:dbe6adc0-51c1-4d0f-815d-3aeda9c341de, docs/project/open-issues.md (OI-0002-001), src/ffi/wrapper.rs, reviews/0002.md
+- **First seen:** 2026-09-09
+- **Last seen:** 2026-09-09
+- **Description:** The Unix branch forces `0o600` before reopening the RAR staging file read+write
+  and restores the archived mode only when preservation was requested. The non-Unix branch discards
+  `preserve_permissions` and opens read+write directly, but UnRAR may already have applied
+  `FILE_ATTRIBUTE_READONLY` from the archived attributes — and a readonly file cannot be opened for
+  writing on Windows, so the reopen fails after the decompression has already succeeded.
+  `preserve_permissions(false)` does not avoid it: the SDK set the attribute before this function
+  runs. The Unix counterpart (R0002-0026) was fixed 2026-09-09 in `c304e83`; this is the same
+  function and the same cause on the platform that could not be verified.
+- **Next step:** clear the readonly attribute before the reopen, restore it only under
+  `preserve_permissions`, and decide the ordering against the following `sync_all` (the Unix mode
+  is applied to the descriptor; the Windows attribute API is path-based). Required Actions and the
+  fixture problem are written out in OI-0002-001.
+
 ### `ArchiveEntryBuilder` can violate entry-kind invariants (OI-0001-005)
 - **Type:** 3
 - **Verified:** yes — Review 0001 finding (R0001-0043), gate-accepted, user-routed track
