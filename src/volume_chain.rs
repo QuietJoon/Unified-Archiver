@@ -47,6 +47,9 @@ struct Part {
     /// Offset of this part's byte 0 within the concatenation.
     start: u64,
     len: u64,
+    /// Identity of the open descriptor, from the same `fstat` that measured
+    /// `len` — see [`VolumeChain::part_identities`] (R0002-0007).
+    identity: crate::fs_identity::FileIdentity,
 }
 
 /// The volumes of a split archive, presented as one contiguous source.
@@ -90,8 +93,15 @@ impl VolumeChain {
         let mut start = 0u64;
         for path in paths {
             let file = File::open(path)?;
-            let len = file.metadata()?.len();
-            parts.push(Part { file, start, len });
+            let meta = file.metadata()?;
+            let len = meta.len();
+            let identity = crate::fs_identity::FileIdentity::from_metadata(&meta);
+            parts.push(Part {
+                file,
+                start,
+                len,
+                identity,
+            });
             start = start.checked_add(len).ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -110,17 +120,35 @@ impl VolumeChain {
 
     /// A chain of one already-open file — the ordinary, unsplit case.
     pub(crate) fn single(file: File) -> io::Result<Self> {
-        let len = file.metadata()?.len();
+        let meta = file.metadata()?;
+        let len = meta.len();
+        let identity = crate::fs_identity::FileIdentity::from_metadata(&meta);
         Ok(VolumeChain {
             parts: vec![Part {
                 file,
                 start: 0,
                 len,
+                identity,
             }],
             total_len: len,
             pos: 0,
             synced: None,
         })
+    }
+
+    /// The identity of each part, in chain order (R0002-0007).
+    ///
+    /// Taken from the `fstat` on the descriptor this chain will actually read
+    /// through, not from a path `stat`, so there is no stat-to-open window for
+    /// a replacement to slip into: these name the exact inodes the caller is
+    /// about to read.
+    ///
+    /// A chain protects its own descriptors for the length of one operation.
+    /// It cannot speak for the *next* operation, which rescans the directory
+    /// and reopens by name. Binding this list at the first open and comparing
+    /// it on every later one is what extends the guarantee across operations.
+    pub(crate) fn part_identities(&self) -> Vec<crate::fs_identity::FileIdentity> {
+        self.parts.iter().map(|part| part.identity).collect()
     }
 
     /// Total length of the concatenation.

@@ -58,6 +58,22 @@ pub struct SevenZArchive {
     /// missing-file error from the first operation to `open()` and break
     /// the documented first-operation-validation contract.
     identity: OnceCell<FileIdentity>,
+
+    /// The continuation volumes this handle is bound to (R0002-0007).
+    ///
+    /// `identity` above covers `self.path` and nothing else, but a 7z volume
+    /// set is one archive split across files, and every operation rescans the
+    /// directory and reopens the parts by name. A `VolumeChain` protects its
+    /// descriptors for the length of one operation; it cannot speak for the
+    /// next one. So replacing `.002` between listing and extraction served
+    /// cached metadata from the first part while reading bytes from a
+    /// different archive, with the first part's identity check still passing.
+    ///
+    /// Binding the ordered `(path, identity)` list on first open and comparing
+    /// it on every later open is what closes that. `OnceCell` for the same
+    /// reason `identity` is one: the constructor must not touch the
+    /// filesystem (AD 0052).
+    volume_binding: OnceCell<Vec<(PathBuf, FileIdentity)>>,
 }
 
 impl SevenZArchive {
@@ -128,6 +144,7 @@ impl SevenZArchive {
             payload_offset,
             listing: OnceCell::new(),
             identity: OnceCell::new(),
+            volume_binding: OnceCell::new(),
         })
     }
 
@@ -285,7 +302,79 @@ impl SevenZArchive {
             return VolumeChain::single(file)
                 .map_err(|e| ArchiveError::io("measure", self.path.clone(), e));
         };
-        VolumeChain::open(&paths).map_err(|e| ArchiveError::io("open volume", self.path.clone(), e))
+        let chain = VolumeChain::open(&paths)
+            .map_err(|e| ArchiveError::io("open volume", self.path.clone(), e))?;
+        // R0002-0007: bind the whole ordered set, not just the first part.
+        self.bind_or_check_volume_set(&paths, &chain, op)?;
+        Ok(chain)
+    }
+
+    /// Bind the ordered volume set on first use, and refuse any later open
+    /// whose set differs (R0002-0007).
+    ///
+    /// Three things can change between operations and all three are refused:
+    /// a part's contents (its identity differs), the membership of the set (a
+    /// part added or removed), and its order (a rename that reshuffles the
+    /// numbering). Any of them means the cached listing describes an archive
+    /// that no longer exists on disk.
+    ///
+    /// Identities come from the chain's own `fstat`s on descriptors it already
+    /// holds, so the comparison names the exact inodes about to be read rather
+    /// than whatever a fresh path `stat` would find.
+    ///
+    /// Like [`Self::bind_or_check_identity`], the first successful capture
+    /// wins: `get_or_init` returns the winner's value, so a racing loser is
+    /// compared against the binding instead of overwriting it.
+    fn bind_or_check_volume_set(
+        &self,
+        paths: &[PathBuf],
+        chain: &VolumeChain,
+        op: &'static str,
+    ) -> Result<()> {
+        let found: Vec<(PathBuf, FileIdentity)> =
+            paths.iter().cloned().zip(chain.part_identities()).collect();
+        let expected = self.volume_binding.get_or_init(|| found.clone());
+        if *expected == found {
+            return Ok(());
+        }
+
+        // Name the first difference. A caller staring at a refusal needs to
+        // know which part moved, not merely that something did.
+        let detail = expected
+            .iter()
+            .zip(found.iter())
+            .find(|(was, now)| was != now)
+            .map(|(was, now)| {
+                if was.0 == now.0 {
+                    format!(
+                        "volume {} changed (bound to {:?}, now {:?})",
+                        was.0.display(),
+                        was.1,
+                        now.1
+                    )
+                } else {
+                    format!(
+                        "volume order changed ({} took the place of {})",
+                        now.0.display(),
+                        was.0.display()
+                    )
+                }
+            })
+            .unwrap_or_else(|| {
+                format!(
+                    "the volume set changed size (bound to {} part(s), now {})",
+                    expected.len(),
+                    found.len()
+                )
+            });
+
+        Err(ArchiveError::operation_blocked(
+            op.to_string(),
+            format!(
+                "7z volume set for {} changed since this handle was opened: {detail}.                  The cached listing describes the original set, so {op} is refused                  rather than run against bytes the safety gate never saw — reopen                  the archive to operate on the current volumes",
+                self.path.display()
+            ),
+        ))
     }
 
     /// The ordered member paths when `self.path` belongs to a complete numeric
