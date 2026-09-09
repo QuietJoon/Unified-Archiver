@@ -1568,7 +1568,8 @@ impl SevenZArchive {
             return Err(err);
         }
 
-        result.map_err(|e| self.map_walk_error(e, "Extract"))?;
+        // R0002-0021: the target's own block already produced and verified it.
+        ignore_walk_error_after_delivery(found, result, |e| self.map_walk_error(e, "Extract"))?;
 
         if !found {
             return Err(ArchiveError::format(
@@ -1721,7 +1722,10 @@ impl SevenZArchive {
             return Err(err);
         }
 
-        extract_result.map_err(|e| self.map_walk_error(e, "Extract"))?;
+        // R0002-0021: see `ignore_walk_error_after_delivery`.
+        ignore_walk_error_after_delivery(result.is_some(), extract_result, |e| {
+            self.map_walk_error(e, "Extract")
+        })?;
 
         result.ok_or_else(|| {
             ArchiveError::format(
@@ -1848,7 +1852,8 @@ impl SevenZArchive {
         if let Some(err) = stashed {
             return Err(err);
         }
-        walk.map_err(|e| {
+        // R0002-0021: see `ignore_walk_error_after_delivery`.
+        ignore_walk_error_after_delivery(done, walk, |e| {
             ArchiveError::format(Some(ArchiveFormat::SevenZip), format!("Invalid 7z: {}", e))
         })?;
         if !done {
@@ -2405,6 +2410,36 @@ fn skip_entry(
         return Ok(false);
     }
     Ok(true)
+}
+
+/// What does a walk error mean once the requested entry has already been
+/// delivered (R0002-0021)?
+///
+/// Nothing, and it must not be reported. `ArchiveReader::for_each_entries`
+/// loops the blocks and discards `BlockDecoder::for_each_entries`'s stop flag
+/// (upstream `reader.rs`), so the callback returning `Ok(false)` ends only the
+/// current block — the next block's decode stack is still built. If that later
+/// block is unsupported, credential-requiring, or structurally broken, its
+/// construction fails and the failure comes back as the *walk's* error, after
+/// the caller's file has already been written and its CRC verified.
+///
+/// A single-target read is finished at that point. The entry came out of its
+/// own block, its checksum was checked there, and a later block's decoder is
+/// independent of it — reporting that failure hands the caller an error for an
+/// operation that succeeded, next to the output it asked for.
+///
+/// This is deliberately only for the single-target paths. `extract_all` and
+/// `test_integrity` walk every block on purpose, so for them a later block
+/// failing is exactly the news they exist to deliver.
+fn ignore_walk_error_after_delivery<E>(
+    delivered: bool,
+    walk: std::result::Result<(), E>,
+    map: impl FnOnce(E) -> ArchiveError,
+) -> Result<()> {
+    if delivered {
+        return Ok(());
+    }
+    walk.map_err(map)
 }
 
 /// Does a `for_each_entries` read error mark a corrupt entry payload
