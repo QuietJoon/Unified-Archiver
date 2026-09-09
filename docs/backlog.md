@@ -2952,14 +2952,21 @@ Validator and record-store hygiene:
   wider than the entry asked. Library-native fixtures replaced the CLI wherever one could be built
   in process; the lanes that genuinely need an external tool are `#[ignore]`d with the reason **and**
   the exact command, on the stated principle that an `#[ignore]` nobody can run is indistinguishable
-  from a deleted test. The perf file was split: the controlled half asserts the SC-010 `<= 1.2` ratio
-  in the default lane, the wall-clock half is `#[ignore]`d with its command, and the print-only
+  from a deleted test. The perf file was split: the default-lane half asserts the fixture extracts
+  completely and byte-exactly, the wall-clock ratio half is `#[ignore]`d with its command, and the print-only
   `UA_PRINT_PERF_BASELINE` opt-in that "asserted nothing, so it could not fail in either direction"
   is gone. Vacuity floors were added where a lane iterates a fixture set. The ignored count rose from
   6 to 13, which is the honest direction — those are lanes that used to pass while skipping.
   **Residual, reported not fixed:** `tests/integration/extraction.rs` still has four silent skips on
   a *missing fixture* ("Skipping {}: fixture not found"). Tracked fixtures, so absence means a broken
   checkout rather than a host difference, but the lane still reports success having tested nothing.
+  **Corrected 2026-09-10 (MADR-0033):** this entry and OI-0056-010 both said the *default* lane
+  asserted the `<= 1.2` ratio. It did not — that assertion was in the `#[ignore]`d half, and
+  `scripts/release-gate.sh` does not pass `--ignored`, so no gate was ever red on it. The ratio
+  comparison has since moved to `benches/extraction_ratio.rs`, settling Required Action 2's
+  gate-or-demote question as demote: `cargo test` builds at opt-level 0, so the lane had been
+  racing an unoptimized build against a release `7zz` and reporting 5.14x for a gap that measures
+  1.27x-1.38x.
 - **Zstd leading skippable frames undetectable (OI-0080-008)** (`75db9f0f`) — resolved by the
   skip-the-prefix branch, and `Zst` was deliberately **not** added to the extension-fallback set,
   because content-based detection is the policy and that set is small on purpose. `zstd_frame_offset`

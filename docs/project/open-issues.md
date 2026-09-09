@@ -2793,6 +2793,35 @@ without anyone ruling on gate-or-demote.
 - [x] The perf threshold either fails the run or no longer claims to be a test
   <!-- Ticked 2026-08-21: read first-hand in tests/integration/performance_baseline.rs. The controlled lane asserts against `SC010_MAX_RATIO = 1.2` and runs by default; the wall-clock lane carries `#[ignore = "wall-clock comparison against a native archiver CLI; run with ..."]` naming its own command; and the file's own comment records that the former `UA_PRINT_PERF_BASELINE` opt-in "only println!ed prose about SC-010 and asserted nothing, so it could not fail in either direction" and has been removed. The commit message for the perf sentinel also warns against re-`#[ignore]`ing it to silence a failure. -->
 
+### Update (2026-09-10, MADR-0033)
+
+Two claims above are wrong and are corrected here rather than edited out, because the mistake is
+the interesting part.
+
+**"The controlled half runs in the default lane and asserts the SC-010 ratio."** It did not. The
+halves were the other way round: the default-lane test asserted only that the fixture extracted
+completely and byte-exactly, and the ratio assertion lived in the `#[ignore]`d wall-clock lane.
+Since `scripts/release-gate.sh` does not pass `--ignored`, **no gate has ever been red on the
+SC-010 ratio**. The second Verification box and its comment repeat the same error. The only
+default-lane assertion was, and remains, the R0002-0083 sentinel pinning the ceiling constant —
+which is a guard against silent edits to the promise, not a measurement of whether the promise is
+kept.
+
+**Required Action 2's "gate-or-demote" is now settled: demote.** The comparison moved to
+`benches/extraction_ratio.rs`. The entry called either option defensible; what decided it was that
+`cargo test` builds at opt-level 0 — `Cargo.toml` declares no `[profile]` section — so the lane had
+been comparing an unoptimized build of this crate *and its decompressors* against a
+release-optimized `7zz`. It reported 5.14x. Unoptimized DEFLATE inflate of that fixture costs about
+47 ms with this crate absent from the process entirely, which is the whole measurement. `cargo
+bench` uses the `bench` profile, so both sides are now built alike.
+
+This is the same failure class the entry itself is about, one level up. A lane that prints a verdict
+nobody checks and a lane that asserts against a number nobody can interpret both report success
+without testing what they claim; fixing the first did not reveal the second, because the fixture was
+also degenerate (137:1 compressible, ten byte-identical members) and the profile asymmetry was
+invisible from inside the test. On a corrected measurement SC-010 is **not met** — 1.27x-1.38x on
+the in-scope shapes, against 1.2x.
+
 ### Related
 
 - Host-dependent skips: **restated 2026-09-03 (AD-0070).** This read "CI absence: the repository
