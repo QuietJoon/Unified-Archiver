@@ -29,9 +29,11 @@ Examples:
 - `concurrency.rs` — parallel `Archive` handles on different files.
 - `multipart_typed.rs` — typed `MultipartLayout` return: single-part ZIP / 7z / TAR surface as `Single` (R0075-0083).
 - `sfx_detection.rs` — SFX detection + open flows.
-- `performance_baseline.rs` — SC-010 ratio: an in-process default-lane completeness assert plus an
-  `#[ignore]`d wall-clock comparison against a native archiver. The `UA_PRINT_PERF_BASELINE` env
-  gate was removed by OI-0056-010.
+- `performance_baseline.rs` — the default-lane half of SC-010: a completeness-and-byte-exactness
+  assert on the perf fixture, plus the R0002-0083 sentinel pinning the ceiling. The wall-clock
+  comparison moved to `benches/extraction_ratio.rs` (MADR-0033) because `cargo test` builds at
+  opt-level 0 and was racing an unoptimized build against a release `7zz`. The
+  `UA_PRINT_PERF_BASELINE` env gate was removed by OI-0056-010.
 
 ### Root-level `tests/*_test.rs`
 Behavior-organized regression and feature-coverage tests. These

@@ -907,7 +907,7 @@ impl Archive {
 2. **Large archive benchmark** (for extraction throughput):
    - Create fixture: 1GB compressed archive
    - Measure: Extraction time vs native 7zip
-   - Target: Within 20% of native speed (SC-010)
+   - Target: Within 20% of native speed (SC-010). The shipped bench uses shapes from 1 x 32 MiB to 2000 x 1 KiB (MADR-0033); this 1 GB fixture is still to be built.
 
 3. **Memory profiling** (for memory constraint):
    - Create fixture: 10GB+ archive

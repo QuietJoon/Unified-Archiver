@@ -34,7 +34,7 @@ impl Archive {
 - `ArchiveError::Corruption`: CRC mismatch detected
 - `ArchiveError::CodecUnavailable`: Archive requires unavailable compression codec
 
-**Performance**: _Target_ — within 20% of native 7zip (SC-010). No benchmark artifacts exist yet; this is an aspirational target, not a verified claim.
+**Performance**: _Target_ — within 20% of native 7zip (SC-010), measured by `benches/extraction_ratio.rs` under the scope MADR-0033 defines. Currently **not met**: 1.27x at one large entry and 1.38x at ten, against the 1.2x ceiling. The 5.14x once reported here was a debug-profile artifact.
 
 **Example**:
 ```rust
@@ -372,4 +372,4 @@ match archive.extract_all(options) {
 
 **Backlog / research (not yet implemented)**:
 5. Memory-bound validation: <100MB for 10GB archives (aspirational, libarchive-backed formats only; native backends buffer full entries) — requires benchmark harness and large test archives
-6. Performance comparison: within 20% of native 7zip (SC-010) — requires benchmark harness and reference artifacts that do not yet exist
+6. Performance comparison across the remaining backends and at full scale: SC-010's measurement (MADR-0033) covers ZIP extraction as a duration ratio; 7z, RAR and the TAR family are not yet measured, and `research.md`'s 1 GB fixture is not yet built

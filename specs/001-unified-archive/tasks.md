@@ -244,7 +244,7 @@
 - [X] T126 Run `cargo test` and ensure all tests pass ✅ (test count varies as suite grows; run `cargo test -- --list` for current inventory)
 - [ ] T127 Run `cargo bench` and verify performance targets met (inspection <1s, extraction <20% vs native, SFX <100ms) (deferred - v0.2.0)
 - [X] T127a [P] Verify zero JVM dependencies for SC-015 ✅ (Verified: pure Rust + libarchive/UnRAR FFI; optional `external-rar-create` feature uses WinRAR CLI)
-- [X] T127b [P] Create basic extraction throughput comparison test in tests/integration/performance_baseline.rs (compare unified-archive vs native 7z CLI on 100MB archive, document ratio for SC-010 verification) ✅ Implemented
+- [X] T127b [P] Create basic extraction throughput comparison test in benches/extraction_ratio.rs (compare unified-archive vs native 7z CLI, document ratio for SC-010 verification) ✅ Implemented. Moved out of tests/integration/performance_baseline.rs by MADR-0033: `cargo test` builds at opt-level 0, so the comparison was racing an unoptimized build against a release `7zz` and reported 5.14x for a gap that measures 1.27x-1.38x.
 
 ---
 
