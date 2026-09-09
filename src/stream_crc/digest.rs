@@ -95,13 +95,6 @@ pub enum CheckType {
     Unknown,
 }
 
-/// Helper function to find the last occurrence of a byte pattern in data
-pub(super) fn find_pattern_last(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .rposition(|window| window == needle)
-}
-
 /// Bit-level search for the bzip2 end-of-stream marker, returning the
 /// 32-bit stream CRC stored immediately after it.
 ///
@@ -143,18 +136,6 @@ pub(super) fn find_bzip2_eos_crc_bitwise(tail: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_find_pattern_last() {
-        let data = b"hello world test";
-        assert_eq!(find_pattern_last(data, b"world"), Some(6));
-        assert_eq!(find_pattern_last(data, b"test"), Some(12));
-        assert_eq!(find_pattern_last(data, b"notfound"), None);
-
-        // find_pattern_last returns last occurrence, not first
-        let data = b"abcXYZdefXYZghi";
-        assert_eq!(find_pattern_last(data, b"XYZ"), Some(9));
-    }
 
     #[test]
     fn test_type_gated_accessors_ignore_mismatched_fields() {

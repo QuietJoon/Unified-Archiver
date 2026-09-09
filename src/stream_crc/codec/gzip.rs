@@ -37,20 +37,35 @@ pub fn extract_gzip_stream_crc(path: impl AsRef<Path>) -> Result<StreamChecksum>
     let mut file = File::open(path.as_ref())
         .map_err(|e| ArchiveError::io("open", path.as_ref().to_path_buf(), e))?;
 
-    // Pre-flight length check: GZIP needs at least 2-byte header + 8-byte
-    // trailer = 10 bytes. Surfacing a structured format error here
-    // beats letting the seek/read fail with a low-level I/O error
-    // when the file is too short (R0069-0078).
+    // Pre-flight length check. Surfacing a structured format error here beats
+    // letting the seek/read fail with a low-level I/O error when the file is
+    // too short (R0069-0078).
+    //
+    // R0002-0037: the bound is the FIXED HEADER (10 bytes: ID1 ID2 CM FLG,
+    // MTIME[4], XFL, OS) plus the 8-byte trailer — 18, not 10. The old bound
+    // counted only the two magic bytes, so a 10-to-17-byte input passed and
+    // the trailer, which is read from the end of the file, overlapped the
+    // header. An 11-byte file reported its CRC and size out of bytes 3..11:
+    // MTIME, XFL and OS, read as a checksum. That is not a truncated answer,
+    // it is a fabricated one.
+    //
+    // 18 is the structural floor for *this* function, which reads framing and
+    // does not validate the deflate stream. A real gzip is larger still (the
+    // smallest empty deflate block is two bytes), and that check belongs to
+    // decompression, not to a metadata peek.
+    const FIXED_HEADER_LEN: u64 = 10;
+    const TRAILER_LEN: u64 = 8;
     let file_len = file
         .metadata()
         .map_err(|e| ArchiveError::io("stat", path.as_ref().to_path_buf(), e))?
         .len();
-    if file_len < 10 {
+    if file_len < FIXED_HEADER_LEN + TRAILER_LEN {
         return Err(ArchiveError::format(
             Some(ArchiveFormat::Gzip),
             format!(
-                "GZIP file too short for header+trailer ({} bytes)",
-                file_len
+                "GZIP file too short for header+trailer ({} bytes; the {}-byte \
+                 fixed header and {}-byte trailer would overlap)",
+                file_len, FIXED_HEADER_LEN, TRAILER_LEN
             ),
         ));
     }

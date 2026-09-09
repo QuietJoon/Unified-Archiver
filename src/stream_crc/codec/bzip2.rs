@@ -3,9 +3,7 @@
 use super::framing_read_error;
 use crate::error::{ArchiveError, Result};
 use crate::format::ArchiveFormat;
-use crate::stream_crc::digest::{
-    CheckType, StreamChecksum, find_bzip2_eos_crc_bitwise, find_pattern_last,
-};
+use crate::stream_crc::digest::{CheckType, StreamChecksum, find_bzip2_eos_crc_bitwise};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -90,29 +88,22 @@ pub fn extract_bzip2_stream_crc(path: impl AsRef<Path>) -> Result<StreamChecksum
         )
     })?;
 
-    // Look for EOS magic: 0x177245385090 (6 bytes)
-    let eos_magic = [0x17u8, 0x72, 0x45, 0x38, 0x50, 0x90];
-
-    // Fast path: the EOS marker happens to land byte-aligned (~1 in 8
-    // files). Search backward in the tail for the last occurrence.
-    if let Some(pos) = find_pattern_last(&tail, &eos_magic) {
-        // CRC32 is the 4 bytes after the magic
-        if pos + 10 <= tail.len() {
-            let crc_bytes = &tail[pos + 6..pos + 10];
-            let crc32 =
-                u32::from_be_bytes([crc_bytes[0], crc_bytes[1], crc_bytes[2], crc_bytes[3]]);
-
-            return Ok(StreamChecksum {
-                crc32: Some(crc32),
-                crc64: None,
-                uncompressed_size: None, // BZIP2 doesn't store uncompressed size
-                check_type: CheckType::Crc32,
-            });
-        }
-    }
-
-    // Slow path: blocks are bit-packed, so the marker usually starts
-    // at a non-zero bit offset within a byte (R0079-0009).
+    // One search, over every bit position (R0079-0009 / R0002-0038).
+    //
+    // There used to be a byte-aligned "fast path" ahead of this, returning on
+    // the last aligned occurrence of the six-byte EOS magic and only searching
+    // bitwise when no aligned match existed. bzip2 blocks are bit-packed, so
+    // alignment is an accident of the data — and in a concatenation of streams
+    // the accident decides the answer: if an earlier stream's marker landed
+    // byte-aligned while the final stream's did not, the aligned search
+    // returned first and reported the EARLIER stream's checksum, in direct
+    // contradiction of the documented "last stream wins" policy.
+    //
+    // The bitwise search already covers aligned positions — an aligned marker
+    // is just a bit offset that happens to be a multiple of eight — so
+    // removing the fast path loses nothing but the bug. The tail is at most a
+    // kilobyte, 8192 bit positions of shift-and-compare, so "fast" was never
+    // buying much either.
     if let Some(crc32) = find_bzip2_eos_crc_bitwise(&tail) {
         return Ok(StreamChecksum {
             crc32: Some(crc32),
@@ -291,5 +282,55 @@ mod tests {
             other => panic!("expected Format for a truncated bzip2 header, got: {other:?}"),
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// R0002-0038: with an aligned stream followed by an unaligned one, the
+    /// LAST stream's checksum must win.
+    ///
+    /// This is the exact shape the removed byte-aligned fast path got wrong.
+    /// It returned on the last *aligned* occurrence of the EOS magic, so the
+    /// first stream's marker — which is byte-aligned — beat the second
+    /// stream's, which is not. The reported checksum then belonged to the
+    /// earlier stream, contradicting the documented "last stream wins" policy
+    /// on nothing but alignment luck.
+    ///
+    /// bzip2 streams are legal to concatenate and readers treat the result as
+    /// one stream, so this is a shape a caller can genuinely hold.
+    #[test]
+    fn an_unaligned_final_stream_beats_an_aligned_earlier_one() {
+        let mut concatenated = BZ2_EOS_BYTE_ALIGNED.to_vec();
+        concatenated.extend_from_slice(BZ2_EOS_BIT_OFFSET_7);
+
+        let path = write_fixture("ua_stream_crc_bz2_aligned_then_not.bz2", &concatenated);
+        let checksum = extract_bzip2_stream_crc(&path).expect("concatenation must be read");
+        let crc = checksum.crc32;
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            crc,
+            Some(BZ2_EOS_BIT_OFFSET_7_CRC),
+            "the final (bit-offset-7) stream's CRC must win over the earlier \
+             byte-aligned one"
+        );
+    }
+
+    /// The complementary order: an unaligned stream followed by an aligned one
+    /// must report the aligned one, because that is now the last.
+    ///
+    /// Without this, "always search bitwise" could be mistaken for "prefer
+    /// unaligned matches"; the rule is position, not alignment.
+    #[test]
+    fn an_aligned_final_stream_beats_an_unaligned_earlier_one() {
+        let mut concatenated = BZ2_EOS_BIT_OFFSET_7.to_vec();
+        concatenated.extend_from_slice(BZ2_EOS_BYTE_ALIGNED);
+
+        let path = write_fixture("ua_stream_crc_bz2_not_then_aligned.bz2", &concatenated);
+        let checksum = extract_bzip2_stream_crc(&path).expect("concatenation must be read");
+        let crc = checksum.crc32;
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            crc,
+            Some(BZ2_EOS_BYTE_ALIGNED_CRC),
+            "the final stream's CRC must win regardless of its alignment"
+        );
     }
 }

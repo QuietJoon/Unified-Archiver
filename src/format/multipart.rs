@@ -635,7 +635,21 @@ pub fn regular_file_siblings(source: &Path) -> crate::error::Result<Vec<PathBuf>
             let file_type = entry
                 .file_type()
                 .map_err(|e| ArchiveError::io("file_type", path.clone(), e))?;
-            Ok((file_type.is_file() && path != source).then_some(path))
+            // R0002-0039: exclude the source by FILE NAME, not by whole-path
+            // equality. `read_dir` renders its entries against the directory it
+            // was handed, so a handle opened as the bare relative `set.7z.001`
+            // is scanned through `.` and comes back as `./set.7z.001` — which
+            // is not lexically equal to `set.7z.001`, so the source survived
+            // the filter and the caller then added it again. The parser saw
+            // two spellings of one file, counted the first volume twice, and
+            // reported a complete set as malformed.
+            //
+            // Every candidate here comes from the source's own directory, so
+            // the file name identifies it exactly; comparing names avoids
+            // touching the filesystem to canonicalise, which would introduce
+            // its own failure and its own race.
+            let is_source = path.file_name() == source.file_name();
+            Ok((file_type.is_file() && !is_source).then_some(path))
         })
         .collect::<crate::error::Result<Vec<_>>>()
         .map(|entries| entries.into_iter().flatten().collect())
