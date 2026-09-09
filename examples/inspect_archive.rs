@@ -3,22 +3,33 @@
 //! Usage: cargo run --example inspect_archive -- <archive_path>
 
 use std::env;
+use std::path::PathBuf;
 use unified_archive::Archive;
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    // R0002-0072: `env::args()` PANICS on an argument that is not valid
+    // Unicode, which is a perfectly legal filename on Unix — so this example
+    // died before `Archive` ever saw the path, on exactly the inputs AD 0064
+    // exists to support. `args_os` accepts them, `PathBuf` carries the bytes
+    // through unchanged, and the lossy rendering is used only for display.
+    let args: Vec<PathBuf> = env::args_os().map(PathBuf::from).collect();
+    let program = args
+        .first()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "inspect_archive".to_string());
     if args.len() != 2 {
-        eprintln!("Usage: {} <archive_path>", args[0]);
+        eprintln!("Usage: {program} <archive_path>");
         std::process::exit(1);
     }
 
     let path = &args[1];
+    let shown = path.to_string_lossy();
     let archive = Archive::open(path).unwrap_or_else(|e| {
-        eprintln!("Failed to open {}: {}", path, e);
+        eprintln!("Failed to open {shown}: {e}");
         std::process::exit(1);
     });
 
-    println!("Archive: {}", path);
+    println!("Archive: {shown}");
     println!("Format:  {:?}", archive.format());
 
     let entries = archive.list_files().unwrap_or_else(|e| {

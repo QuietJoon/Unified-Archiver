@@ -145,6 +145,12 @@ fn bench_streaming_extraction(c: &mut Criterion) {
                             )
                             .unwrap();
 
+                        // R0002-0055: a read error used to `break` exactly like
+                        // end-of-stream, so a decode that failed part-way
+                        // recorded its partial byte count as a completed sample
+                        // — a faster number for less work, which is the worst
+                        // shape a benchmark result can take. The error is now
+                        // fatal to the sample.
                         let mut buffer = vec![0u8; *chunk_size];
                         let mut total = 0;
 
@@ -152,9 +158,10 @@ fn bench_streaming_extraction(c: &mut Criterion) {
                             match stream.read(&mut buffer) {
                                 Ok(0) => break,
                                 Ok(n) => total += n,
-                                Err(_) => break,
+                                Err(e) => panic!("streaming read failed mid-sample: {e}"),
                             }
                         }
+                        assert!(total > 0, "a streaming sample must move bytes");
 
                         black_box(total);
                     });
