@@ -94,10 +94,23 @@ fn measure_7z_extraction(archive_path: &Path, output_dir: &Path) -> Option<Durat
 
     fs::create_dir_all(output_dir).ok()?;
 
+    // R0002-0056: 7-Zip's output switch is `-o<dir>` — one argument. Its
+    // command parser declares `o` as SWFRM_STRING_SINGL(1), meaning the value
+    // must be a non-empty suffix on the same argv entry, so passing `-o` and
+    // the directory separately is a malformed invocation: 7-Zip rejects the
+    // bare `-o` and never sees the directory. This function returns `None` on
+    // failure, so the native baseline was silently unavailable and the
+    // comparison fell through to `unzip` — or, before that fallback existed,
+    // to nothing.
+    //
+    // Built as an `OsString` so a non-UTF-8 output path survives.
+    let mut out_switch = std::ffi::OsString::from("-o");
+    out_switch.push(output_dir);
+
     let start = Instant::now();
     let output = Command::new(cli)
-        .args(["x", "-y", "-o"])
-        .arg(output_dir)
+        .args(["x", "-y"])
+        .arg(&out_switch)
         .arg(archive_path)
         .output()
         .ok()?;
@@ -133,15 +146,27 @@ fn measure_unzip_extraction(archive_path: &Path, output_dir: &Path) -> Option<Du
     }
 }
 
-/// Measure extraction time using unified-archive. Panics rather than
-/// returning `None` on failure: a failed extraction is a defect, not a
-/// reason to stop measuring.
+/// Measure extraction time using unified-archive, **including the open**.
+///
+/// R0002-0057: the timer used to start after `Archive::open` had already
+/// returned, while the native measurement necessarily includes process start,
+/// archive open and metadata parsing. So the two sides were timing different
+/// scopes and their quotient compared library work against library work plus
+/// everything a CLI has to do first — which flatters the library by exactly
+/// the costs it was excused from.
+///
+/// Open is cheap next to extracting 10 MB, so including it changes the number
+/// very little; what it changes is whether the number means anything. Process
+/// startup remains unavoidably on the native side alone, and that asymmetry is
+/// stated in the comparison's own documentation rather than silently offset.
+///
+/// Panics rather than returning `None` on failure: a failed extraction is a
+/// defect, not a reason to stop measuring.
 fn measure_unified_archive_extraction(archive_path: &Path, output_dir: &Path) -> Duration {
     fs::create_dir_all(output_dir).expect("create unified output dir");
 
-    let archive = unified_archive::Archive::open(archive_path).expect("open perf fixture");
-
     let start = Instant::now();
+    let archive = unified_archive::Archive::open(archive_path).expect("open perf fixture");
     let options = common::default_extraction_options(output_dir.to_path_buf());
     archive
         .extract_all(options)
@@ -208,27 +233,75 @@ fn perf_baseline_fixture_extracts_completely() {
             `TMPDIR=/Volumes/Temp/claude cargo test --test integration_tests --all-features \
             -- --ignored --test-threads=1 integration::performance_baseline`"]
 fn perf_baseline_ratio_meets_sc010() {
+    // R0002-0081: repeated, interleaved samples and a median.
+    //
+    // This used to take ONE library measurement and ONE native measurement,
+    // always in that order, and assert their quotient directly. Every
+    // systematic effect that a single fixed-order pair can pick up landed
+    // squarely on the result: the first run pays the page-cache miss for the
+    // archive and the cold-start cost of whatever ran first, and a passing or
+    // failing verdict then rested on one sample of a noisy wall-clock quantity.
+    //
+    // Three things change that. A discarded warm-up pass for each side puts
+    // the fixture in the page cache before anything is recorded. Samples
+    // alternate, so drift over the run affects both sides rather than
+    // whichever went first. And the median of the samples is compared, not a
+    // single draw, so one scheduling hiccup cannot decide the verdict.
+    //
+    // This is noise reduction, not noise elimination — it is a wall-clock
+    // measurement on a shared machine, which is why the lane is `#[ignore]`d
+    // and owner-invoked rather than part of the default suite.
+    const WARMUPS: usize = 1;
+    const SAMPLES: usize = 5;
+
     let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
     let archive_path = temp_dir.path().join("perf_test_10mb.zip");
     create_performance_test_archive(&archive_path);
 
-    let ua_time =
-        measure_unified_archive_extraction(&archive_path, &temp_dir.path().join("ua_output"));
+    let run_native = |tag: &str| -> Option<Duration> {
+        let out = temp_dir.path().join(format!("native_{tag}"));
+        measure_7z_extraction(&archive_path, &out)
+            .or_else(|| measure_unzip_extraction(&archive_path, &out))
+    };
 
-    let native_output = temp_dir.path().join("native_output");
-    let native_time = measure_7z_extraction(&archive_path, &native_output)
-        .or_else(|| measure_unzip_extraction(&archive_path, &native_output))
-        .expect(
-            "no native archiver available to compare against — install `7zz`/`7z` \
-             (`brew install sevenzip`, `apt install p7zip-full`) or `unzip`. This lane exists \
-             only for the comparison, so an absent baseline is a setup error, not a pass.",
+    // Prove a native archiver exists before spending any samples on it.
+    run_native("probe").expect(
+        "no native archiver available to compare against — install `7zz`/`7z` \
+         (`brew install sevenzip`, `apt install p7zip-full`) or `unzip`. This lane exists \
+         only for the comparison, so an absent baseline is a setup error, not a pass.",
+    );
+
+    for i in 0..WARMUPS {
+        measure_unified_archive_extraction(
+            &archive_path,
+            &temp_dir.path().join(format!("ua_w{i}")),
         );
+        run_native(&format!("w{i}")).expect("native warm-up must succeed");
+    }
+
+    let mut ua_samples = Vec::with_capacity(SAMPLES);
+    let mut native_samples = Vec::with_capacity(SAMPLES);
+    for i in 0..SAMPLES {
+        ua_samples.push(measure_unified_archive_extraction(
+            &archive_path,
+            &temp_dir.path().join(format!("ua_{i}")),
+        ));
+        native_samples.push(run_native(&format!("s{i}")).expect("native sample must succeed"));
+    }
+
+    let median = |mut xs: Vec<Duration>| -> Duration {
+        xs.sort_unstable();
+        xs[xs.len() / 2]
+    };
+    let ua_time = median(ua_samples);
+    let native_time = median(native_samples);
 
     let ratio = ua_time.as_secs_f64() / native_time.as_secs_f64();
     assert!(
         ratio <= SC010_MAX_RATIO,
-        "SC-010 regression: unified-archive took {ua_time:?} against the native archiver's \
-         {native_time:?}, a ratio of {ratio:.2}x (ceiling {SC010_MAX_RATIO}x)"
+        "SC-010 regression: unified-archive's median of {SAMPLES} samples was {ua_time:?} \
+         against the native archiver's {native_time:?}, a ratio of {ratio:.2}x \
+         (ceiling {SC010_MAX_RATIO}x)"
     );
 }
 
@@ -269,11 +342,18 @@ fn test_performance_ratio_calculation() {
         ratio
     );
 
-    // This is exactly at the SC-010 threshold, and it is the same constant
-    // `perf_baseline_ratio_meets_sc010` compares against — so a silent edit
-    // to the ceiling shows up here too.
+    // R0002-0083: assert the CEILING, not just that 1.2 fits under it.
+    //
+    // This used to be `ratio <= SC010_MAX_RATIO` with a synthetic ratio fixed
+    // at 1.2, so relaxing the constant to 2 or 10 still passed — only
+    // *tightening* it was ever detected, which is the opposite of what a
+    // threshold guard is for. The approved value is stated directly, so an
+    // edit in either direction has to come with an edit here and a reason.
     assert!(
-        ratio <= SC010_MAX_RATIO,
-        "Ratio {ratio} exceeds the SC-010 threshold {SC010_MAX_RATIO}"
+        (SC010_MAX_RATIO - 1.2).abs() < f64::EPSILON,
+        "SC-010's approved ceiling is 1.2x (20% slower than a native archiver). \
+         It is now {SC010_MAX_RATIO}. Changing it is a decision about the \
+         project's performance promise, not a test detail — record it and update \
+         this assertion deliberately."
     );
 }
