@@ -59,19 +59,61 @@ while [[ $# -gt 0 ]]; do
         --with-windows-check) with_windows=1; shift ;;
         --with-cross-check)   with_cross=1; shift ;;
         --allow-contention)   allow_contention=1; shift ;;
-        --artifacts)          artifacts="${2:-}"; shift 2 ;;
+        # R0002-0042: `shift 2` with only one argument left fails, and this
+        # script deliberately runs without `-e`, so the failed shift left "$@"
+        # unchanged and the loop re-processed the same `--artifacts` forever.
+        # Require the value before shifting.
+        --artifacts)
+            if [[ $# -lt 2 || -z "${2:-}" || "${2}" == -* ]]; then
+                echo "--artifacts requires a directory argument" >&2
+                exit 2
+            fi
+            artifacts="$2"; shift 2 ;;
         -h|--help)            usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
 done
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "${repo_root}"
+# An unchecked `cd` would run every lane against whatever directory the caller
+# happened to be in — the same class of silently-continuing failure as
+# R0002-0047's unchecked evidence writes, so it is fixed alongside them.
+cd "${repo_root}" || { echo "cannot cd to ${repo_root}" >&2; exit 2; }
 
 short_sha="$(git rev-parse --short HEAD 2>/dev/null || echo nogit)"
 today="$(date -u +%Y-%m-%d)"
-artifacts="${artifacts:-/Volumes/Temp/claude/gate/release-${today}-${short_sha}}"
-mkdir -p "${artifacts}"
+# R0002-0043: every run gets its own directory, and its own identity.
+#
+# The default used to be `release-<date>-<sha>`, `mkdir -p` accepted it when it
+# already existed, and every lane log and the summary were written with
+# truncating redirection. Two runs of the same commit on the same day therefore
+# overwrote each other's evidence in place, and nothing in the record said which
+# run had produced it. A second run that failed could leave a directory whose
+# contents were half from a first run that passed.
+#
+# `mkdir` without `-p` on the leaf is the claim: it fails if the directory
+# already exists, so a run cannot silently adopt another's output. An
+# explicitly supplied `--artifacts` is claimed the same way, so the caller is
+# told rather than quietly sharing.
+run_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+if [[ -n "${artifacts}" ]]; then
+    mkdir -p "$(dirname "${artifacts}")"
+    if ! mkdir "${artifacts}" 2>/dev/null; then
+        if [[ -d "${artifacts}" ]] && [[ -z "$(ls -A "${artifacts}" 2>/dev/null)" ]]; then
+            : # an empty directory the caller prepared is fine to claim
+        else
+            echo "refusing to write into an existing non-empty artifacts directory:" >&2
+            echo "  ${artifacts}" >&2
+            echo "Pass a fresh path, or remove it, so this run's evidence cannot be" >&2
+            echo "mixed with another run's." >&2
+            exit 2
+        fi
+    fi
+else
+    artifacts="/Volumes/Temp/claude/gate/release-${today}-${short_sha}-${run_id}"
+    mkdir -p "$(dirname "${artifacts}")"
+    mkdir "${artifacts}"
+fi
 summary="${artifacts}/SUMMARY.md"
 
 # Where cargo will actually build. Read, never set — that setting is
@@ -81,10 +123,33 @@ target_dir="$(cargo metadata --format-version 1 --no-deps 2>/dev/null \
     | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
 
 # --- Preamble: the fingerprint. Condition 4. -------------------------------
+# R0002-0044: hash the CONTENT of what will be compiled, not the status text.
+#
+# The digest was `git status --porcelain` plus `git diff`. `git diff` shows only
+# unstaged changes, and `--porcelain` gives status letters and paths for
+# untracked files — not their bytes. So editing an already-staged blob, or
+# changing the contents of an existing untracked source, left both inputs
+# identical and the fingerprint unchanged: two different trees, one digest.
+#
+# `git diff HEAD` covers staged and unstaged tracked changes together, and the
+# untracked files are hashed by content through `git hash-object`. Build
+# configuration is included explicitly because it changes what the lanes mean.
+fingerprint_inputs() {
+    git status --porcelain 2>/dev/null
+    git diff HEAD 2>/dev/null
+    # Untracked, respecting .gitignore: content, not just names.
+    git ls-files --others --exclude-standard -z 2>/dev/null \
+        | xargs -0 -r git hash-object -- 2>/dev/null
+    # These decide what every lane compiles, tracked or not.
+    for f in Cargo.toml Cargo.lock rust-toolchain rust-toolchain.toml .cargo/config.toml; do
+        [[ -f "${f}" ]] && printf '%s ' "${f}" && shasum -a 256 "${f}"
+    done
+}
 dirty="$(git status --porcelain 2>/dev/null)"
-dirty_digest="clean"
+tree_digest="$(fingerprint_inputs | shasum -a 256 | cut -d' ' -f1)"
+dirty_digest="clean sha256=${tree_digest}"
 if [[ -n "${dirty}" ]]; then
-    dirty_digest="DIRTY sha256=$( { git status --porcelain; git diff; } | shasum -a 256 | cut -d' ' -f1 )"
+    dirty_digest="DIRTY sha256=${tree_digest}"
 fi
 
 {
@@ -127,13 +192,37 @@ fi
 # directory? Verified to separate the two cases cleanly.
 same_target=()
 other_builds=0
+probe_failures=0
 for pid in $(pgrep -x cargo 2>/dev/null; pgrep -x rustc 2>/dev/null); do
-    if [[ -n "${target_dir}" ]] && lsof -p "${pid}" 2>/dev/null | grep -qF -- "${target_dir}"; then
+    if [[ -z "${target_dir}" ]]; then
+        other_builds=$((other_builds + 1))
+        continue
+    fi
+    # R0002-0046: capture, then match. With `pipefail` set, `grep -q` exits as
+    # soon as it finds the path while `lsof` is still writing, `lsof` dies of
+    # SIGPIPE, and the pipeline's status is the failure — so a POSITIVE match
+    # read as "no contention" and the gate started against a live build. The
+    # whole listing is now read into a variable first, which also lets a probe
+    # that genuinely could not run be told apart from a definite non-match.
+    open_files="$(lsof -p "${pid}" 2>/dev/null)"
+    probe_rc=$?
+    if [[ ${probe_rc} -ne 0 && -z "${open_files}" ]]; then
+        probe_failures=$((probe_failures + 1))
+        continue
+    fi
+    if printf '%s\n' "${open_files}" | grep -qF -- "${target_dir}"; then
         same_target+=("${pid}")
     else
         other_builds=$((other_builds + 1))
     fi
 done
+
+if [[ "${probe_failures}" -gt 0 ]]; then
+    # Not a non-match: an unknown. Say so rather than counting it as clear.
+    echo "note: could not inspect ${probe_failures} cargo/rustc process(es) —" >&2
+    echo "      contention cannot be ruled out for them (lsof needs privileges" >&2
+    echo "      for processes owned by another user)." >&2
+fi
 
 if [[ "${#same_target[@]}" -gt 0 ]]; then
     echo "contention: ${#same_target[@]} process(es) are building into ${target_dir}" >&2
@@ -157,6 +246,20 @@ lane_names=()
 lane_cmds=()
 lane_exits=()
 
+# R0002-0047: a lane's evidence is part of its result.
+#
+# The native exit code was captured correctly, but the status of the `printf`
+# that appends the LANE_EXIT marker was discarded — as was the final summary
+# append. A disk filling up or a permission change partway through therefore
+# produced a gate that reported success over records that were never written,
+# and the missing marker is exactly the signal that means `lost` rather than
+# green. Losing the ability to tell them apart is worse than a failed lane.
+evidence_failures=0
+record_evidence_failure() {
+    evidence_failures=$((evidence_failures + 1))
+    echo "EVIDENCE FAILURE: could not write $1" >&2
+}
+
 run_lane() {
     local name="$1"; shift
     local log="${artifacts}/${name}.txt"
@@ -165,7 +268,7 @@ run_lane() {
     local rc=$?
     # The marker goes in AFTER the command terminates. If it is missing, the
     # run was interrupted and the lane is `lost`, not green.
-    printf 'LANE_EXIT=%s\n' "${rc}" >> "${log}"
+    printf 'LANE_EXIT=%s\n' "${rc}" >> "${log}" || record_evidence_failure "${log}"
     lane_names+=("${name}")
     lane_cmds+=("$*")
     lane_exits+=("${rc}")
@@ -308,9 +411,49 @@ gate_exit=0
     echo
     echo "- finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "- artifacts: \`${artifacts}\`"
-} >> "${summary}"
+    echo "- run id: \`${run_id}\`"
+} >> "${summary}" || record_evidence_failure "${summary}"
+
+# --- R0002-0045: did the inputs hold still? --------------------------------
+#
+# The preamble fingerprints the tree before any lane runs and nothing checked
+# it again. This script is long by design and accepts a dirty worktree, so an
+# editor save between lanes could change what later lanes compiled while the
+# recorded fingerprint still described the tree as it was at launch. The result
+# would then be attributed to a tree that no longer existed — and the lanes
+# would disagree with each other about what they had tested.
+#
+# Freezing the inputs is not this script's call to make: it does not own the
+# worktree. What it can do is refuse to certify a run whose inputs moved.
+tree_digest_after="$(fingerprint_inputs | shasum -a 256 | cut -d' ' -f1)"
+if [[ "${tree_digest_after}" != "${tree_digest}" ]]; then
+    {
+        echo
+        echo '## Attribution'
+        echo
+        echo "- **INPUTS CHANGED DURING THE RUN.** Before: \`${tree_digest}\`;"
+        echo "  after: \`${tree_digest_after}\`. The lanes above did not all compile the"
+        echo "  same tree, so this gate certifies nothing and exits non-zero regardless"
+        echo "  of the individual lane results."
+    } >> "${summary}" || record_evidence_failure "${summary}"
+    echo "attribution: the tree changed while the gate was running." >&2
+    echo "  before: ${tree_digest}" >&2
+    echo "  after:  ${tree_digest_after}" >&2
+    echo "  The lane results cannot be attributed to a single tree. Re-run on a" >&2
+    echo "  quiescent worktree." >&2
+    gate_exit=1
+fi
+
+# R0002-0047: evidence that could not be written is an infrastructure failure,
+# not a detail. A green gate over records that do not exist is the one outcome
+# this script must never produce.
+if [[ "${evidence_failures}" -gt 0 ]]; then
+    echo "gate: ${evidence_failures} evidence write(s) failed — results are not durable." >&2
+    gate_exit=1
+fi
 
 echo
 echo "summary: ${summary}"
+echo "RUN_ID=${run_id}"
 echo "GATE_EXIT=${gate_exit}"
 exit "${gate_exit}"

@@ -59,27 +59,54 @@ with open(sys.argv[1], 'wb') as f:
     f.write(b'Z')
 " "${workdir}/staging/sparse.bin"
 
-    "${tar_bin}" -cSf "${target}" -C "${workdir}/staging" sparse.bin
+    # R0002-0048: build and validate in staging, install last. This wrote
+    # directly over the committed `sparse.tar` and only then checked whether the
+    # result was sparse-encoded at all — so a `tar` that silently produced a
+    # dense archive destroyed the good fixture and then removed the bad one,
+    # leaving nothing.
+    staged_tar="${workdir}/sparse.tar"
+    "${tar_bin}" -cSf "${staged_tar}" -C "${workdir}/staging" sparse.bin
 
     # Verify it is actually sparse-ENCODED rather than merely accepted. Two
     # independent checks, because either alone can pass on a dense archive:
     # the physical size must be far under the logical one, and the member's
     # typeflag must be 'S' (GNU sparse).
-    physical=$(stat -f %z "${target}" 2>/dev/null || stat -c %s "${target}")
+    # R0002-0051: `stat -f` is a FORMAT string on BSD and a FILESYSTEM query on
+    # GNU coreutils. The old one-liner ran both inside a single command
+    # substitution, so on GNU the first command could print filesystem
+    # information for the target *and* fail on the `%z` operand, after which the
+    # fallback appended a real byte count to that output — leaving `physical`
+    # holding a mix of prose and a number, which the `-ge` comparison below then
+    # tried to read as an integer. Try each separately and keep only a result
+    # that is actually a number.
+    physical=""
+    for probe in "stat -f %z" "stat -c %s"; do
+        candidate="$(${probe} "${staged_tar}" 2>/dev/null || true)"
+        if [[ "${candidate}" =~ ^[0-9]+$ ]]; then
+            physical="${candidate}"
+            break
+        fi
+    done
+    if [[ -z "${physical}" ]]; then
+        echo "error: could not determine the size of ${staged_tar} (no usable stat)." >&2
+        exit 1
+    fi
     if [[ "${physical}" -ge 1048576 ]]; then
         echo "error: wrote a DENSE ${physical}-byte archive — ${tar_bin} is not sparse-encoding." >&2
-        rm -f "${target}"
+        echo "       the committed fixture is untouched." >&2
         exit 1
     fi
     typeflag=$(python3 -c "
 import sys
 print(chr(open(sys.argv[1],'rb').read(512)[156]))
-" "${target}")
+" "${staged_tar}")
     if [[ "${typeflag}" != "S" ]]; then
         echo "error: member typeflag is '${typeflag}', expected 'S' (GNU sparse)." >&2
-        rm -f "${target}"
+        echo "       the committed fixture is untouched." >&2
         exit 1
     fi
+    # Only now, with both checks passed, does the committed fixture change.
+    cp "${staged_tar}" "${target}"
     echo "wrote sparse.tar (${physical} bytes, typeflag S, 1 MiB logical)"
 fi
 

@@ -83,6 +83,30 @@ want() {
     return 0
 }
 
+# R0002-0049: a multi-volume set is ONE artifact.
+#
+# The two multipart groups keyed only on `part1`, so with part1 present and a
+# later part missing — a half-finished earlier run, a partial checkout —
+# nothing was regenerated and the script said "skip", leaving the tests to run
+# against an incomplete set. Regenerate if any member is absent.
+#
+# `glob_present` is how a set whose part COUNT is decided by the archiver
+# (`-v20k` against a payload of a given size) is checked without hard-coding
+# that count here: at least the named first part plus one more must exist.
+want_volume_set() {
+    local first="$1" glob="$2"
+    local parts
+    parts=$(find "$fixtures" -maxdepth 1 -name "$glob" 2>/dev/null | wc -l | tr -d ' ')
+    if [[ $force -eq 0 && -e "$fixtures/$first" && "$parts" -ge 2 ]]; then
+        echo "skip  $glob ($parts parts present; pass --force to regenerate)"
+        return 1
+    fi
+    if [[ $force -eq 0 && -e "$fixtures/$first" ]]; then
+        echo "note  regenerating $glob — only $parts part(s) present, a set needs at least 2"
+    fi
+    return 0
+}
+
 # rar `a` updates an existing archive rather than replacing it, so clear the
 # target first or a regeneration silently keeps stale entries.
 run_rar() {
@@ -196,8 +220,13 @@ fi
 #    compressed 48 KiB of repeating text would not. Needed for the
 #    missing-volume test: the UnRAR volume-change callback must fail with a
 #    bounded typed error instead of retrying forever (ticgit d3cfce).
-if want "test_multivol.part1.rar"; then
-    rm -f "$fixtures"/test_multivol.part*.rar
+# R0002-0048: the committed parts are NOT removed here. This block used to
+# `rm -f "$fixtures"/…` before invoking `rar`, so a failure anywhere after that
+# — a missing archiver, a full disk, a quarantined binary — left the repository
+# with no fixture and nothing to recover from. Staging is cleared instead, and
+# the install at the end of the script is the only writer into `$fixtures`.
+# Obsolete parts from a set that shrank are retired there, after publication.
+if want_volume_set "test_multivol.part1.rar" "test_multivol.part*.rar"; then
     rm -f "$staging"/test_multivol.part*.rar
     run_rar a -m0 -v20k -ep -idq test_multivol.rar volume_payload.bin
     for part in "$staging"/test_multivol.part*.rar; do
@@ -215,8 +244,7 @@ fi
 #    test_multivol.part1.rar cannot show this because it holds one entry.
 #    Argument order is storage order, so volume_payload.bin splits and
 #    tail_marker.txt lands after it (ticgit 3b4d15 remainder).
-if want "test_multivol_tail.part1.rar"; then
-    rm -f "$fixtures"/test_multivol_tail.part*.rar
+if want_volume_set "test_multivol_tail.part1.rar" "test_multivol_tail.part*.rar"; then
     rm -f "$staging"/test_multivol_tail.part*.rar
     run_rar a -m0 -v20k -ep -idq test_multivol_tail.rar volume_payload.bin tail_marker.txt
     for part in "$staging"/test_multivol_tail.part*.rar; do
@@ -229,8 +257,61 @@ if [[ ${#made[@]} -eq 0 ]]; then
     exit 0
 fi
 
+# R0002-0050: verify BEFORE installing, and let a failure fail the script.
+#
+# These checks used to run *after* the fixtures had been copied into place, and
+# every failure was turned into `echo "WARN: …"` — which succeeds. A corrupt
+# fixture was therefore published and the script exited 0 having printed a
+# warning nobody had to act on. They now run against staging, a failure aborts
+# before anything is installed, and "the verifier is not installed" is reported
+# as its own outcome rather than folded into success.
+verify_failures=0
+if command -v "$UNRAR_BIN" >/dev/null 2>&1; then
+    echo
+    echo "=== unrar verification (staging, before install) ==="
+    for name in "${made[@]}"; do
+        case "$name" in
+            test_multivol.part1.rar)
+                "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
+            test_multivol.part*)
+                : ;;  # covered by part1
+            test_multivol_tail.part1.rar)
+                "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
+            test_multivol_tail.part*)
+                : ;;  # covered by part1
+            test_encrypted_recovery.rar|test_encrypted_data_recovery.rar)
+                "$UNRAR_BIN" t "-p$PASSWORD" "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
+            *)
+                "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
+        esac
+    done
+    if [[ "$verify_failures" -gt 0 ]]; then
+        echo "error: $verify_failures fixture(s) failed \`unrar t\` — refusing to install." >&2
+        echo "       the committed fixtures are untouched." >&2
+        exit 1
+    fi
+    echo "all generated fixtures test clean"
+else
+    # Distinct from "verified": nothing was checked, and the caller should know
+    # that before committing the result.
+    echo
+    echo "WARNING: $UNRAR_BIN is not installed, so NOTHING WAS VERIFIED." >&2
+    echo "         Install unrar and re-run before committing these fixtures." >&2
+fi
+
+# Publication. The only writer into $fixtures, and it runs only after every
+# available verifier has passed (R0002-0048 / R0002-0050).
 for name in "${made[@]}"; do
     cp "$staging/$name" "$fixtures/$name"
+done
+
+# Retire parts left over from a set that shrank — after publication, so a
+# failure above never removes a committed part (R0002-0048).
+for glob in "test_multivol.part*.rar" "test_multivol_tail.part*.rar"; do
+    while IFS= read -r stale; do
+        base="$(basename "$stale")"
+        [[ -e "$staging/$base" ]] || { echo "retire $base (no longer part of the set)"; rm -f "$stale"; }
+    done < <(find "$fixtures" -maxdepth 1 -name "$glob" 2>/dev/null)
 done
 
 echo
@@ -238,29 +319,6 @@ echo "=== generated ==="
 for name in "${made[@]}"; do
     printf '%s  %s\n' "$(shasum -a 256 "$fixtures/$name" | cut -d' ' -f1)" "$name"
 done
-
-# unrar is a separate binary and is not quarantined, so these checks are
-# fast even when `rar` itself is slow.
-if command -v "$UNRAR_BIN" >/dev/null 2>&1; then
-    echo
-    echo "=== unrar verification ==="
-    for name in "${made[@]}"; do
-        case "$name" in
-            test_multivol.part1.rar)
-                "$UNRAR_BIN" t "$fixtures/$name" || echo "WARN: $name failed unrar t" ;;
-            test_multivol.part*)
-                : ;;  # covered by part1
-            test_multivol_tail.part1.rar)
-                "$UNRAR_BIN" t "$fixtures/$name" || echo "WARN: $name failed unrar t" ;;
-            test_multivol_tail.part*)
-                : ;;  # covered by part1
-            test_encrypted_recovery.rar|test_encrypted_data_recovery.rar)
-                "$UNRAR_BIN" t "-p$PASSWORD" "$fixtures/$name" || echo "WARN: $name failed unrar t" ;;
-            *)
-                "$UNRAR_BIN" t "$fixtures/$name" || echo "WARN: $name failed unrar t" ;;
-        esac
-    done
-fi
 
 echo
 echo "Next: update FIXTURE_RECOVERY in tests/recovery_percentage_edge_cases.rs"
