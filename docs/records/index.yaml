@@ -744,6 +744,13 @@ records:
     file: MADR-0032-r0001-selective-ratio-denominator.md
     reviews: [R0001-0041]
     mentions: [AD-0003, AD-0029]
+  - id: MADR-0033
+    type: MADR
+    title: "AD: SC-010 is scoped to a defined measurement; the 1.2x ceiling stands"
+    status: active
+    file: MADR-0033-sc010-measurement-scope-and-profile.md
+    reviews: [R0002-0056, R0002-0057, R0002-0081, R0002-0083, R0074-0070, R0080-0071]
+    ois: [OI-0056-010]
   - id: DD-024-001
     type: DD
     title: "RAR5 parse_rar5_recovery Panic Fix"

@@ -103,6 +103,7 @@ Generated view; the authoritative catalogue is [`index.yaml`](index.yaml). See [
 - [MADR-0030](MADR-0030-r0080-reject-null-header-format-error.md) — AD: NULL-pathname libarchive headers are uniformly omitted, not format errors
 - [MADR-0031](MADR-0031-r0001-tiny-file-extension-precedence.md) — AD: Files too small to carry magic bytes fall back to any extension mapping
 - [MADR-0032](MADR-0032-r0001-selective-ratio-denominator.md) — AD: For selective extraction the archive-ratio guard is informational; the byte caps bind
+- [MADR-0033](MADR-0033-sc010-measurement-scope-and-profile.md) — AD: SC-010 is scoped to a defined measurement; the 1.2x ceiling stands
 
 ## Design Change Records (DCR)
 
