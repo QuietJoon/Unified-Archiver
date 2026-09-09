@@ -78,15 +78,23 @@ fn no_read_walk_compares_the_warn_status_on_its_own() {
         .filter(|(_, line)| line.contains("ARCHIVE_WARN"))
         .collect();
 
-    // Two are legitimate: `next_header_status` classifies the header status,
-    // and `checked_data_skip` applies the same accept-on-warn rule to
-    // `archive_read_data_skip`, which is a different libarchive call with its
-    // own return.
+    // Three are legitimate, each owning a different libarchive call's return:
+    // `next_header_status` classifies the header status, `checked_data_skip`
+    // applies the same accept-on-warn rule to `archive_read_data_skip`, and
+    // `WriteDiskGuard::close` classifies `archive_write_close` (R0002-0031).
+    //
+    // The third was added deliberately and is not a read walk: it is the
+    // *write* handle's teardown, where libarchive reports its deferred
+    // directory fixups. Its warn tolerance is its own policy decision — an
+    // unprivileged extractor cannot set an owner and is not expected to — and
+    // folding it into the header classifier would make one rule answer two
+    // unrelated questions. A FOURTH site is still a walk deciding for itself.
     assert!(
-        comparisons.len() <= 2,
+        comparisons.len() <= 3,
         "ARCHIVE_WARN is compared in {} places: {:?}. The header policy lives \
-         in `next_header_status` and the skip policy in `checked_data_skip`; a \
-         third site is a walk deciding for itself again.",
+         in `next_header_status`, the skip policy in `checked_data_skip`, and \
+         the disk-writer teardown policy in `WriteDiskGuard::close`; a fourth \
+         site is a walk deciding for itself again.",
         comparisons.len(),
         comparisons
     );

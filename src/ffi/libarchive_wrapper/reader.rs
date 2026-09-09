@@ -55,6 +55,27 @@ unsafe fn entry_declared_size(entry: *mut LibarchiveEntry) -> Option<u64> {
     u64::try_from(unsafe { archive_entry_size(entry) }).ok()
 }
 
+/// Reserve `additional` bytes fallibly, or refuse with the same typed error the
+/// known-size path uses (R0002-0036).
+///
+/// The known-size read already calls `try_reserve` once up front. The
+/// unknown-size read grew with bare `resize` / `extend_from_slice`, which abort
+/// the process on allocation failure. Its byte caps do not make that
+/// unreachable: a cap is a policy statement about how much this crate is
+/// willing to hold, not evidence that the allocator can hand over the next
+/// chunk — and the unknown-size fallback cap is the largest one there is, so
+/// this is the path most likely to ask for memory the system does not have.
+/// A within-limit extraction taking down the process is not a failure mode a
+/// library gets to have.
+fn reserve_or_refuse(buffer: &mut Vec<u8>, additional: usize) -> Result<()> {
+    buffer.try_reserve(additional).map_err(|_| {
+        ArchiveError::operation_blocked(
+            crate::error::ops::EXTRACT_TO_MEMORY,
+            format!("Failed to allocate {additional} more bytes"),
+        )
+    })
+}
+
 /// How many bytes of *data* the decoder is supposed to deliver for this
 /// entry — the end of its last sparse run, or `None` when the entry is not
 /// sparse (R0002-0004).
@@ -111,8 +132,56 @@ unsafe fn entry_sparse_data_end(entry: *mut LibarchiveEntry) -> Option<u64> {
 /// error ladders used to maintain.
 struct WriteDiskGuard(*mut Archive);
 
+impl WriteDiskGuard {
+    /// Tear the disk writer down and *report* a failure (R0002-0031).
+    ///
+    /// `Drop` frees the handle and throws the return code away, which is the
+    /// right behaviour while unwinding — there is already an error on its way
+    /// out and a second one cannot be returned — but it was also what every
+    /// success path did. libarchive's disk writer defers work to teardown
+    /// (directory fixups: the modes and times of extracted directories are
+    /// applied only once their contents are complete), so a failure there is
+    /// reported at close and nowhere else. Discarding it meant an extraction
+    /// that did not finish applying what it promised still returned `Ok(())`.
+    ///
+    /// `archive_write_close` is called before `archive_write_free` because
+    /// `free` performs the close itself and then invalidates the handle,
+    /// leaving nothing to read `archive_error_string` from. Closing first
+    /// keeps the diagnostic.
+    ///
+    /// `ARCHIVE_WARN` is deliberately tolerated: the disk writer warns for
+    /// things an unprivileged extractor cannot do and is not expected to —
+    /// setting an owner, say — and turning those into extraction failures
+    /// would refuse archives that extract correctly today. Only the
+    /// fatal-class results fail.
+    ///
+    /// **This does not promise to catch every upstream metadata failure.**
+    /// Some are reported per entry and some not at all; checking close closes
+    /// the gap where libarchive *does* tell us and we were not listening.
+    fn close(self) -> Result<()> {
+        let handle = self.0;
+        // Disarm `Drop` — ownership is consumed here.
+        std::mem::forget(self);
+
+        let status = unsafe { archive_write_close(handle) };
+        let failure = (status < ARCHIVE_WARN).then(|| unsafe { get_archive_error(handle) });
+        unsafe { archive_write_free(handle) };
+
+        match failure {
+            Some(message) => Err(ArchiveError::format(
+                None,
+                format!("disk writer teardown failed: {message}"),
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
 impl Drop for WriteDiskGuard {
     fn drop(&mut self) {
+        // Best-effort: see `close` for why the success paths must not rely on
+        // this. Drop runs while unwinding, where a second error has nowhere
+        // to go.
         unsafe { archive_write_free(self.0) };
     }
 }
@@ -1655,7 +1724,7 @@ impl LibarchiveArchive {
             if ext.is_null() {
                 return Err(ArchiveError::format(None, "Failed to create disk writer"));
             }
-            let _ext_guard = WriteDiskGuard(ext);
+            let ext_guard = WriteDiskGuard(ext);
 
             let flags = extract_flags(overwrite, preserve_permissions, preserve_times);
 
@@ -2085,6 +2154,14 @@ impl LibarchiveArchive {
                 crate::error::ops::EXTRACT_ALL,
             )?;
 
+            // R0002-0031: tear the disk writer down and check it. This is
+            // where libarchive applies its deferred directory fixups — the
+            // modes and times of extracted directories, held back until their
+            // contents are complete — so a failure there is reported here and
+            // nowhere else. Discarding it let an extraction that did not
+            // finish applying what it promised return `Ok`.
+            ext_guard.close()?;
+
             // Anything the earlier walks recorded on this handle — the
             // eager probe at `open`, a prior `list_files` — rides out on
             // the channel this method already has, so the common path
@@ -2312,9 +2389,14 @@ impl LibarchiveArchive {
                     let _ = std::fs::remove_file(&stage);
                     return Err(ArchiveError::format(None, error_msg));
                 }
-                // Close the disk writer before installing, matching
-                // the free order the manual ladder maintained.
-                drop(ext_guard);
+                // Close the disk writer before installing, matching the free
+                // order the manual ladder maintained. R0002-0031: checked, so
+                // a deferred-fixup failure reported only at teardown cannot
+                // pass for a successful extraction.
+                if let Err(e) = ext_guard.close() {
+                    let _ = std::fs::remove_file(&stage);
+                    return Err(e);
+                }
 
                 // R0076-0035: install atomically now that every
                 // libarchive bookkeeping step has succeeded,
@@ -2621,9 +2703,11 @@ impl LibarchiveArchive {
                                     ),
                                 ));
                             };
+                            reserve_or_refuse(&mut buffer, gap_len)?;
                             buffer.resize(buffer.len() + gap_len, 0);
                         }
                         if size > 0 {
+                            reserve_or_refuse(&mut buffer, size)?;
                             // `buff` is non-null here (checked above).
                             let slice = std::slice::from_raw_parts(buff as *const u8, size);
                             buffer.extend_from_slice(slice);
@@ -2665,6 +2749,8 @@ impl LibarchiveArchive {
                             ),
                         ));
                     }
+                    let fill = declared.saturating_sub(buffer.len());
+                    reserve_or_refuse(&mut buffer, fill)?;
                     buffer.resize(declared, 0);
                 }
 

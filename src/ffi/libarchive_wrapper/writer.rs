@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Bytes handed to `archive_write_data` per native call (R0002-0032).
+///
+/// Both write arms use it, so an in-memory member and a streamed one report
+/// progress — and observe cancellation — at the same cadence. The value is the
+/// stream path's long-standing buffer size; what changed is that the buffered
+/// path now shares it instead of passing the whole slice at once.
+const WRITE_CHUNK: usize = 64 * 1024;
+
 /// Data source for `write_entry`: either a fully buffered slice or a streamed reader.
 enum EntryDataSource<'a> {
     Bytes(&'a [u8]),
@@ -875,7 +883,7 @@ impl LibarchiveArchive {
 
         // Lazily allocate the streaming scratch buffer the first time we need it.
         if matches!(source, EntryDataSource::Stream { .. }) && self.stream_buffer.is_empty() {
-            self.stream_buffer.resize(64 * 1024, 0);
+            self.stream_buffer.resize(WRITE_CHUNK, 0);
         }
 
         // Borrow split: stream_buffer / progress / bytes_written are
@@ -993,9 +1001,25 @@ impl LibarchiveArchive {
 
         let written = match source {
             EntryDataSource::Bytes(data) => {
-                if !data.is_empty() {
+                // R0002-0032: write in bounded chunks, notifying between them.
+                //
+                // One `archive_write_data` for the whole slice hands a
+                // multi-gigabyte member to the compressor in a single native
+                // call, and nothing — progress, cancellation — is observed
+                // until it returns. The stream arm and the native ZIP writer
+                // both already chunk, so picking the in-memory API silently
+                // changed cancellation latency from "one chunk" to "one
+                // entry" for identical content.
+                //
+                // `WRITE_CHUNK` matches the stream arm's buffer so the two
+                // paths report progress at the same cadence.
+                for chunk in data.chunks(WRITE_CHUNK) {
                     let n = unsafe {
-                        archive_write_data(write_handle, data.as_ptr() as *const c_void, data.len())
+                        archive_write_data(
+                            write_handle,
+                            chunk.as_ptr() as *const c_void,
+                            chunk.len(),
+                        )
                     };
                     if n < 0 {
                         let msg = unsafe { get_archive_error(write_handle) };
@@ -1005,21 +1029,24 @@ impl LibarchiveArchive {
                             std::io::Error::other(msg),
                         ));
                     }
-                    if n as usize != data.len() {
+                    if n as usize != chunk.len() {
                         return Err(ArchiveError::io(
                             "write_data",
                             archive_path,
                             std::io::Error::other(format!(
                                 "Short write: requested {} bytes, wrote {} bytes",
-                                data.len(),
+                                chunk.len(),
                                 n
                             )),
                         ));
                     }
+                    notify(chunk.len() as u64)?;
                 }
-                // Always notify (even for empty data) so per-entry
-                // progress callbacks fire (R0071-0007).
-                notify(data.len() as u64)?;
+                // An empty entry produces no chunks, so notify once for it —
+                // per-entry progress callbacks must still fire (R0071-0007).
+                if data.is_empty() {
+                    notify(0)?;
+                }
                 size
             }
             EntryDataSource::Stream {
