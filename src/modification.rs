@@ -681,10 +681,25 @@ impl Archive {
         // callers can freely queue removes before adds (an added-only
         // path has no source entry to target — the existing contract
         // documented in `test_modify_add_and_remove_queues_are_independent`).
+        //
+        // R0002-0035: compare on separator-normalised paths. The modify path
+        // reads its source through libarchive, whose `parse_entry` publishes
+        // the archived bytes as-is, while the native ZIP/RAR/7z parsers route
+        // through `normalize_path`. A ZIP member stored as `dir\file.txt`
+        // therefore lists as `dir/file.txt` through `Archive::open` and as
+        // `dir\file.txt` through the modify view, so an exact `==` here found
+        // nothing and `remove_entry` reported 0 removals for an entry that is
+        // plainly in the archive.
+        //
+        // Only the comparison is normalised. Trailing slashes are left alone,
+        // so `remove_entry("d")` still does not match a directory `d/` — that
+        // is a separate question from separator spelling, and widening it here
+        // would silently remove more than the caller named.
+        let key = crate::ffi::common::normalize_path(path);
         let matching_ids: Vec<usize> = self
             .list_files()?
             .iter()
-            .filter(|e| e.path == path)
+            .filter(|e| crate::ffi::common::normalize_path(&e.path) == key)
             .map(|e| e.id)
             .collect();
         let removed_count = matching_ids.len();
@@ -1193,6 +1208,43 @@ impl Archive {
         }))
     }
 
+    /// Open a retained entry's payload for replay, addressing it by its stable
+    /// listing id rather than by name (R0002-0029).
+    ///
+    /// `remove_entry_by_id` exists so a caller can delete ONE of two records that
+    /// share a path — the repair an archive with duplicates needs. But the replay
+    /// then re-read every survivor with `extract_to_stream(&entry.path)`, and the
+    /// by-name single-entry gate refuses a duplicate path outright. So the API
+    /// could queue the removal and then fail to perform it: the exact archive it
+    /// advertises repairing was the one it could not rewrite. A 7z source shows
+    /// this plainly; ZIP reaches its own collapsed-duplicate refusal first.
+    ///
+    /// The id-based route bypasses `validate_single_entry`'s duplicate-path check
+    /// by construction, because the caller already holds the resolved entry from
+    /// the same validated snapshot. Limits are `unlimited` deliberately: this is a
+    /// replay of bytes the source archive already contains and the caller already
+    /// passed the commit-level gates for, so re-imposing a per-entry ceiling here
+    /// would refuse to rewrite archives it happily reads.
+    ///
+    /// A backend with no id-based stream hits the trait default and falls back to
+    /// the by-path route — fail-closed, since that route is the one that refuses
+    /// duplicates, so such a backend surfaces `OperationBlocked` rather than
+    /// silently replaying the wrong occurrence.
+    fn retained_stream(
+        src: &crate::extraction::ValidatedSource<'_>,
+        entry: &crate::entry::ArchiveEntry,
+    ) -> Result<crate::streaming::StreamingExtractor> {
+        match src.extract_to_stream_by_id(
+            entry,
+            &crate::security::ExtractionLimits::unlimited(),
+            ops::COMMIT_CHANGES,
+        ) {
+            Ok(stream) => Ok(stream),
+            Err(ArchiveError::NotImplemented { .. }) => src.extract_to_stream(&entry.path),
+            Err(e) => Err(e),
+        }
+    }
+
     /// After a failed staging-file creation, may we delete the path (R0002-0005)?
     ///
     /// Exclusive creation is what confers ownership, so this asks a narrow
@@ -1371,7 +1423,35 @@ impl Archive {
 
             match entry.entry_type {
                 EntryType::Directory => {
-                    new_archive.add_directory(&entry.path)?;
+                    // R0002-0028: a retained directory carries mtime and mode
+                    // like a retained file does, and `preserve_metadata` is
+                    // supposed to govern both. `add_directory` writes neither,
+                    // so a rewrite that changed one file silently reset every
+                    // directory in the archive to the backend's defaults.
+                    //
+                    // Routed through the same backend match the file arm uses,
+                    // for the same reason: `preserve` must select only the
+                    // writer method, so the two cannot drift.
+                    if preserve {
+                        match &mut new_archive.backend {
+                            #[cfg(feature = "zip-write")]
+                            ArchiveBackend::ZipWriter(w) => w.add_directory_entry_with_metadata(
+                                &entry.path,
+                                entry.modified,
+                                entry.permissions,
+                            )?,
+                            #[cfg(feature = "libarchive")]
+                            ArchiveBackend::Libarchive(b) => b.add_directory_entry_with_metadata(
+                                &entry.path,
+                                entry.modified,
+                                entry.permissions,
+                            )?,
+                            #[allow(unreachable_patterns)]
+                            _ => new_archive.add_directory(&entry.path)?,
+                        }
+                    } else {
+                        new_archive.add_directory(&entry.path)?;
+                    }
                     continue;
                 }
                 // Handled by the FR-022 skip above; the arm stays
@@ -1404,7 +1484,7 @@ impl Archive {
             match &mut new_archive.backend {
                 #[cfg(feature = "zip-write")]
                 ArchiveBackend::ZipWriter(w) => {
-                    let mut stream = src.extract_to_stream(&entry.path)?;
+                    let mut stream = Self::retained_stream(&src, entry)?;
                     if preserve {
                         w.add_file_from_reader_with_metadata(
                             &entry.path,
@@ -1419,7 +1499,7 @@ impl Archive {
                 #[cfg(feature = "libarchive")]
                 ArchiveBackend::Libarchive(b) => match streamable_size {
                     Some(size) => {
-                        let mut stream = src.extract_to_stream(&entry.path)?;
+                        let mut stream = Self::retained_stream(&src, entry)?;
                         if preserve {
                             b.add_file_from_reader_with_metadata(
                                 &entry.path,
@@ -1441,7 +1521,7 @@ impl Archive {
                         // tempfile so RAM is bounded by the
                         // streaming chunk, learn the size, then
                         // hand the staged file to the writer.
-                        let (mut staged, size) = stage_unknown_size_entry(&src, &entry.path)?;
+                        let (mut staged, size) = stage_unknown_size_entry(&src, entry)?;
                         if preserve {
                             b.add_file_from_reader_with_metadata(
                                 &entry.path,
@@ -1455,7 +1535,10 @@ impl Archive {
                     }
                 },
                 _ => {
-                    let data = src.extract_to_memory(&entry.path)?;
+                    let mut stream = Self::retained_stream(&src, entry)?;
+                    let mut data = Vec::new();
+                    std::io::Read::read_to_end(&mut stream, &mut data)
+                        .map_err(|e| ArchiveError::io(ops::COMMIT_CHANGES, self.path.clone(), e))?;
                     new_archive.add_file_from_data(&entry.path, &data)?;
                 }
             }
@@ -1593,10 +1676,27 @@ impl Archive {
                     .map_err(|e| ArchiveError::io("commit_preserve_mode", &self.path, e))?;
                 std::fs::set_permissions(temp_path, original_meta.permissions())
                     .map_err(|e| ArchiveError::io("commit_preserve_mode", temp_path, e))?;
+                // R0002-0030: `finish()` above closed and synced the writer,
+                // and this chmod dirtied the inode again afterwards. Nothing
+                // between here and the rename syncs it — syncing the parent
+                // directory makes the rename durable, not the mode change — so
+                // a crash could install an archive still carrying the staging
+                // permissions, which is precisely the widening R0079-0021
+                // exists to prevent. Push the changed metadata before the
+                // install.
+                let staged = std::fs::File::open(temp_path)
+                    .map_err(|e| ArchiveError::io("commit_sync_mode", temp_path, e))?;
+                staged
+                    .sync_all()
+                    .map_err(|e| ArchiveError::io("commit_sync_mode", temp_path, e))?;
             }
             #[cfg(not(unix))]
             if let Ok(original_meta) = lock_file.metadata() {
                 let _ = std::fs::set_permissions(temp_path, original_meta.permissions());
+                // Best-effort to match the mode carry itself; see the Unix arm.
+                if let Ok(staged) = std::fs::File::open(temp_path) {
+                    let _ = staged.sync_all();
+                }
             }
         }
 
@@ -1997,9 +2097,11 @@ fn cross_check_source_listing(
 #[cfg_attr(not(feature = "libarchive"), allow(dead_code))]
 fn stage_unknown_size_entry(
     src: &crate::extraction::ValidatedSource<'_>,
-    entry_path: &str,
+    entry: &crate::entry::ArchiveEntry,
 ) -> Result<(std::fs::File, u64)> {
-    let stream = src.extract_to_stream(entry_path)?;
+    // R0002-0029: by stable id, like every other retained-entry read.
+    let entry_path = entry.path.as_str();
+    let stream = Archive::retained_stream(src, entry)?;
     // R0081-0037: bound the staging of an unknown-size retained entry
     // at the standard unknown-size fallback ceiling so a
     // streaming-only source cannot fill the disk during the rewrite.

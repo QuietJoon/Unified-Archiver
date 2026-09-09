@@ -927,26 +927,6 @@ impl Archive {
     // Dead in a read-only profile (no write path calls it) and dead in a
     // write-only profile (no read surface at all), so one condition has to
     // cover both: allow unless this build has read AND a write operation.
-    #[cfg_attr(
-        not(all(
-            all(feature = "read", any(feature = "create", feature = "modify")),
-            feature = "integrity"
-        )),
-        allow(dead_code)
-    )]
-    /// Same as `extract_to_memory` but skips the per-call entry-list rebuild and
-    /// safety pre-check. Internal callers (e.g. `commit_changes`) use this when
-    /// the entry has already been validated against a fresh listing.
-    ///
-    /// **Prefer [`ValidatedSource::extract_to_memory`]** for new internal
-    /// callers — the token type makes the "we already validated this
-    /// entry's source" precondition a fact at the type level instead of a
-    /// `_unchecked`-named comment (D3 / R0068-0039).
-    pub(crate) fn extract_to_memory_unchecked(&self, file_path: &str) -> Result<Vec<u8>> {
-        dispatch_read_archive(self, ops::EXTRACT_TO_MEMORY, |b| {
-            b.extract_to_memory(file_path)
-        })
-    }
 
     /// Construct a [`ValidatedSource`] view for this archive (D3).
     ///
@@ -1578,25 +1558,15 @@ pub(crate) struct ValidatedSource<'a> {
 }
 
 impl ValidatedSource<'_> {
-    // Dead in a read-only profile (no write path calls it) and dead in a
-    // write-only profile (no read surface at all), so one condition has to
-    // cover both: allow unless this build has read AND a write operation.
-    #[cfg_attr(
-        not(all(
-            all(feature = "read", any(feature = "create", feature = "modify")),
-            feature = "integrity"
-        )),
-        allow(dead_code)
-    )]
-    /// Decode `file_path` to an in-memory `Vec<u8>` against the
-    /// already-validated archive. Skips the per-call entry-list rebuild
-    /// and safety pre-check that public extraction APIs perform.
-    pub(crate) fn extract_to_memory(&self, file_path: &str) -> Result<Vec<u8>> {
-        self.archive.extract_to_memory_unchecked(file_path)
-    }
-
     #[cfg_attr(not(feature = "integrity"), allow(dead_code))]
-    /// Streaming variant of [`Self::extract_to_memory`].
+    /// Decode `file_path` against the already-validated archive, skipping the
+    /// per-call entry-list rebuild and safety pre-check the public extraction
+    /// APIs perform.
+    ///
+    /// The by-NAME route, and the fallback for a backend with no id-based
+    /// stream. Prefer [`Self::extract_to_stream_by_id`]: this one still runs
+    /// `validate_single_entry`, which refuses a duplicate path, so it cannot
+    /// address one of two records that share a name (R0002-0029).
     pub(crate) fn extract_to_stream(
         &self,
         file_path: &str,
