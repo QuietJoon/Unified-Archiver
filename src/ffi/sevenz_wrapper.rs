@@ -552,10 +552,33 @@ impl SevenZArchive {
     /// panicking in debug or wrapping in release. Shared by listing and
     /// the extraction-time metadata application (R0079-0019).
     fn entry_modified_time(entry: &sevenz_rust2::ArchiveEntry) -> Option<std::time::SystemTime> {
-        if !entry.has_last_modified_date {
-            return None;
-        }
-        let nt_time = u64::from(entry.last_modified_date);
+        entry
+            .has_last_modified_date
+            .then(|| Self::nt_time_to_system_time(u64::from(entry.last_modified_date)))
+            .flatten()
+    }
+
+    /// Creation time from 7z metadata, when the entry carries one
+    /// (R0002-0062).
+    fn entry_created_time(entry: &sevenz_rust2::ArchiveEntry) -> Option<std::time::SystemTime> {
+        entry
+            .has_creation_date
+            .then(|| Self::nt_time_to_system_time(u64::from(entry.creation_date)))
+            .flatten()
+    }
+
+    /// Access time from 7z metadata, when the entry carries one (R0002-0062).
+    fn entry_accessed_time(entry: &sevenz_rust2::ArchiveEntry) -> Option<std::time::SystemTime> {
+        entry
+            .has_access_date
+            .then(|| Self::nt_time_to_system_time(u64::from(entry.access_date)))
+            .flatten()
+    }
+
+    /// The shared NtTime → `SystemTime` conversion (R0002-0062 extracted it
+    /// from the modification-time accessor so creation and access times use
+    /// the same checked arithmetic rather than a second copy of it).
+    fn nt_time_to_system_time(nt_time: u64) -> Option<std::time::SystemTime> {
         let unix_epoch_nt: u64 = 116_444_736_000_000_000; // NT time at Unix epoch
         // R0001-0059: NT time starts at 1601-01-01, so every timestamp
         // between 1601 and the Unix epoch is a *valid* instant that
@@ -571,7 +594,21 @@ impl SevenZArchive {
             // unix_epoch_nt`, so this subtraction cannot underflow.
             None => (unix_epoch_nt - nt_time, false),
         };
-        let delta = std::time::Duration::from_nanos(delta_nt.checked_mul(100)?);
+        // R0002-0063: split the interval into seconds and sub-second ticks
+        // instead of converting the whole thing to nanoseconds.
+        // `delta_nt.checked_mul(100)` required the entire span to fit in a
+        // `u64` of nanoseconds, which caps the representable range at about
+        // 584 years either side of 1970 — so a timestamp past roughly 2554 was
+        // dropped as unrepresentable even though `Duration` holds it easily
+        // (its seconds field is a `u64` on its own). NT time is 100-ns ticks,
+        // so ten million ticks make a second and the remainder scales to
+        // nanoseconds with no risk of overflow: the remainder is below 10^7,
+        // and 10^7 * 100 is below 10^9.
+        const TICKS_PER_SEC: u64 = 10_000_000;
+        let delta = std::time::Duration::new(
+            delta_nt / TICKS_PER_SEC,
+            ((delta_nt % TICKS_PER_SEC) * 100) as u32,
+        );
         if is_after_epoch {
             std::time::UNIX_EPOCH.checked_add(delta)
         } else {
@@ -1052,6 +1089,9 @@ impl SevenZArchive {
         entry_parsed.size = size;
         entry_parsed.compressed_size = compressed_size;
         entry_parsed.modified = modified;
+        // R0002-0062: each gated on its own presence flag.
+        entry_parsed.created = Self::entry_created_time(entry);
+        entry_parsed.accessed = Self::entry_accessed_time(entry);
         entry_parsed.is_encrypted = is_encrypted;
         // R0075-0050: surface 7z attributes on the entry when the
         // archive carries them. The lower 16 bits store Windows
@@ -1060,15 +1100,14 @@ impl SevenZArchive {
         // `attributes.windows`; the Unix permissions half is masked
         // into `permissions` if non-zero.
         //
-        // `created` and `accessed` are left `None`, and this comment used to
-        // blame the dependency for it. That was wrong: the pinned
+        // R0002-0062: `created` and `accessed` are now populated. The comment
+        // here used to record that the gap was unbuilt rather than upstream —
         // sevenz-rust2 publishes `has_creation_date` / `creation_date` and
-        // `has_access_date` / `access_date` as public fields, right beside
-        // the `has_last_modified_date` pair this function already reads, and
-        // the NT-time conversion helper it would need is already here. The
-        // gap is unbuilt, not upstream — naming the wrong kind is worse than
-        // naming none, because it tells the next reader to wait on something
-        // that is not the blocker.
+        // `has_access_date` / `access_date` right beside the
+        // `has_last_modified_date` pair this function already read, and the
+        // NT-time conversion was already present. Each field is filled only
+        // when its own presence flag is set, so an archive that records no
+        // creation date still reports `None` rather than a fabricated instant.
         if entry.has_windows_attributes {
             let win_attrs = entry.windows_attributes;
             entry_parsed.permissions = Self::entry_unix_mode(entry);

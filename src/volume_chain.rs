@@ -170,11 +170,33 @@ impl VolumeChain {
         if pos >= self.total_len {
             return None;
         }
-        // Linear from the current part is the common case (sequential reads);
-        // sets are small enough that the worst case does not justify a search.
-        self.parts
-            .iter()
-            .position(|p| p.len > 0 && pos >= p.start && pos < p.start + p.len)
+        let holds = |p: &Part| p.len > 0 && pos >= p.start && pos < p.start + p.len;
+
+        // R0002-0061: the comment used to say "linear from the current part"
+        // while the code scanned from index zero on every call — so a
+        // sequential read of the last volume re-examined every earlier one for
+        // each read, making decode O(parts) per call rather than O(1).
+        //
+        // Two steps, in the order the access pattern deserves. The cached part
+        // is checked first, which answers every read that stays inside the
+        // volume it is already in — the overwhelming majority. Anything else
+        // (a seek, or the transition into the next volume) falls back to a
+        // binary search, which is correct for arbitrary jumps and cheap for
+        // large sets.
+        if let Some(idx) = self.synced
+            && let Some(part) = self.parts.get(idx)
+            && holds(part)
+        {
+            return Some(idx);
+        }
+
+        // Parts are laid out in ascending, contiguous `start` order by
+        // construction, so `partition_point` finds the last one starting at or
+        // before `pos`. Zero-length parts share a `start` with their
+        // successor, and are excluded by `holds` — an empty volume occupies no
+        // byte range, so no position is ever "inside" it.
+        let candidate = self.parts.partition_point(|p| p.start <= pos);
+        self.parts[..candidate].iter().rposition(holds)
     }
 }
 

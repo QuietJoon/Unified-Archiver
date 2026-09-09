@@ -225,10 +225,21 @@ impl AtomicOutputFile {
             // failure would lose the original.
             let temp_path = inner.into_temp_path();
             rename_with_overwrite(&temp_path, &final_path)?;
-            // The tempfile is now at `final_path`; suppress TempPath's
-            // unlink-on-drop (which would fail with NotFound anyway, but
-            // doing so explicitly keeps the intent clear).
-            std::mem::forget(temp_path);
+            // The tempfile is now at `final_path`, so `TempPath`'s
+            // unlink-on-drop must not run. R0002-0060: `keep()` disarms exactly
+            // that and hands the `PathBuf` back to be dropped normally;
+            // `mem::forget` also suppressed the destructor, but it retained the
+            // path buffer forever, leaking one allocation per overwritten entry
+            // for the life of the process. An extractor writing many files paid
+            // that per file. `wrapper.rs` already used `keep` for the same
+            // ownership transfer.
+            //
+            // A `keep` failure means the disarm itself did not take, which is
+            // reported rather than ignored: the file is installed, but a
+            // still-armed `TempPath` would try to unlink the destination.
+            temp_path
+                .keep()
+                .map_err(|e| ArchiveError::io("keep", final_path.clone(), e.error))?;
         } else {
             inner
                 .persist_noclobber(&final_path)

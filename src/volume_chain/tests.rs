@@ -138,3 +138,84 @@ fn stream_position_tracks_reads() {
         .expect("read 6 across the boundary");
     assert_eq!(chain.stream_position().expect("pos"), 6);
 }
+
+/// R0002-0061: `part_at` must agree with a from-scratch scan for every
+/// position, including across zero-length parts and after seeks.
+///
+/// The lookup used to scan from index zero on every call while its comment
+/// claimed it started from the current part, so a sequential read of the last
+/// volume re-examined every earlier one per read. Replacing it with a
+/// cached-part check plus a binary search is only safe if it answers
+/// identically everywhere — including the cases a binary search is easy to get
+/// wrong: empty parts, which share a `start` with their successor and must
+/// never be selected, and the boundary positions between parts.
+#[test]
+fn part_at_matches_a_linear_scan_at_every_position() {
+    // Empty parts at the front, in the middle, and at the back.
+    let (_dir, mut chain) = chain_of(&[b"", b"abc", b"", b"de", b"", b"fghi", b""]);
+    let total = chain.total_len();
+    assert_eq!(total, 9);
+
+    let reference = |pos: u64, parts: &[Part]| -> Option<usize> {
+        if pos >= 9 {
+            return None;
+        }
+        parts
+            .iter()
+            .position(|p| p.len > 0 && pos >= p.start && pos < p.start + p.len)
+    };
+
+    // Fresh chain, no cached part yet.
+    for pos in 0..=total + 2 {
+        let expected = reference(pos, &chain.parts);
+        assert_eq!(
+            chain.part_at(pos),
+            expected,
+            "cold lookup disagrees at position {pos}"
+        );
+    }
+
+    // Now with a cached part, which is the fast path the fix added: drive the
+    // chain forward one byte at a time and re-check every position after each
+    // step, so the cache is consulted in every possible state.
+    for step in 0..total {
+        chain.seek(SeekFrom::Start(step)).expect("seek");
+        let mut byte = [0u8; 1];
+        chain.read_exact(&mut byte).expect("read one byte");
+        for pos in 0..=total + 2 {
+            let expected = reference(pos, &chain.parts);
+            assert_eq!(
+                chain.part_at(pos),
+                expected,
+                "warm lookup disagrees at position {pos} after reading byte {step}"
+            );
+        }
+    }
+}
+
+/// The concatenation still reads correctly through the new lookup, forwards
+/// and after backward seeks.
+///
+/// `part_at` agreeing with a scan is necessary but not sufficient: the cached
+/// index also has to be invalidated when a seek moves out of the current part.
+#[test]
+fn reads_and_backward_seeks_survive_the_cached_lookup() {
+    let (_dir, mut chain) = chain_of(&[b"", b"abc", b"", b"de", b"", b"fghi", b""]);
+
+    let mut all = Vec::new();
+    chain.read_to_end(&mut all).expect("read all");
+    assert_eq!(all, b"abcdefghi");
+
+    // Backward seek into an earlier part, then forward again.
+    chain.seek(SeekFrom::Start(1)).expect("seek back");
+    let mut two = [0u8; 2];
+    chain
+        .read_exact(&mut two)
+        .expect("read after backward seek");
+    assert_eq!(&two, b"bc");
+
+    chain.seek(SeekFrom::Start(7)).expect("seek forward");
+    let mut tail = Vec::new();
+    chain.read_to_end(&mut tail).expect("read tail");
+    assert_eq!(tail, b"hi");
+}
