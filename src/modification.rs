@@ -1193,6 +1193,30 @@ impl Archive {
         }))
     }
 
+    /// After a failed staging-file creation, may we delete the path (R0002-0005)?
+    ///
+    /// Exclusive creation is what confers ownership, so this asks a narrow
+    /// question: did the attempt fail *because the pathname was already taken*?
+    ///
+    /// `AlreadyExists` is the one answer that means no. `create_new` refused
+    /// precisely because a file was already there, and that file is someone
+    /// else's — a concurrent writer's staging file, or anything that happens to
+    /// collide. Deleting it would destroy data this session never wrote. DEF-005
+    /// asks for handled-error cleanup of our own orphans; nothing authorizes
+    /// removing an unowned file.
+    ///
+    /// Every other failure is treated as ownership, because the open may have
+    /// succeeded and the failure come after it: the libarchive writer, for one,
+    /// can fail attaching the descriptor to a file it has just created. Leaving
+    /// our own half-written staging file behind is the worse outcome, and removing
+    /// a path that was never created is a harmless no-op.
+    fn staging_creation_took_ownership(error: &ArchiveError) -> bool {
+        !matches!(
+            error,
+            ArchiveError::Io { source, .. } if source.kind() == std::io::ErrorKind::AlreadyExists
+        )
+    }
+
     /// Build the finished staging archive at `temp_path`.
     ///
     /// Owns `Self::create` through `finish()`, and the writer handle never
@@ -1206,6 +1230,12 @@ impl Archive {
     /// file — and because it must stay *before* the swap's identity gate.
     /// Moving it after would insert a stat and a chmod between that gate and
     /// the destructive rename, widening the window the gate exists to close.
+    ///
+    /// `staging_owned` is set once exclusive creation has actually given us
+    /// the file at `temp_path`, and is the caller's authority to delete it
+    /// (R0002-0005). It stays false when the pathname turned out to be
+    /// occupied, because refusing to create a file is not the same as owning
+    /// the one that was already there.
     #[allow(clippy::too_many_arguments)]
     fn commit_session(
         &self,
@@ -1215,6 +1245,7 @@ impl Archive {
         locked_identity: Option<LockedFileIdentity>,
         validated_zip_extras: Option<ZipSourceExtras>,
         warnings: &mut Vec<ArchiveWarning>,
+        staging_owned: &mut bool,
     ) -> Result<()> {
         // Use caller-supplied compression settings, or format defaults.
         // `take()` lets us move the single owned `CompressionOptions`
@@ -1236,7 +1267,36 @@ impl Archive {
         // R0073-0013).
         check_rewrite_format_override(options.format, self.format)?;
 
-        let mut new_archive = Self::create(temp_path, options)?;
+        // R0002-0006: the staging file holds a complete copy of the source
+        // archive's contents for the whole rewrite, beside the original, so it
+        // is born 0600 rather than umask-wide. The original's real mode is
+        // applied later, before the install.
+        //
+        // R0002-0005: `staging_owned` is how the caller learns whether the
+        // file at `temp_path` is ours to delete. Exclusive creation is what
+        // confers ownership, so the flag is set from this call's outcome and
+        // nowhere earlier — every `?` above this line returns with the flag
+        // still false.
+        let mut new_archive = match Self::create_private(temp_path, options) {
+            Ok(archive) => {
+                *staging_owned = true;
+                archive
+            }
+            Err(e) => {
+                // `AlreadyExists` is exclusive creation doing its job: the
+                // pathname was occupied by someone else's file, we never took
+                // ownership of it, and it must survive our cleanup.
+                //
+                // Any other failure may have happened *after* the open
+                // succeeded — the libarchive writer, for one, can fail
+                // attaching the descriptor to a file it just created — so the
+                // file may exist and be ours. Claim it: leaving our own
+                // half-written staging file behind is the worse outcome, and
+                // removing a path that was never created is a no-op.
+                *staging_owned = Self::staging_creation_took_ownership(&e);
+                return Err(e);
+            }
+        };
 
         let preserve = mod_options.preserve_metadata;
 
@@ -1741,6 +1801,10 @@ impl Archive {
         // must funnel into one `Result` so the cleanup below runs on either
         // one's failure; replacing it with `?` in the function body would
         // delete the staging-file removal and the poison/finalize flags.
+        // R0002-0005: whether the staging file is ours to delete. Only
+        // exclusive creation inside `commit_session` can set it.
+        let mut staging_owned = false;
+
         let result = (|warnings: &mut Vec<ArchiveWarning>| -> Result<()> {
             self.commit_session(
                 &temp_path,
@@ -1749,6 +1813,7 @@ impl Archive {
                 locked_identity,
                 validated_zip_extras,
                 warnings,
+                &mut staging_owned,
             )?;
             self.commit_swap(&temp_path, &mod_options, locked_identity)
         })(&mut warnings);
@@ -1760,7 +1825,14 @@ impl Archive {
         // `new_archive` was scoped to the closure above, so its handle
         // on the staging file is already closed and the removal cannot
         // be refused for a sharing violation on Windows.
-        if result.is_err() {
+        //
+        // R0002-0005: only if the file is ours. Exclusive creation refusing
+        // the pathname means a *different* file is sitting there — a
+        // concurrent writer's staging file, or anything else that happens to
+        // collide — and deleting it would destroy data this session never
+        // touched. DEF-005 asks for handled-error cleanup of our own orphans;
+        // it does not authorize removing an unowned file.
+        if result.is_err() && staging_owned {
             let _ = std::fs::remove_file(&temp_path);
             // R0075-0005: a failed commit leaves the backend in an
             // undefined state; mark the handle poisoned so a stray
@@ -2604,5 +2676,70 @@ mod namespace_and_mode_gate_tests {
                 "expected the mode diagnostic, got: {err}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod staging_ownership_tests {
+    use super::Archive;
+    use crate::error::ArchiveError;
+
+    fn io_error(kind: std::io::ErrorKind) -> ArchiveError {
+        ArchiveError::io(
+            "create",
+            std::path::PathBuf::from("/nowhere/archive.zip.tmp.1.2.3"),
+            std::io::Error::new(kind, "synthetic"),
+        )
+    }
+
+    /// R0002-0005: the one failure that means the file is not ours.
+    ///
+    /// `create_new` returns `AlreadyExists` precisely because something was
+    /// already at that pathname — a concurrent writer's staging file, or
+    /// anything else that collided. Deleting it destroys data this session
+    /// never wrote.
+    ///
+    /// This is a unit test rather than an end-to-end one because the staging
+    /// pathname is built from pid, nanoseconds and a process-wide counter, so
+    /// a test cannot deterministically occupy it. What is pinned here is the
+    /// exact predicate that was missing: previously cleanup ran on *any*
+    /// error, this branch included.
+    #[test]
+    fn an_occupied_pathname_is_never_ours_to_delete() {
+        assert!(
+            !Archive::staging_creation_took_ownership(&io_error(std::io::ErrorKind::AlreadyExists)),
+            "exclusive creation refused the path, so the file there belongs to \
+             someone else and must survive our cleanup"
+        );
+    }
+
+    /// Every other failure is treated as ownership, because the open may have
+    /// succeeded and the failure come after it — the libarchive writer can
+    /// fail attaching a descriptor to a file it has just created.
+    ///
+    /// Without this half, "don't delete on failure" could be satisfied by
+    /// never deleting, which reintroduces the orphan staging files DEF-005
+    /// asks handled errors to clean up.
+    #[test]
+    fn any_other_failure_may_have_left_our_own_file_behind() {
+        for kind in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::Other,
+        ] {
+            assert!(
+                Archive::staging_creation_took_ownership(&io_error(kind)),
+                "{kind:?} does not rule out our own half-written staging file"
+            );
+        }
+    }
+
+    /// A non-I/O failure (a policy refusal from the create facade, say) is
+    /// also not an `AlreadyExists`, so it must not suppress cleanup either.
+    #[test]
+    fn a_non_io_failure_still_permits_cleanup() {
+        assert!(Archive::staging_creation_took_ownership(
+            &ArchiveError::operation_blocked("create", "synthetic policy refusal")
+        ));
     }
 }

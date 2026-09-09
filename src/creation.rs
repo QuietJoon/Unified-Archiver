@@ -152,7 +152,30 @@ impl Archive {
     /// * `Err` - If creation fails
     pub fn create(
         path: impl AsRef<Path>,
+        options: crate::options::CompressionOptions,
+    ) -> Result<Self> {
+        Self::create_with_privacy(path, options, false)
+    }
+
+    /// Create an archive readable only by its owner (R0002-0006).
+    ///
+    /// The modification staging file, and nothing else. It holds a full copy
+    /// of the source archive's contents for the length of the rewrite, beside
+    /// the original, so it must not be born more permissive than the archive
+    /// it is replacing. The original's real mode is applied before the
+    /// install; this is about the interval before that happens.
+    #[cfg(feature = "modify")]
+    pub(crate) fn create_private(
+        path: impl AsRef<Path>,
+        options: crate::options::CompressionOptions,
+    ) -> Result<Self> {
+        Self::create_with_privacy(path, options, true)
+    }
+
+    fn create_with_privacy(
+        path: impl AsRef<Path>,
         mut options: crate::options::CompressionOptions,
+        private: bool,
     ) -> Result<Self> {
         // Route through the same gate
         // [`CompressionOptions::validate_for_format`] exposes so
@@ -190,13 +213,21 @@ impl Archive {
             #[cfg(feature = "zip-write")]
             ArchiveFormat::Zip => {
                 // Use native Rust zip crate for ZIP creation
-                let writer = ZipWriter::create(&path_buf, &mut options)?;
+                let writer = if private {
+                    ZipWriter::create_private(&path_buf, &mut options)?
+                } else {
+                    ZipWriter::create(&path_buf, &mut options)?
+                };
                 ArchiveBackend::ZipWriter(Box::new(writer))
             }
             #[cfg(feature = "libarchive")]
             _ => {
                 // Use libarchive for other formats
-                let libarchive = LibarchiveArchive::create(&path_buf, format, &mut options)?;
+                let libarchive = if private {
+                    LibarchiveArchive::create_private(&path_buf, format, &mut options)?
+                } else {
+                    LibarchiveArchive::create(&path_buf, format, &mut options)?
+                };
                 ArchiveBackend::Libarchive(Box::new(libarchive))
             }
             #[cfg(not(feature = "libarchive"))]

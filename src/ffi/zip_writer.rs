@@ -135,10 +135,31 @@ pub struct ZipWriter {
 }
 
 impl ZipWriter {
-    /// Create a new ZIP archive for writing
+    /// Create a new ZIP archive for writing, with the permissions an
+    /// ordinary user-requested archive should have (the process umask).
     pub fn create(
         path: impl AsRef<Path>,
         compression_options: &mut CompressionOptions,
+    ) -> Result<Self> {
+        Self::create_inner(path, compression_options, false)
+    }
+
+    /// Create a ZIP archive readable only by its owner (R0002-0006).
+    ///
+    /// For the modification staging file, which holds the whole source
+    /// archive's contents for the length of the rewrite and must not be
+    /// readable by anyone the original was not.
+    pub fn create_private(
+        path: impl AsRef<Path>,
+        compression_options: &mut CompressionOptions,
+    ) -> Result<Self> {
+        Self::create_inner(path, compression_options, true)
+    }
+
+    fn create_inner(
+        path: impl AsRef<Path>,
+        compression_options: &mut CompressionOptions,
+        private: bool,
     ) -> Result<Self> {
         let path_buf = path.as_ref().to_path_buf();
 
@@ -152,14 +173,9 @@ impl ZipWriter {
             ));
         }
 
-        // `create_new(true)` is `O_CREAT|O_EXCL` — atomically reject any
-        // existing destination instead of truncating it (R0069-0050).
-        // Closes the TOCTOU race between the facade's `path.exists()`
-        // pre-check and this `open` call.
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path_buf)
+        // Exclusive create, and — for a modification staging file — private
+        // from the first byte; see `create_new_file` for both halves.
+        let file = crate::ffi::common::create_new_file(&path_buf, private)
             .map_err(|e| ArchiveError::io(crate::error::ops::CREATE, path_buf.clone(), e))?;
 
         let writer = RawZipWriter::new(file);

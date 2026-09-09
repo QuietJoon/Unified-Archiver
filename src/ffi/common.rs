@@ -1593,6 +1593,40 @@ mod root_naming_tests {
     }
 }
 
+/// Exclusively create a new output file, optionally private to its owner
+/// (R0002-0006).
+///
+/// `create_new(true)` is `O_CREAT|O_EXCL` (`CREATE_NEW` on Windows): it refuses
+/// an existing destination atomically instead of truncating it, which is what
+/// closes the TOCTOU window between a facade `exists()` pre-check and the open
+/// (R0069-0050 / R0072-0004). Every backend that writes an archive goes through
+/// here so that guarantee is stated once.
+///
+/// `private` decides the permissions the file is *born* with, and only matters
+/// on Unix. An ordinary create leaves them to the process umask — usually 0644,
+/// which is the right, expected result for an archive the user asked for.
+///
+/// A modification staging file is different. It holds a complete copy of the
+/// source archive's contents while the rewrite runs, which can take as long as
+/// the archive is large, and it sits next to the original in a directory that
+/// may well be traversable. Rewriting a 0600 archive under a 022 umask
+/// therefore published its entire contents through a 0644 sibling for the
+/// duration. Setting the mode at creation is what makes that airtight:
+/// chmod-after-create would still leave a window, and the window is the whole
+/// problem. The original's real mode is applied later, before the install.
+pub(crate) fn create_new_file(path: &Path, private: bool) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    options.open(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

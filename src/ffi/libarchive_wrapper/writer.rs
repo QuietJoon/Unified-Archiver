@@ -71,11 +71,31 @@ impl Drop for EntryGuard {
 }
 
 impl LibarchiveArchive {
-    /// Create a new archive for writing
+    /// Create a new archive for writing, with the permissions an ordinary
+    /// user-requested archive should have (the process umask).
     pub fn create(
         path: impl AsRef<Path>,
         format: crate::ArchiveFormat,
         options: &mut crate::options::CompressionOptions,
+    ) -> Result<Self> {
+        Self::create_inner(path, format, options, false)
+    }
+
+    /// Create an archive readable only by its owner (R0002-0006) — the
+    /// modification staging file. See [`crate::ffi::common::create_new_file`].
+    pub fn create_private(
+        path: impl AsRef<Path>,
+        format: crate::ArchiveFormat,
+        options: &mut crate::options::CompressionOptions,
+    ) -> Result<Self> {
+        Self::create_inner(path, format, options, true)
+    }
+
+    fn create_inner(
+        path: impl AsRef<Path>,
+        format: crate::ArchiveFormat,
+        options: &mut crate::options::CompressionOptions,
+        private: bool,
     ) -> Result<Self> {
         // Encrypted archive creation is not supported in any format (MADR-0027).
         // Reject the password before allocating any libarchive state so the
@@ -341,11 +361,7 @@ impl LibarchiveArchive {
             // descriptor stays valid for libarchive's lifetime — dropping
             // before `archive_write_close` would close it under libarchive's
             // feet.
-            let output_file = match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path.as_ref())
-            {
+            let output_file = match crate::ffi::common::create_new_file(path.as_ref(), private) {
                 Ok(f) => f,
                 Err(e) => {
                     archive_write_free(archive);
