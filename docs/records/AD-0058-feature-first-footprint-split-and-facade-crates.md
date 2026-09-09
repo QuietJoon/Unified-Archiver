@@ -1209,3 +1209,54 @@ default build.** The 2026-09-08 correction amendment above says the sets coincid
 is true; three documents went further and marked `full` as "enabled by default", which
 is not. Corrected in `docs/architecture/bootstrap-config.md`,
 `docs/architecture/config-surface.md` and the manual's Cargo-features reference.
+
+
+## Amendment (2026-09-09, `zip` was never actually optional — RA 3 was half-done)
+
+Required Action 3 reads "Make backend dependencies optional **and** gate
+`build.rs` native probes/builds by the corresponding feature." The 2026-09-07
+amendment recorded Required Actions 1–5 complete. Only the second half of RA 3
+was done.
+
+`zip` carried no `optional = true`, so `zip-read = []` and `zip-write = []` gated
+module compilation and nothing else. Every build kept `zip` and `flate2` in its
+dependency graph — the `read-minimal` floor, and any `read,sevenzip` or
+`read,libarchive` consumer that cannot open a ZIP at all. Only `sevenz-rust2` was
+ever optional.
+
+Found by independent review 0002 (finding R0002-0059), not by a release-gate
+lane, and that is the point worth keeping: **no lane measures the dependency
+graph.** Every profile lane compiles and tests; none of them would fail because a
+crate that should have been absent was present. The isolation lanes this record
+argued for catch a feature wired incorrectly in *code*; they are blind to a
+feature wired incorrectly in *Cargo.toml*.
+
+Fixed: `zip` is `optional = true`, both ZIP halves carry `dep:zip`, and the two
+side-car sites that named the crate outside a ZIP-gated module
+(`system_time_to_zip_datetime`, and `ZipSourceEntryView::compression` with its
+`load_zip_source_extras` reader) became real `#[cfg]`s instead of
+`allow(dead_code)` suppressions. `zip-crypto` needed no change: `zip/aes-crypto`
+in a feature list implicitly activates an optional `zip`.
+
+### The crate counts in this record are not reproducible, and the reason matters
+
+Earlier amendments state "122 crates against 154" and "154 → 122". Neither can be
+reproduced today under any single stated method, and the method is the whole
+problem:
+
+| method | `read,libarchive` | `read,zip-read` |
+| --- | ---: | ---: |
+| `cargo tree --edges normal`, unique names | **15** | 34 |
+| `cargo metadata` package count | 128 | 128 |
+
+`cargo metadata` counts optional packages whether or not the feature set
+activates them, so it reports the same total for a build that compiles `zip` and
+one that does not — it cannot see the change this amendment is about.
+`cargo tree --edges normal` counts what a consumer actually compiles, and is the
+measure future footprint claims in this record should use, stated alongside the
+number.
+
+The superseded figures are left in place above: they were taken before `sfx` and
+the operation features were extracted and before `zip` became optional, so they
+describe a tree that no longer exists. What they should not be read as is a
+measurement anyone can repeat.

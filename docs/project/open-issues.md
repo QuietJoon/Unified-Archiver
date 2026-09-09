@@ -97,10 +97,27 @@ about because libarchive and RAR behavior are not fully isolated by feature.
 Stage 1 is landing in increments (AD-0058 carries one amendment per increment).
 Status against the Required Actions above:
 
-- **RA 3 — COMPLETE.** `build.rs` no longer probes or builds a disabled native
+- **RA 3 — COMPLETE as of 2026-09-09** (it was recorded complete on 2026-09-07, and that was
+  premature — see below). `build.rs` no longer probes or builds a disabled native
   backend. Verified in emitted build-script output, not by reading source: a
   `--no-default-features` build emits no `rustc-link-lib`/`rustc-link-search`
   for archive and does not compile the vendored UnRAR C++.
+
+  **Correction (2026-09-09).** RA 3 has two halves — "make backend dependencies optional" and
+  "gate `build.rs` native probes". Only the second was done on 2026-09-07, and the bullet claimed
+  the whole action. `zip` was still a mandatory dependency, so `zip-read = []` / `zip-write = []`
+  gated module compilation only and every build — including the `read-minimal` floor and any
+  `read,sevenzip` or `read,libarchive` consumer that cannot open a ZIP at all — still compiled
+  `zip` and `flate2`. Found by review 0002 (R0002-0059), not by a lane, because no lane measures
+  the dependency graph. Now fixed: `zip` is `optional = true` and both ZIP halves carry
+  `dep:zip`. Measured with `cargo tree --edges normal`, a `read,libarchive` build drops from
+  **34 crates to 15**.
+
+  Also corrected: the crate counts this entry and AD-0058 carried ("122 against 154") are not
+  reproducible under any single stated method, and a count without a stated method is not a
+  measurement. `cargo metadata` reports the same package total for profiles with and without
+  `zip`, because it counts optional packages regardless of activation; `cargo tree --edges normal`
+  is the measure that reflects what a consumer compiles.
 - **RA 5 — COMPLETE.** Dependency tree, build time and binary size are measured
   for every shipped feature, and **re-measured against the real floor once the
   operation features landed**: `read-minimal` is **578 KB stripped** against
