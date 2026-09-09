@@ -56,6 +56,11 @@ pub const END_OF_SWITCHES: &str = "--";
 /// Placeholder substituted for the `-hp…` element by [`redact_argv`].
 pub const REDACTED_PASSWORD_ARG: &str = "-hp<redacted>";
 
+/// Stand-in for a bare password value found inside child output
+/// (R0002-0012). Distinct from [`REDACTED_PASSWORD_ARG`], which replaces a
+/// whole `-hp…` switch.
+pub const REDACTED_PASSWORD_VALUE: &str = "<redacted>";
+
 /// Which slot of the argument vector a rejected value came from.
 ///
 /// Carried by [`ArgvError`] so a caller can tell "your output path is
@@ -173,7 +178,7 @@ impl std::error::Error for ArgvError {}
 /// Adding a field is therefore still a breaking change — but it is now a
 /// *loud* one everywhere: every construction site is a struct literal, so
 /// each fails with E0063 until the new field is supplied.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct AddArgv<'a> {
     /// The `-mN` compression switch, from the crate-internal
     /// compression-level mapping (`rar_compression_flag`).
@@ -186,6 +191,36 @@ pub struct AddArgv<'a> {
     pub output: &'a Path,
     /// Files and directories to add. Must be non-empty.
     pub entries: &'a [PathBuf],
+}
+
+/// Redacting `Debug` (R0002-0011).
+///
+/// This type is the module's public request specification, so it is the
+/// natural thing for a caller to log when an invocation misbehaves — and a
+/// derived `Debug` printed `password: Some("hunter2")` verbatim. Every other
+/// diagnostic surface here is redacted ([`redact_argv`],
+/// [`super::session::preview_argv`]), so the derive was the one hole in an
+/// otherwise closed boundary, and the easiest one to fall into.
+///
+/// Only the presence of a password is reported, never its length: printing
+/// the length would leak into logs a fact an attacker cannot otherwise
+/// observe and would meaningfully narrow a brute-force search.
+impl std::fmt::Debug for AddArgv<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AddArgv")
+            .field("compression_flag", &self.compression_flag)
+            .field(
+                "password",
+                &match self.password {
+                    Some(_) => "Some(<redacted>)",
+                    None => "None",
+                },
+            )
+            .field("recurse", &self.recurse)
+            .field("output", &self.output)
+            .field("entries", &self.entries)
+            .finish()
+    }
 }
 
 /// Build the argument vector (everything after the program name) for a
@@ -279,6 +314,45 @@ fn is_known_compression_flag(flag: &str) -> bool {
 /// This is the **only** sanctioned way to turn the vector into text.
 /// Formatting the raw `Vec<OsString>` with `{:?}` would write the
 /// password into logs and error strings.
+/// Remove an invocation's password from text captured from the child
+/// process, before that text is stored in an error (R0002-0012).
+///
+/// [`redact_argv`] protects the argument vector we build. It does nothing for
+/// what `rar` writes back: a CLI that echoes its own command line, or a
+/// diagnostic that quotes the offending switch, puts the plaintext straight
+/// into an error value that the caller is expected to log. That is the same
+/// credential, on the same boundary, arriving from the other direction.
+///
+/// Two passes, because either alone leaves a hole. `-hp…` tokens are rewritten
+/// whole, which catches an echoed switch even if the password does not match
+/// what we passed (a shell-mangled or re-quoted form). Then every remaining
+/// occurrence of the password itself is replaced, which catches output that
+/// names the credential without the switch.
+///
+/// A very short password degrades the message — a one-character password
+/// replaces that character everywhere. That is the acceptable direction: the
+/// result is a less useful diagnostic, never a leaked one.
+pub fn redact_password_text(text: &str, password: Option<&str>) -> String {
+    let mut out = text
+        .split_inclusive(char::is_whitespace)
+        .map(|token| {
+            if token.trim_end().starts_with("-hp") {
+                let trailing = &token[token.trim_end().len()..];
+                format!("{REDACTED_PASSWORD_ARG}{trailing}")
+            } else {
+                token.to_string()
+            }
+        })
+        .collect::<String>();
+
+    if let Some(password) = password
+        && !password.is_empty()
+    {
+        out = out.replace(password, REDACTED_PASSWORD_VALUE);
+    }
+    out
+}
+
 pub fn redact_argv(args: &[OsString]) -> Vec<String> {
     args.iter()
         .map(|arg| {
@@ -290,6 +364,101 @@ pub fn redact_argv(args: &[OsString]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+
+    /// R0002-0011: the request specification must not print its own password.
+    ///
+    /// `AddArgv` is what a caller logs to show what it asked for, and the
+    /// derived `Debug` printed the credential verbatim. The assertion is on
+    /// the absence of the secret, not on the exact rendering, so reformatting
+    /// the struct output does not make this test lie.
+    #[test]
+    fn debug_does_not_print_the_password() {
+        let output = PathBuf::from("/tmp/out.rar");
+        let entries = vec![PathBuf::from("a.txt")];
+        let spec = AddArgv {
+            compression_flag: "-m3",
+            password: Some("correct horse battery staple"),
+            recurse: true,
+            output: &output,
+            entries: &entries,
+        };
+
+        let shown = format!("{spec:?}");
+        assert!(
+            !shown.contains("correct horse battery staple"),
+            "AddArgv's Debug leaked the password: {shown}"
+        );
+        assert!(
+            shown.contains("<redacted>"),
+            "the password field should still be visible as redacted: {shown}"
+        );
+        // The rest of the request must survive, or the redaction has made the
+        // type useless for the diagnostics it exists to serve.
+        assert!(shown.contains("-m3") && shown.contains("out.rar"));
+    }
+
+    /// The absence of a password must stay distinguishable from its presence.
+    #[test]
+    fn debug_still_distinguishes_no_password() {
+        let output = PathBuf::from("/tmp/out.rar");
+        let entries = vec![PathBuf::from("a.txt")];
+        let spec = AddArgv {
+            compression_flag: "-m3",
+            password: None,
+            recurse: false,
+            output: &output,
+            entries: &entries,
+        };
+        let shown = format!("{spec:?}");
+        assert!(
+            shown.contains("None"),
+            "expected an unencrypted request: {shown}"
+        );
+        assert!(
+            !shown.contains("<redacted>"),
+            "nothing to redact here: {shown}"
+        );
+    }
+
+    /// R0002-0012: a password echoed by the child must not survive into an
+    /// error value.
+    #[test]
+    fn child_output_loses_an_echoed_switch_and_a_bare_password() {
+        let scrubbed = redact_password_text(
+            "rar: cannot open a.txt\nargv was: rar a -m3 -hps3cret -- out.rar a.txt\n",
+            Some("s3cret"),
+        );
+        assert!(
+            !scrubbed.contains("s3cret"),
+            "the echoed switch still carries the password: {scrubbed}"
+        );
+        assert!(scrubbed.contains(REDACTED_PASSWORD_ARG));
+        // The diagnostic itself has to survive, or scrubbing has traded a
+        // leak for a useless error.
+        assert!(scrubbed.contains("cannot open a.txt"));
+
+        // Named without the switch — the case `redact_argv` cannot see.
+        let bare = redact_password_text("password 's3cret' was rejected", Some("s3cret"));
+        assert!(!bare.contains("s3cret"), "bare password survived: {bare}");
+        assert!(bare.contains(REDACTED_PASSWORD_VALUE));
+    }
+
+    /// An unencrypted invocation must still get a readable diagnostic, and a
+    /// `-hp` switch is redacted even when we cannot match its value.
+    #[test]
+    fn child_output_without_a_password_is_left_readable() {
+        let text = "rar: cannot open a.txt\nrar: no files to add";
+        assert_eq!(redact_password_text(text, None), text);
+
+        // A switch we did not supply the value for is still redacted whole.
+        let echoed = redact_password_text("used -hpsomethingelse here", None);
+        assert!(!echoed.contains("somethingelse"), "got: {echoed}");
+    }
 }
 
 #[cfg(test)]

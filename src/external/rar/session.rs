@@ -204,7 +204,15 @@ where
         return Err(RarCliError::CommandFailed {
             exit,
             argv: argv::redact_argv(&args),
-            stderr: outcome.stderr_excerpt(OUTPUT_EXCERPT_LIMIT),
+            // R0002-0012: `rar` may echo its own command line, or name the
+            // credential in a diagnostic. Scrub before the text enters an
+            // error value the caller is expected to log — the argv is
+            // already redacted above, and child output is the same secret
+            // arriving from the other direction.
+            stderr: argv::redact_password_text(
+                &outcome.stderr_excerpt(OUTPUT_EXCERPT_LIMIT),
+                request.password,
+            ),
         });
     }
 
