@@ -14,30 +14,42 @@ use unified_archive::{Archive, ArchiveError};
 #[cfg(feature = "integrity")]
 #[test]
 fn test_detect_crc_corruption_zip() {
-    // Test that CRC-corrupted ZIP files are detected
-    let archive = Archive::open("tests/fixtures/corrupted_crc.zip");
+    // R0002-0076: this used to accept EITHER outcome — a detected corruption or
+    // any open error at all — with the second branch merely printing. So the
+    // test passed if the fixture went missing, if the ZIP backend stopped
+    // opening valid archives, or if `corrupted_crc.zip` were replaced by
+    // anything unreadable. It asserted that *something* went wrong, not that
+    // the right thing was noticed.
+    //
+    // The fixture's behaviour is known and pinned: it opens (its central
+    // directory is intact — only a payload CRC is wrong), and validation
+    // completes and reports exactly the one damaged member.
+    let archive = Archive::open("tests/fixtures/corrupted_crc.zip")
+        .expect("corrupted_crc.zip has an intact directory and must open");
+    let report = arc_validate(&archive);
 
-    match archive {
-        Ok(arc) => {
-            let report = arc
-                .validate_integrity()
-                .expect("Validation should complete even with corruption");
+    assert_eq!(
+        report.failed,
+        vec!["corrupt_test.txt".to_string()],
+        "the CRC-corrupted member must be named in the failed list"
+    );
+    assert_eq!(
+        report.validated, 0,
+        "the archive holds one member and it is damaged, so nothing validates"
+    );
+    assert_eq!(report.total_files, 1);
+}
 
-            // Corrupted file should be detected
-            assert!(
-                !report.failed.is_empty(),
-                "CRC-corrupted ZIP should have failed files"
-            );
-            println!(
-                "✓ CRC corruption detected: {} files failed",
-                report.failed.len()
-            );
-        }
-        Err(e) => {
-            // Archive might fail to open if severely corrupted
-            println!("✓ Severely corrupted ZIP rejected at open: {}", e);
-        }
-    }
+/// Validate and require the walk to complete.
+///
+/// R0002-0076: a validation *error* is a different event from a validation that
+/// reports failures, and the tests below need the second. Collapsing them — by
+/// accepting either — is what let unrelated breakage stand in as proof.
+#[cfg(feature = "integrity")]
+fn arc_validate(archive: &Archive) -> unified_archive::ValidationReport {
+    archive
+        .validate_integrity()
+        .expect("validation must complete: a corrupt payload is a report, not an error")
 }
 
 #[cfg(feature = "integrity")]
@@ -109,57 +121,50 @@ fn test_corruption_detection_consistency_across_formats() {
         .filter(|f| common::backend_available(f.0))
         .collect();
 
-    let mut successful_validations = 0;
-
-    for (path, format) in test_cases {
-        match Archive::open(path) {
-            Ok(archive) => {
-                match archive.validate_integrity() {
-                    Ok(report) => {
-                        // Valid archives should have no failures
-                        assert_eq!(
-                            report.failed.len(),
-                            0,
-                            "{} format: valid archive should not fail validation",
-                            format
-                        );
-                        assert!(
-                            report.validated > 0,
-                            "{} format: should validate at least one file",
-                            format
-                        );
-
-                        println!(
-                            "✓ {} format corruption detection: {} files validated",
-                            format, report.validated
-                        );
-                        successful_validations += 1;
-                    }
-                    Err(e) => {
-                        // Some formats may have transient errors (e.g., UnRAR handle conflicts)
-                        println!(
-                            "⚠ {} format validation error (may be transient): {}",
-                            format, e
-                        );
-                    }
-                }
-            }
-            Err(e) => {
-                println!("⚠ {} format could not be opened: {}", format, e);
-            }
-        }
-    }
-
-    // At least 2 formats should validate successfully
+    // R0002-0053: every fixture whose backend is compiled in must validate.
+    //
+    // This loop used to log open and validation failures and count only the
+    // successes, against a floor of `>= 2` out of four. Two whole backends
+    // could break and the test still passed — and the "may be transient"
+    // label made that look considered rather than accidental. Nothing here is
+    // transient: these are four committed, valid fixtures read from disk.
+    //
+    // `backend_available` has already dropped the fixtures this build cannot
+    // read, so the expected count is the length of what remains and every one
+    // of them is required to succeed.
+    let expected = test_cases.len();
     assert!(
-        successful_validations >= 2,
-        "At least 2 archive formats should validate successfully, got {}",
-        successful_validations
+        expected >= 1,
+        "this test is gated on `sevenzip`, so at least the 7z fixture must be \
+         available; an empty case list means the gate and `backend_available` \
+         disagree"
     );
 
-    println!(
-        "✓ Multi-format validation: {}/4 formats validated successfully",
-        successful_validations
+    let mut validated_formats = Vec::new();
+
+    for (path, format) in test_cases {
+        let archive = Archive::open(path)
+            .unwrap_or_else(|e| panic!("{format}: committed fixture {path} must open: {e}"));
+        let report = archive
+            .validate_integrity()
+            .unwrap_or_else(|e| panic!("{format}: valid fixture must validate cleanly: {e}"));
+
+        assert_eq!(
+            report.failed.len(),
+            0,
+            "{format}: valid archive should not fail validation"
+        );
+        assert!(
+            report.validated > 0,
+            "{format}: should validate at least one file"
+        );
+        validated_formats.push(format);
+    }
+
+    assert_eq!(
+        validated_formats.len(),
+        expected,
+        "every available format must validate; got {validated_formats:?}"
     );
 }
 
@@ -182,28 +187,28 @@ fn test_validation_empty_file_in_archive() {
     // Create an empty file
     fs::write(temp_dir.join("empty.txt"), b"").expect("Create empty file");
 
-    // Create ZIP with empty file
+    // R0002-0074: built natively, and required to work.
+    //
+    // This used to shell out to the `zip` CLI with `.output().ok()`, then nest
+    // every assertion inside `if zip_path.exists()` and `if let Ok(arc)`. On a
+    // machine without `zip` — or if the CLI changed its arguments, or wrote
+    // nothing — the assertions simply vanished and the test passed having
+    // checked nothing. `common::build_zip` is the crate's own writer, always
+    // present, and its failure is a real failure.
     let zip_path = temp_dir.join("empty_file.zip");
-    std::process::Command::new("zip")
-        .args([
-            "-j",
-            zip_path.to_str().unwrap(),
-            temp_dir.join("empty.txt").to_str().unwrap(),
-        ])
-        .output()
-        .ok();
+    common::build_zip(
+        &zip_path,
+        &[common::ZipMember::File("empty.txt", b"")],
+        false,
+    );
 
-    if zip_path.exists() {
-        let archive = Archive::open(&zip_path);
-        if let Ok(arc) = archive {
-            let report = arc
-                .validate_integrity()
-                .expect("Empty file validation should succeed");
+    let archive = Archive::open(&zip_path).expect("the built fixture must open");
+    let report = arc_validate(&archive);
 
-            // Empty files should still validate (CRC32 of empty = 0x00000000)
-            println!("✓ Empty file validation: {} files", report.validated);
-        }
-    }
+    // CRC32 of nothing is 0x00000000, which is a valid checksum (AD-0012), so
+    // an empty member must VALIDATE rather than be treated as unverifiable.
+    assert_eq!(report.validated, 1, "the empty member must validate");
+    assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
 
     // Cleanup
     fs::remove_dir_all(&temp_dir).ok();
@@ -223,31 +228,18 @@ fn test_validation_large_file() {
     let large_data: Vec<u8> = (0..2_000_000).map(|i| (i % 256) as u8).collect();
     fs::write(temp_dir.join("large.bin"), &large_data).expect("Create large file");
 
-    // Create ZIP with large file
+    // R0002-0074: see the empty-file test — built natively, required to work.
     let zip_path = temp_dir.join("large_file.zip");
-    std::process::Command::new("zip")
-        .args([
-            "-j",
-            zip_path.to_str().unwrap(),
-            temp_dir.join("large.bin").to_str().unwrap(),
-        ])
-        .output()
-        .ok();
+    common::build_zip(
+        &zip_path,
+        &[common::ZipMember::File("large.bin", &large_data)],
+        false,
+    );
 
-    if zip_path.exists() {
-        let archive = Archive::open(&zip_path);
-        if let Ok(arc) = archive {
-            let report = arc
-                .validate_integrity()
-                .expect("Large file validation should succeed");
-
-            assert!(
-                report.validated > 0,
-                "Large files should validate successfully"
-            );
-            println!("✓ Large file (2MB) validation passed");
-        }
-    }
+    let archive = Archive::open(&zip_path).expect("the built fixture must open");
+    let report = arc_validate(&archive);
+    assert_eq!(report.validated, 1, "the 2 MB member must validate");
+    assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
 }
 
 #[cfg(feature = "integrity")]
@@ -271,33 +263,22 @@ fn test_validation_special_characters_in_filename() {
         fs::write(temp_dir.join(name), b"test content").ok();
     }
 
-    // Create ZIP
+    // R0002-0074: see the empty-file test — built natively, required to work.
     let zip_path = temp_dir.join("special_chars.zip");
-    let mut cmd = std::process::Command::new("zip");
-    cmd.arg("-j").arg(zip_path.to_str().unwrap());
-    for name in &special_names {
-        cmd.arg(temp_dir.join(name).to_str().unwrap());
-    }
-    cmd.output().ok();
+    let members: Vec<common::ZipMember<'_>> = special_names
+        .iter()
+        .map(|name| common::ZipMember::File(name, b"test content"))
+        .collect();
+    common::build_zip(&zip_path, &members, false);
 
-    if zip_path.exists() {
-        let archive = Archive::open(&zip_path);
-        if let Ok(arc) = archive {
-            let report = arc
-                .validate_integrity()
-                .expect("Special chars validation should succeed");
-
-            assert_eq!(
-                report.failed.len(),
-                0,
-                "Files with special chars should validate"
-            );
-            println!(
-                "✓ Special characters in filenames: {} files validated",
-                report.validated
-            );
-        }
-    }
+    let archive = Archive::open(&zip_path).expect("the built fixture must open");
+    let report = arc_validate(&archive);
+    assert_eq!(report.failed.len(), 0, "failed: {:?}", report.failed);
+    assert_eq!(
+        report.validated,
+        special_names.len(),
+        "every specially-named member must validate"
+    );
 
     // Cleanup
     fs::remove_dir_all(&temp_dir).ok();
@@ -464,34 +445,33 @@ fn test_validation_not_an_archive() {
 #[serial_test::file_serial(rar)]
 fn test_validation_encrypted_without_password() {
     // Test validation of encrypted archives without password
-    let archive = Archive::open("tests/fixtures/test_encrypted.rar");
+    // R0002-0076: every branch here used to pass. An open error was "skipped",
+    // any validation error was "expected", and a report with `validated == 0`
+    // satisfied the assertion — which an EMPTY archive also does. The test
+    // could not distinguish "encryption was correctly refused" from "the RAR
+    // backend is broken" or "the fixture is gone".
+    //
+    // The fixture has readable headers (`-p`, not `-hp`), so it opens; what it
+    // cannot do is decode without a password. That surfaces as the typed
+    // `Password` error, which is the contract worth pinning.
+    let archive = Archive::open("tests/fixtures/test_encrypted.rar")
+        .expect("test_encrypted.rar keeps its headers readable and must open");
 
-    match archive {
-        Ok(arc) => {
-            let result = arc.validate_integrity();
-
-            // Validation should either fail or report all files as failed
-            match result {
-                Ok(report) => {
-                    println!(
-                        "Encrypted validation: {} validated, {} failed",
-                        report.validated,
-                        report.failed.len()
-                    );
-                    // Encrypted files without password should fail
-                    assert!(
-                        !report.failed.is_empty() || report.validated == 0,
-                        "Encrypted files should fail without password"
-                    );
-                }
-                Err(_) => {
-                    println!("✓ Encrypted archive validation failed (expected without password)");
-                }
-            }
+    match archive.validate_integrity() {
+        Err(ArchiveError::Password { .. }) => {
+            // The intended outcome.
         }
-        Err(_) => {
-            println!("Encrypted archive test skipped (file not available)");
-        }
+        Err(other) => panic!(
+            "validating an encrypted archive without a password must fail as \
+             Password, not as {other:?} — an I/O or Unsupported error here means \
+             something unrelated broke"
+        ),
+        Ok(report) => panic!(
+            "validation must not succeed without the password (got {} validated, \
+             {} failed)",
+            report.validated,
+            report.failed.len()
+        ),
     }
 }
 
@@ -607,21 +587,21 @@ fn test_validation_report_counts_accuracy() {
 #[cfg(feature = "integrity")]
 #[test]
 fn test_validation_failed_list_contains_paths() {
-    // Test that failed files list contains actual file paths
-    let archive = Archive::open("tests/fixtures/corrupted_crc.zip");
+    // R0002-0075: every assertion here was nested behind a successful open, a
+    // successful validation AND a non-empty failed list — so an empty failed
+    // list passed, as did an open error and a validation error. The test used
+    // the known-corrupt fixture and then accepted "no corruption found" as a
+    // result. It could only ever fail if a reported path were the empty string.
+    //
+    // The fixture's damage is known, so the expected set is stated exactly
+    // rather than checked for non-emptiness.
+    let archive =
+        Archive::open("tests/fixtures/corrupted_crc.zip").expect("corrupted_crc.zip must open");
+    let report = arc_validate(&archive);
 
-    if let Ok(arc) = archive {
-        let report = arc.validate_integrity();
-
-        if let Ok(rep) = report
-            && !rep.failed.is_empty()
-        {
-            // Failed list should contain valid path strings
-            for path in &rep.failed {
-                assert!(!path.is_empty(), "Failed file paths should not be empty");
-                println!("Failed file: {}", path);
-            }
-            println!("✓ Failed list contains {} file paths", rep.failed.len());
-        }
-    }
+    assert_eq!(
+        report.failed,
+        vec!["corrupt_test.txt".to_string()],
+        "the failed list must name the damaged member exactly"
+    );
 }
