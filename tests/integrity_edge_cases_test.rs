@@ -415,16 +415,32 @@ fn test_validation_zip_compression_methods() {
 #[cfg(feature = "integrity")]
 #[test]
 fn test_validation_error_recovery() {
-    // Test that validation errors don't leave archive in bad state
+    // R0002-0078: the failure now happens on the handle under test.
+    //
+    // This used to validate a healthy archive, discard the result of opening a
+    // completely different nonexistent path, and validate the same healthy
+    // archive again. Opening `nonexistent.zip` creates no state on the first
+    // handle and cannot put its reader into an error state, so the test was a
+    // repeated-validation smoke check wearing an error-recovery name — it would
+    // have passed with recovery entirely broken.
+    //
+    // A failed operation ON THIS HANDLE is what the property is about, so the
+    // provoked failure is a request for an entry the archive does not contain:
+    // it goes through the same reader, is refused, and the next validation must
+    // still be correct.
     let archive = Archive::open("tests/fixtures/batch_test.zip").expect("Open test ZIP");
 
     // First validation
     let report1 = archive.validate_integrity().expect("First validation");
 
-    // Try to cause an error by validating nonexistent archive
-    let _ = Archive::open("nonexistent.zip");
+    // A real failure on this handle, not on an unrelated path.
+    let refused = archive.extract_to_memory("no-such-member-in-this-archive.txt");
+    assert!(
+        refused.is_err(),
+        "the provoked failure must actually fail, or nothing is being recovered from"
+    );
 
-    // Second validation on original archive should still work
+    // Second validation on the same handle must still be correct.
     let report2 = archive.validate_integrity().expect("Second validation");
 
     assert_eq!(

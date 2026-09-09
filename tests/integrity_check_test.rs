@@ -162,13 +162,17 @@ fn test_integrity_check_across_formats() {
 
 #[cfg(feature = "integrity")]
 #[test]
-fn test_integrity_check_empty_archive() {
-    // Test with an archive that has no files
-    // Note: Creating a truly valid empty ZIP is complex, so we use a real archive
-    // and verify the validation handles zero-file archives correctly
-
-    // batch_test.zip has directories, but we can test the zero-file case
-    // by checking that directories don't count as validated files
+fn test_integrity_check_directories_are_not_validated_files() {
+    // R0002-0077: renamed to what it actually checks.
+    //
+    // This was `test_integrity_check_empty_archive`, and its own comment
+    // admitted the substitution: "Creating a truly valid empty ZIP is complex,
+    // so we use a real archive". It then opened an archive with several members
+    // and asserted that validated + failed equals the non-directory count —
+    // which is the directory-exclusion rule, a different property, and one
+    // that says nothing about the zero-entry path the name promised. The empty
+    // case now has its own test below, built with the crate's own writer, which
+    // makes a valid empty ZIP a two-line job rather than a complex one.
 
     let archive =
         Archive::open("tests/fixtures/batch_test.zip").expect("Failed to open batch test ZIP");
@@ -195,6 +199,46 @@ fn test_integrity_check_empty_archive() {
         "  Directories (not validated): {}",
         report.total_entries - file_count
     );
+    assert!(
+        report.total_entries > file_count,
+        "this fixture must actually contain directories, or it is not exercising \
+         the exclusion rule it is named for"
+    );
+}
+
+/// R0002-0077: a genuinely empty archive validates to all zeros.
+///
+/// The test that used to carry this name never opened an empty archive. This
+/// one builds one — a ZIP with no members is a bare end-of-central-directory
+/// record, which the crate's own writer produces by finishing immediately —
+/// and asserts the zero-entry path directly.
+#[cfg(all(feature = "integrity", feature = "create", feature = "zip-write"))]
+#[test]
+fn test_integrity_check_genuinely_empty_archive() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("empty.zip");
+    {
+        let archive = Archive::create(
+            &path,
+            unified_archive::CompressionOptions::try_new(unified_archive::ArchiveFormat::Zip)
+                .expect("ZIP is creatable"),
+        )
+        .expect("create");
+        archive
+            .finish()
+            .expect("an archive with no members still finalizes");
+    }
+
+    let archive = Archive::open(&path).expect("an empty ZIP must open");
+    assert_eq!(archive.list_files().expect("list").len(), 0);
+
+    let report = archive
+        .validate_integrity()
+        .expect("validating an empty archive must succeed, not error");
+    assert_eq!(report.total_entries, 0, "no entries");
+    assert_eq!(report.total_files, 0, "no files");
+    assert_eq!(report.validated, 0, "nothing to validate");
+    assert!(report.failed.is_empty(), "nothing can have failed");
 }
 
 #[cfg(feature = "integrity")]

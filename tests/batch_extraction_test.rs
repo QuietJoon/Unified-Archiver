@@ -345,18 +345,45 @@ fn test_id_consistency_across_formats() {
         .filter(|f| common::backend_available(f.0))
         .collect();
 
+    // R0002-0079: every available fixture must open, list, and yield entries.
+    //
+    // The `if let Ok(...) && let Ok(...)` chain discarded both errors and the
+    // loop below had no non-empty floor, so a backend that always refused to
+    // list — or returned an empty vector — satisfied this test completely.
+    // `backend_available` has already dropped fixtures this build cannot read,
+    // so what remains is required to work.
+    let expected = test_archives.len();
+    assert!(
+        expected > 0,
+        "no backend is available for any of the committed fixtures; this test \
+         would otherwise pass by iterating nothing"
+    );
+
+    let mut checked = 0;
     for (path, format) in test_archives {
-        if let Ok(archive) = Archive::open(path)
-            && let Ok(entries) = archive.list_files()
-        {
-            // Verify IDs are 0-based and sequential
-            for (i, entry) in entries.iter().enumerate() {
-                assert_eq!(
-                    entry.id, i,
-                    "{} format: Entry {} should have ID {}, got {}",
-                    format, entry.path, i, entry.id
-                );
-            }
+        let archive = Archive::open(path)
+            .unwrap_or_else(|e| panic!("{format}: committed fixture {path} must open: {e}"));
+        let entries = archive
+            .list_files()
+            .unwrap_or_else(|e| panic!("{format}: {path} must list: {e}"));
+        assert!(
+            !entries.is_empty(),
+            "{format}: {path} must contain entries — an empty listing satisfied \
+             the positional-ID loop without checking a single ID"
+        );
+
+        // Verify IDs are 0-based and sequential
+        for (i, entry) in entries.iter().enumerate() {
+            assert_eq!(
+                entry.id, i,
+                "{} format: Entry {} should have ID {}, got {}",
+                format, entry.path, i, entry.id
+            );
         }
+        checked += 1;
     }
+    assert_eq!(
+        checked, expected,
+        "every available fixture must have been checked"
+    );
 }
