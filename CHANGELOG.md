@@ -223,13 +223,27 @@ defects with no effect on library behaviour.
   `env::args()`, and the extraction example's progress display is flushed
   (R0002-0072, R0002-0073).
 
-**Not fixed, filed for decision.** Correcting the performance lane's malformed
-`7z -o` switch (R0002-0056) revealed that SC-010 is **not met**: extraction of
-the 10 MB fixture measures 5.14x a native 7-Zip against a documented 1.2x
-ceiling. The lane had never compared against 7-Zip — it silently fell back to
-`unzip`, where the ratio was about 1.6x, also over. The ceiling was not relaxed
-and the test was not silenced; both are guarded by other findings in the same
-review. See ticgit `2cc90a77`.
+**SC-010 is not met, and the measurement that said so was itself wrong.**
+Correcting the performance lane's malformed `7z -o` switch (R0002-0056) exposed
+that the lane had never compared against 7-Zip at all — it silently fell back
+to `unzip`. The corrected lane reported 5.14x against the 1.2x ceiling, filed
+for decision as ticgit `2cc90a77`.
+
+That 5.14x was a build-profile artifact. The comparison ran under `cargo test`,
+and no `[profile]` section exists, so it raced an opt-level-0 build of this
+crate *and* `zip`/`flate2`/`miniz_oxide`/`crc32fast` against a
+release-optimized `7zz`; unoptimized DEFLATE inflate of that fixture costs
+about 47 ms with this crate absent from the process, which is the entire
+number. The fixture was also degenerate — 137:1 compressible, ten
+byte-identical members — so it measured LZ77 match-copy and syscalls rather
+than decode.
+
+The comparison now lives in `benches/extraction_ratio.rs`, where `cargo bench`
+builds both sides alike, over incompressible payloads in four shapes. On that
+measurement SC-010 is **not met by 1.27x-1.38x**, not 5.14x. The ceiling was
+not relaxed and the sentinel guarding it was not silenced. Many-entry shapes
+run 4.4x-5.5x, dominated by two `fcntl(F_FULLFSYNC)` per entry that 7-Zip never
+performs. Scope and rationale: MADR-0033.
 
 Three findings in Windows-only code are filed rather than fixed, because they
 cannot be observed or tested on the development host: OI-0002-001 /
