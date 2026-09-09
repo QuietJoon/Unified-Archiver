@@ -92,3 +92,8 @@ issues_blocks.json
 # failing case can be inspected instead of vanishing with a tempdir; never
 # committed.
 tests/generated/
+
+# Generated analysis output (graphify). 30 MB of machine-written JSON that
+# was swept into the tree by an over-broad `git add` in 4406f15; the blobs stay
+# in history, but nothing further tracks them.
+graphify-out/
