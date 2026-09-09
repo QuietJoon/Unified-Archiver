@@ -425,7 +425,7 @@ fn extract_selected(
     selected: Vec<&ArchiveEntry>,
     archive_entry_count: usize,
     options: &mut ExtractionOptions,
-    operation: &str,
+    operation: &'static str,
 ) -> Result<ResultWithWarnings<()>> {
     if selected.is_empty() {
         return Ok(ResultWithWarnings::ok(()));

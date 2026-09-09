@@ -433,6 +433,29 @@ impl SevenZArchive {
         Ok(Some(paths))
     }
 
+    /// Physical size of the whole payload when this archive is a split set
+    /// (R0002-0020), or `None` for an ordinary single-file archive.
+    ///
+    /// The ratio gate's denominator comes from a `stat` of the pathname the
+    /// handle was opened with — one `.001`, one part. Its numerator is the
+    /// total uncompressed size of every entry in the archive, which spans all
+    /// of them. On a four-part set the ratio therefore reads roughly four
+    /// times its real value, and a healthy archive is refused as a
+    /// decompression bomb.
+    ///
+    /// The length is taken from a freshly opened [`VolumeChain`], which is the
+    /// same call the decode path makes: it opens every part, and
+    /// `bind_or_check_volume_set` checks each against the identities this
+    /// handle bound at its first open. So the denominator is measured from the
+    /// same files the numerator will be decoded out of, rather than from a
+    /// separate stat of names that could have changed in between.
+    pub(crate) fn multipart_payload_len(&self, op: &'static str) -> Result<Option<u64>> {
+        if self.volume_set_paths(op)?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(self.volume_chain_for(op)?.total_len()))
+    }
+
     fn open_reader(&self, op: &'static str) -> Result<ArchiveReader<PayloadWindow<VolumeChain>>> {
         self.check_identity_if_bound(FileIdentity::capture(&self.path), op)?;
         let password = self

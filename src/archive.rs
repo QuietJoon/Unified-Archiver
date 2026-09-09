@@ -2612,7 +2612,7 @@ impl Archive {
     /// the stat, and the in-place arm compares whole-file identities and
     /// only then subtracts the payload offset, so an offset-adjusted
     /// length is never compared against a whole-file one.
-    pub(crate) fn payload_size_for_ratio(&self, op: &str) -> Result<u64> {
+    pub(crate) fn payload_size_for_ratio(&self, op: &'static str) -> Result<u64> {
         let path = self.source_path_for_reopen();
         // One `stat`, used for both the comparison and the answer: a
         // second round-trip would reopen the very window this closes.
@@ -2636,6 +2636,25 @@ impl Archive {
                 op,
             ));
         }
+        // R0002-0020: a split archive's payload is not one file. The stat
+        // above measures the part this handle was opened with, while the
+        // numerator this denominator is divided into covers every entry in the
+        // set — so a four-part archive read a ratio about four times its real
+        // one and healthy sets were refused as bombs. Backends that can span
+        // files report the aggregate; everyone else returns `None` and the
+        // stat stands.
+        //
+        // Asked after the identity check, not instead of it: the anchor part
+        // must still be the file this handle bound to, and the aggregate is
+        // itself measured through the volume chain's own per-part identity
+        // check rather than a second round of stats.
+        #[cfg(feature = "sevenzip")]
+        if let ArchiveBackend::SevenZ(sevenz) = &self.backend
+            && let Some(total) = sevenz.multipart_payload_len(op)?
+        {
+            return Ok(total);
+        }
+
         match &self._backing_tempfile {
             Some(PayloadSource::InPlace { offset }) => Ok(found.len.saturating_sub(*offset)),
             Some(PayloadSource::Staged(_)) | None => Ok(found.len),
