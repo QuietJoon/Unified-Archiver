@@ -592,12 +592,54 @@ impl UnrarArchive {
     fn read_header_with_flags(&self) -> Result<Option<(ArchiveEntry, c_uint)>> {
         unsafe {
             let mut header = RARHeaderDataEx::default();
+
+            // R0002-0025: give the SDK somewhere bigger than `FileNameW` to
+            // put the name. `dll.cpp` copies into that fixed 1024-wide-char
+            // field with `wcsncpyz`, which truncates at 1023 characters and
+            // NUL-terminates — silently. A name past that limit was published
+            // in the listing under a shortened path: it could collide with a
+            // real sibling, be addressed by a name the archive does not
+            // contain, or be extracted to the wrong place. `FileNameEx` is the
+            // SDK's own answer (`if (D->FileNameEx!=nullptr) wcsncpyz(...)`),
+            // and it must be attached before every read.
+            //
+            // The buffer is allocated per header read rather than kept on the
+            // handle: `read_header_with_flags` takes `&self`, and a shared
+            // scratch buffer would need interior mutability around a pointer
+            // handed to C, which is a worse trade than one allocation per
+            // entry on a path that is already doing native I/O.
+            let mut name_buf = vec![0 as RarWchar; MAX_ENTRY_NAME_CHARS + 1];
+            header.file_name_ex = name_buf.as_mut_ptr();
+            header.file_name_ex_size = name_buf.len() as c_uint;
+
             let _guard = unrar_lock()?;
             let result = RARReadHeaderEx(self.handle, &mut header);
             drop(_guard);
 
+            // The pointer must not outlive `name_buf`, and `parse_header`
+            // reads through it. Clear it from the struct as soon as the name is
+            // copied out so no later use can dereference a dangling pointer.
             match result {
-                ERAR_SUCCESS => Ok(Some((parse_header(&header)?, header.flags))),
+                ERAR_SUCCESS => {
+                    let extended = decode_rar_wide_name(&name_buf);
+                    header.file_name_ex = std::ptr::null_mut();
+                    header.file_name_ex_size = 0;
+                    let name = match extended {
+                        Some(name) => name,
+                        None => {
+                            return Err(ArchiveError::corruption(
+                                self.path.display().to_string(),
+                                format!(
+                                    "RAR entry name exceeds {MAX_ENTRY_NAME_CHARS} characters. \
+                                     Refusing it rather than publishing a truncated path, which \
+                                     could collide with a real sibling or extract to the wrong \
+                                     place"
+                                ),
+                            ));
+                        }
+                    };
+                    Ok(Some((parse_header_named(&header, name)?, header.flags)))
+                }
                 ERAR_END_ARCHIVE => Ok(None),
                 ERAR_BAD_PASSWORD => Err(ArchiveError::password("Wrong password")),
                 ERAR_MISSING_PASSWORD => Err(ArchiveError::password("Password required")),
@@ -1451,11 +1493,22 @@ impl UnrarArchive {
         // R5 (ti-581bcda4): `op`, not the hard-coded memory label.
         // R1: `declared_from_listing` is the header's unpacked size (`None`
         // when the header carries none).
+        //
+        // R0002-0026: `preserve_permissions = false`. This staging file is an
+        // internal artifact inside a private temp dir; nobody outside this
+        // function ever sees its mode, and the very next statement reopens it.
+        // Restoring the archived mode there meant an archived `chmod 000` file
+        // decompressed correctly and then failed at `File::open` with
+        // PermissionDenied for any non-root caller — a metadata field the
+        // caller never asked about breaking the read of the bytes they did.
+        // `finalize_staged_file` keeps the 0o600 staging default instead.
+        // Disk extraction, which produces a file the user will actually see,
+        // still preserves.
         let (extracted_path, declared_from_listing) = self.extract_file_core(
             file_path,
             temp_dir.path(),
             true,
-            true,
+            false,
             true,
             op,
             cap_ctx.as_mut(),
@@ -1741,84 +1794,112 @@ impl Drop for UnrarArchive {
     }
 }
 
-/// Lowest `unp_ver` value UnRAR reports for a RAR5-family file header.
-///
-/// `ReadHeader50` (arcread.cpp) never forwards the archived algorithm
-/// byte: it maps the header's 6-bit algorithm field onto one of three
-/// sentinels — `VER_PACK5` (50), `VER_PACK7` (70) or `VER_UNKNOWN`
-/// (9999), all defined in headers.hpp. `ReadHeader15` instead stores the
-/// raw archived byte (`hd->UnpVer=Raw.Get1()`), which every real RAR4-era
-/// writer emits as 10/13/15/20/26/29/36 — all below 50. `>= 50` is
-/// therefore the format discriminator, and it keeps working for a future
-/// `VER_PACK8`.
-const RAR5_MIN_UNP_VER: u32 = 50;
-
 /// Decode the Unix permission bits out of a RAR file header's attribute
-/// field, choosing the unpacking by archive format.
+/// field.
 ///
-/// RAR5 stores `st_mode` unshifted in the file header's Attributes vint
-/// (`arcread.cpp` `ReadHeader50`: `hd->FileAttr=(uint)Raw.GetV()`), while
-/// RAR4 packs it into the upper 16 bits of a 32-bit word (`ReadHeader15`:
-/// `hd->FileAttr=Raw.Get4()`). `dll.cpp` forwards both verbatim
-/// (`D->FileAttr=hd->FileAttr`), so the caller must pick the shift.
+/// **Both formats store `st_mode` unshifted** (R0002-0024). This function
+/// used to right-shift the RAR4 case by 16, which flattened every real RAR4
+/// Unix mode to zero and then reported it as "no mode recorded". The shift was
+/// the ZIP convention — ZIP does keep the Unix mode in the high half of its
+/// external-attributes word — imported into a format that does not use it.
+///
+/// The vendored SDK settles it three separate ways, all in code this crate
+/// compiles:
+///
+/// * `arcread.cpp` `ReadHeader15` reads `hd->FileAttr=Raw.Get4()` and then
+///   tests `(hd->FileAttr & 0xF000)==0xA000` for a Unix symlink. `0xA000` is
+///   `S_IFLNK`, and it is matched against the **low** 16 bits.
+/// * the same file synthesises modes straight into that field for headers
+///   that carry none — `FileHead.FileAttr=0x41ff & ~mask` (`S_IFDIR|0777`)
+///   and `0x81b6 & ~mask` (`S_IFREG|0666`), both unshifted.
+/// * `filefn.cpp` `SetFileAttr` applies it on Unix as
+///   `chmod(Name,(mode_t)Attr)`, and `extract.cpp` calls that with
+///   `Arc.FileHead.FileAttr` for every format version.
+///
+/// `Raw.Get4` specifies the field's width, not where a mode sits inside it.
 ///
 /// A genuine Unix `st_mode` always carries file-type bits (`S_IFREG`
 /// `0o100000`, `S_IFDIR` `0o040000`, `S_IFLNK` `0o120000`). Their absence
 /// means the field holds no Unix mode at all, so report `None` rather
 /// than a positive claim of `0o000` — `Some(0)` asserts "this file is
 /// readable by nobody", which is strictly worse than admitting the mode
-/// is unknown (ticgit b75cafb4, 2026-08-16).
-fn unix_mode_from_file_attr(file_attr: u32, unp_ver: u32) -> Option<u32> {
-    let candidate = if unp_ver >= RAR5_MIN_UNP_VER {
-        file_attr
-    } else {
-        file_attr >> 16
-    };
-    if candidate & 0o170000 == 0 {
+/// is unknown (ticgit b75cafb4, 2026-08-16). The caller additionally gates on
+/// a Unix host, so a Windows attribute word that happens to have bits in
+/// `0xF000` (`FILE_ATTRIBUTE_OFFLINE` is `0x1000`) never reaches here.
+fn unix_mode_from_file_attr(file_attr: u32) -> Option<u32> {
+    if file_attr & 0o170000 == 0 {
         None
     } else {
         // Mask to permission bits; the file-type bits are already
         // represented by `entry_type`.
-        Some(candidate & 0o7777)
+        Some(file_attr & 0o7777)
     }
 }
 
-/// Parse UnRAR header into ArchiveEntry with CRC32
+/// The longest archive-internal entry name this crate will publish
+/// (R0002-0025).
+///
+/// The SDK's own ceiling on a name read from a header is `MAXPATHSIZE`
+/// (`rardefs.hpp`, 0x10000 *bytes*), so a name can in principle be far longer
+/// than this. The cap is a deliberate refusal threshold rather than that
+/// ceiling: an extended buffer big enough for every representable name would
+/// be a quarter-megabyte per header read on platforms where `wchar_t` is four
+/// bytes, paid for every entry of every listing, to accommodate names that do
+/// not occur. 8192 characters is eight times what the fixed `FileNameW` field
+/// allowed and comfortably past any real archive; beyond it the entry is
+/// refused by name, never silently shortened.
+const MAX_ENTRY_NAME_CHARS: usize = 8192;
+
+/// Decode a NUL-terminated UnRAR wide string, or `None` if it fills `buf`.
+///
+/// Filling the buffer means `wcsncpyz` had more to copy than room to copy it,
+/// so the value is a prefix of the real name and cannot be told apart from a
+/// name that happens to be exactly that long. Both cases return `None` and the
+/// caller refuses (R0002-0025) — publishing a prefix is what has to stop.
+///
+/// The UnRAR ABI's `wchar_t` is UTF-16 on Windows and UTF-32 (4 bytes) on
+/// macOS, Linux and BSD. The predicate keys on `windows` vs. not, matching
+/// `RarWchar`, so Linux/BSD no longer misdecode a 4-byte array as UTF-16
+/// (R0080-0001).
+fn decode_rar_wide_name(buf: &[RarWchar]) -> Option<String> {
+    let len = buf.iter().position(|&unit| unit == 0)?;
+    if len + 1 >= buf.len() {
+        // No NUL inside the usable region: the copy was bounded by capacity.
+        return None;
+    }
+    #[cfg(not(windows))]
+    {
+        Some(
+            buf[..len]
+                .iter()
+                .filter_map(|&code| std::char::from_u32(code))
+                .collect(),
+        )
+    }
+    #[cfg(windows)]
+    {
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+}
+
+/// Parse UnRAR header into ArchiveEntry with CRC32, decoding the name from the
+/// header's own fixed `FileNameW` field.
+///
+/// Retained for the test suite, which builds `RARHeaderDataEx` values directly;
+/// the live read path uses [`parse_header_named`] with the extended-buffer name
+/// so a long path is refused rather than truncated (R0002-0025).
+#[cfg_attr(not(test), allow(dead_code))]
 fn parse_header(header: &RARHeaderDataEx) -> Result<ArchiveEntry> {
     // `RARHeaderDataEx` is `#[repr(C, packed)]` (R0079-0008): fields used
     // through references (slicing, method calls, `format!` captures) must
     // be copied to aligned locals first; plain by-value reads are fine.
     let file_name_w = header.file_name_w;
+    let file_name = decode_rar_wide_name(&file_name_w).unwrap_or_default();
+    parse_header_named(header, file_name)
+}
 
-    // Decode the wide filename per the UnRAR ABI: UTF-16 on Windows,
-    // UTF-32 (4-byte `wchar_t`) on macOS, Linux, and BSD. The predicate
-    // keys on `windows` vs. not — matching `RarWchar` — so Linux/BSD no
-    // longer misdecode a 4-byte array as UTF-16 (R0080-0001).
-    let file_name = {
-        #[cfg(not(windows))]
-        {
-            // Off Windows, wchar_t is UTF-32 (4 bytes per character).
-            let mut len = 0;
-            while len < file_name_w.len() && file_name_w[len] != 0 {
-                len += 1;
-            }
-            let chars: Vec<char> = file_name_w[..len]
-                .iter()
-                .filter_map(|&code| std::char::from_u32(code))
-                .collect();
-            chars.iter().collect::<String>()
-        }
-        #[cfg(windows)]
-        {
-            // On Windows, wchar_t is UTF-16 (2 bytes per character).
-            let mut len = 0;
-            while len < file_name_w.len() && file_name_w[len] != 0 {
-                len += 1;
-            }
-            String::from_utf16_lossy(&file_name_w[..len])
-        }
-    };
-
+/// [`parse_header`] with the entry name supplied by the caller.
+fn parse_header_named(header: &RARHeaderDataEx, file_name: String) -> Result<ArchiveEntry> {
     // Normalize path (convert backslashes to forward slashes)
     let normalized_path = normalize_path(&file_name);
 
@@ -1892,38 +1973,30 @@ fn parse_header(header: &RARHeaderDataEx) -> Result<ArchiveEntry> {
     // format-dependent, not unconditional. RAR5 stores the mode
     // unshifted, RAR4 in the upper 16 bits, so the old unconditional
     // `>> 16` decoded every RAR5 entry to `Some(0)` — e.g.
-    // `tests/fixtures/test.rar` records the Attributes vint
-    // `a4 83 02` = 33188 = 0o100644, which `>> 16` flattens to zero.
-    // `unp_ver` is the discriminator because the UnRAR DLL API exposes
-    // no archive-format field at all: `RARHeaderDataEx` has none,
-    // `RAROpenArchiveDataEx.Flags` carries no RARFMT15/RARFMT50 bit,
-    // and `dll.cpp` normalises both formats' host OS through one line
-    // (`D->HostOS = hd->HSType==HSYS_WINDOWS ? HOST_WIN32 : HOST_UNIX`)
-    // so `host_os` cannot discriminate either. See
-    // `unix_mode_from_file_attr` for the sentinel rationale.
+    // R0002-0024: no format discriminator is needed here. Both RAR4 and RAR5
+    // store `st_mode` unshifted, so the attribute word is read the same way
+    // for every version — see `unix_mode_from_file_attr` for the three places
+    // in the vendored SDK that establish it. The previous code shifted the
+    // RAR4 case by 16 and therefore needed `unp_ver` to tell the formats
+    // apart; removing the shift removed the question, along with a long
+    // comment weighing ways to answer it (signature sniffing at open, patching
+    // the vendored SDK to export `Arc.Format`, a retry heuristic) that no
+    // longer need weighing.
     //
-    // Alternatives deliberately rejected, so the next reader need not
-    // re-litigate them:
-    //   * Sniffing the `Rar!\x1A\x07\x01\x00` signature at open and
-    //     caching an `is_rar5` flag. Workable (SFX payloads are staged
-    //     from the payload offset, so the signature sits at offset 0 of
-    //     whatever `UnrarArchive` opens), but it inserts a second read
-    //     of `self.path` into `open_with_mode`'s identity window — the
-    //     window R0081-0064 reasons about byte by byte. Too much risk
-    //     for a metadata field.
-    //   * Patching the vendored unrar to export `Arc.Format`. Forks
-    //     upstream and creates rebase debt for one metadata bit.
-    //   * A "retry the other shift if this one looks wrong" heuristic.
-    //     Silent auto-correction makes the field unexplainable.
+    // The host gate stays, and does the work the bit test cannot: a Windows
+    // attribute word can have bits inside `0xF000` — `FILE_ATTRIBUTE_OFFLINE`
+    // is `0x1000` — and would otherwise be decoded as a fabricated Unix mode.
+    // `dll.cpp` normalises RAR5's `HSYS_UNKNOWN` into the Unix arm
+    // (`D->HostOS = hd->HSType==HSYS_WINDOWS ? HOST_WIN32 : HOST_UNIX`), which
+    // is why the S_IFMT presence test below is still required on top of it.
     let is_windows_host = header.host_os == 0 || header.host_os == 2;
     // Copies — the struct is `#[repr(C, packed)]`, so taking references
     // into its fields is E0793.
     let file_attr = header.file_attr;
-    let unp_ver = header.unp_ver;
     entry.permissions = if is_windows_host {
         None
     } else {
-        unix_mode_from_file_attr(file_attr, unp_ver)
+        unix_mode_from_file_attr(file_attr)
     };
 
     // Phase 1: Enhanced metadata

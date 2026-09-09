@@ -115,37 +115,41 @@ fn header_with_name(name: &str) -> RARHeaderDataEx {
     header
 }
 
-/// ticgit b75cafb4: RAR5 stores `st_mode` unshifted in the file
-/// header's Attributes vint, so the decode must NOT apply the RAR4
-/// `>> 16`. `33188` is the exact value hand-decoded from
-/// `tests/fixtures/test.rar` (vint `a4 83 02`).
+/// ticgit b75cafb4: `st_mode` is stored unshifted. `33188` is the exact
+/// value hand-decoded from `tests/fixtures/test.rar` (vint `a4 83 02`).
 #[test]
-fn rar5_unix_mode_is_read_unshifted() {
-    assert_eq!(unix_mode_from_file_attr(33188, 50), Some(0o644));
-    // VER_PACK7 sentinel — a RAR7 body inside the RAR5 container.
-    assert_eq!(unix_mode_from_file_attr(0o100755, 70), Some(0o755));
+fn a_unix_mode_is_read_unshifted() {
+    assert_eq!(unix_mode_from_file_attr(33188), Some(0o644));
+    assert_eq!(unix_mode_from_file_attr(0o100755), Some(0o755));
     // Directory: S_IFDIR instead of S_IFREG, same unshifted layout.
-    assert_eq!(unix_mode_from_file_attr(0o40755, 50), Some(0o755));
-    // VER_UNKNOWN (9999) is still a RAR5 header per headers.hpp.
-    assert_eq!(unix_mode_from_file_attr(0o120777, 9999), Some(0o777));
+    assert_eq!(unix_mode_from_file_attr(0o40755), Some(0o755));
+    assert_eq!(unix_mode_from_file_attr(0o120777), Some(0o777));
 }
 
-/// The branch no fixture in this repo can reach — every committed
-/// `.rar` starts with the RAR5 signature, and producing a RAR4
-/// archive needs the proprietary `rar` binary. RAR4 packs `st_mode`
-/// into the upper 16 bits (`ReadHeader15`: `hd->FileAttr=Raw.Get4()`),
-/// and its `unp_ver` is the raw archived byte, which real writers
-/// emit as 10/13/15/20/26/29/36.
+/// R0002-0024: RAR4 does **not** pack the mode into the upper 16 bits.
+///
+/// This test asserted the opposite, and asserted it for seven `unp_ver`
+/// values, which is how a wrong assumption looks well covered. The shift was
+/// the ZIP convention applied to a format that does not use it, and the
+/// vendored SDK contradicts it three ways — see `unix_mode_from_file_attr`.
+///
+/// A RAR4 mode therefore decodes exactly like a RAR5 one, and a value with
+/// the mode parked in the high half decodes to `None`: no `S_IFMT` bits are
+/// present in the low half, so there is no Unix mode there to report.
 #[test]
-fn rar4_unix_mode_is_read_shifted() {
-    for unp_ver in [10u32, 13, 15, 20, 26, 29, 36] {
-        assert_eq!(
-            unix_mode_from_file_attr(0o100644 << 16, unp_ver),
-            Some(0o644),
-            "unp_ver {unp_ver} must take the RAR4 shifted decode"
-        );
-    }
-    assert_eq!(unix_mode_from_file_attr(0o40755 << 16, 29), Some(0o755));
+fn a_high_half_mode_is_not_a_unix_mode() {
+    assert_eq!(
+        unix_mode_from_file_attr(0o100644),
+        Some(0o644),
+        "a RAR4 header's mode is read exactly like a RAR5 header's"
+    );
+    assert_eq!(
+        unix_mode_from_file_attr(0o100644 << 16),
+        None,
+        "nothing in RAR puts the mode in the high half; a word shaped like \
+         that carries no Unix mode in the field the SDK reads"
+    );
+    assert_eq!(unix_mode_from_file_attr(0o40755 << 16), None);
 }
 
 /// ticgit b75cafb4's core complaint: `Some(0)` is a positive claim
@@ -159,21 +163,19 @@ fn rar4_unix_mode_is_read_shifted() {
 /// fabricated mode.
 #[test]
 fn no_file_type_bits_reports_none_not_mode_zero() {
-    // A RAR5 attribute misread with the RAR4 shift degrades to
-    // `None`, never `Some(0)` — this is the exact regression.
-    assert_eq!(unix_mode_from_file_attr(33188, 29), None);
-    assert_eq!(unix_mode_from_file_attr(0, 50), None);
-    assert_eq!(unix_mode_from_file_attr(0, 29), None);
-    // A DOS attribute word (FILE_ATTRIBUTE_ARCHIVE) carries no type
-    // bits under either unpacking.
-    assert_eq!(unix_mode_from_file_attr(0x20, 50), None);
-    assert_eq!(unix_mode_from_file_attr(0x20, 29), None);
+    assert_eq!(unix_mode_from_file_attr(0), None);
+    // A DOS attribute word (FILE_ATTRIBUTE_ARCHIVE) carries no type bits.
+    assert_eq!(unix_mode_from_file_attr(0x20), None);
+    // FILE_ATTRIBUTE_OFFLINE (0x1000) does land inside the S_IFMT mask, which
+    // is why the caller gates on a Unix host before consulting this at all.
+    assert_ne!(0x1000 & 0o170000, 0);
 }
 
-/// End-to-end through `parse_header`: the format-aware unpack is
-/// actually wired in, and the Windows-host branch is unchanged.
+/// End-to-end through `parse_header`: the unpack is actually wired in, the
+/// Unix and Windows hosts are separated, and R0002-0024's correction holds at
+/// this level too.
 #[test]
-fn parse_header_unpacks_permissions_by_format() {
+fn parse_header_unpacks_permissions_by_host() {
     // (a) RAR5 Unix host — the `tests/fixtures/test.rar` shape.
     let mut rar5 = header_with_name("test_file.txt");
     rar5.host_os = 3; // HOST_UNIX
@@ -187,15 +189,26 @@ fn parse_header_unpacks_permissions_by_format() {
         "a Unix host must not populate the Windows attribute field"
     );
 
-    // (b) RAR4 Unix host — the shifted packing.
+    // (b) RAR4 Unix host — R0002-0024: the SAME unshifted layout. `unp_ver` no
+    // longer changes the decode, so a RAR4 header carrying `0o100644` reports
+    // `0o644` exactly as the RAR5 one does.
     let mut rar4 = header_with_name("test_file.txt");
     rar4.host_os = 3;
     rar4.unp_ver = 29; // VER_PACK, RAR 2.9/3.x
-    rar4.file_attr = 0o100644 << 16;
+    rar4.file_attr = 0o100644;
     let entry = parse_header(&rar4).expect("RAR4 Unix header parses");
     assert_eq!(entry.permissions, Some(0o644));
 
-    // (c) Windows host — unchanged: no permissions, attributes kept.
+    // (c) A RAR4 header whose mode sits in the high half — the shape the old
+    // code expected — carries no readable mode.
+    let mut shifted = header_with_name("test_file.txt");
+    shifted.host_os = 3;
+    shifted.unp_ver = 29;
+    shifted.file_attr = 0o100644 << 16;
+    let entry = parse_header(&shifted).expect("header parses");
+    assert_eq!(entry.permissions, None);
+
+    // (d) Windows host — unchanged: no permissions, attributes kept.
     let mut win = header_with_name("test_file.txt");
     win.host_os = 2; // HOST_WIN32
     win.unp_ver = 50;

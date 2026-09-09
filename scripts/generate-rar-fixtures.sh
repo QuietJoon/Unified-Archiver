@@ -113,6 +113,55 @@ if want "test_blake2.rar"; then
     made+=("test_blake2.rar")
 fi
 
+# 0b. test_longname.rar — a RAR5 entry whose archive-internal path is 1464
+#    characters long, built with `-ap` so no such path has to exist on disk
+#    (macOS PATH_MAX is 1024, so it could not). `dll.cpp` copies names into the
+#    fixed 1024-wide-char `FileNameW` field with the truncating `wcsncpyz`, so
+#    before R0002-0025 this entry was listed under a shortened path — able to
+#    collide with a real sibling, or be addressed by a name the archive does
+#    not contain. Nothing else in the tree has a name near that limit.
+if want "test_longname.rar"; then
+    rm -f "$staging/test_longname.rar"
+    long_prefix=""
+    for i in 1 2 3 4 5 6 7 8; do
+        seg=$(printf 'd%.0s' $(seq 1 180))
+        long_prefix="${long_prefix}${seg}${i}/"
+    done
+    run_rar a -ep -idq -ap"${long_prefix%/}" test_longname.rar test_file.txt
+    made+=("test_longname.rar")
+fi
+
+# 0c. test_mode000.rar — a RAR5 entry archived with Unix mode 000.
+#
+#    `rar` has to READ a file to archive it, and mode 000 denies the owner, so
+#    the mode bits are cleared while an ACL grants this user read access: the
+#    bits `rar` records are 000, but the open still succeeds. That is
+#    macOS/Linux-specific and the whole fixture is skipped where neither ACL
+#    tool exists — the committed archive is what the tests use.
+#
+#    R0002-0026: the RAR memory-extraction path staged the entry, restored the
+#    archived mode onto its own private staging file, and then failed to reopen
+#    it — a decompression that had already succeeded reported
+#    "Permission denied" to a non-root caller.
+if want "test_mode000.rar"; then
+    rm -f "$staging/test_mode000.rar"
+    printf 'nobody may read me\n' > "$staging/mode000.txt"
+    chmod 000 "$staging/mode000.txt"
+    acl_ok=0
+    if chmod +a "$(id -un) allow read" "$staging/mode000.txt" 2>/dev/null; then
+        acl_ok=1                        # macOS
+    elif setfacl -m "u:$(id -un):r" "$staging/mode000.txt" 2>/dev/null; then
+        acl_ok=1                        # Linux (acl package)
+    fi
+    if [ "$acl_ok" -eq 1 ]; then
+        run_rar a -ep -idq test_mode000.rar mode000.txt
+        made+=("test_mode000.rar")
+    else
+        echo "skip  test_mode000.rar (no usable ACL tool; mode 000 cannot be read to archive it)"
+    fi
+    chmod 600 "$staging/mode000.txt" 2>/dev/null || true
+fi
+
 if want "test_recovery.rar"; then
     rm -f "$staging/test_recovery.rar"
     run_rar a -rr5p -ep -idq test_recovery.rar test_file.txt
