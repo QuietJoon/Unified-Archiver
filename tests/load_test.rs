@@ -124,6 +124,16 @@ fn load_extraction_paths_handle_many_entries() {
         let output_path = extract_files_dir.join(entry_path(idx));
         assert_eq!(fs::read(output_path).unwrap(), entry_contents(idx));
     }
+    // R0002-0069: the selected files being right does not make the selection
+    // right. Without a count, extracting all 512 entries would pass this test
+    // just as well as extracting the 6 that were asked for — the bulk and
+    // filtered cases in this same test already assert their counts, and the
+    // two selection APIs were the ones left out.
+    assert_eq!(
+        count_extracted_files(&extract_files_dir),
+        subset_indices.len(),
+        "extract_files must write exactly the selected entries and nothing else"
+    );
 
     let extract_ids_dir = temp.path().join("extract_ids");
     archive
@@ -136,6 +146,11 @@ fn load_extraction_paths_handle_many_entries() {
         let output_path = extract_ids_dir.join(entry_path(idx));
         assert_eq!(fs::read(output_path).unwrap(), entry_contents(idx));
     }
+    assert_eq!(
+        count_extracted_files(&extract_ids_dir),
+        subset_indices.len(),
+        "extract_by_ids must write exactly the selected entries and nothing else"
+    );
 
     let extract_filtered_dir = temp.path().join("extract_filtered");
     archive

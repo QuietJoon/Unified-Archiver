@@ -406,8 +406,25 @@ gate_exit=0
     echo
     [[ "${with_windows}" -ne 1 ]] && echo '- `check-windows-cfg` — not run (owner-invoked only; 2026-09-01 hold).'
     [[ "${with_cross}" -ne 1 ]]   && echo '- `check-linux-musl` — not run (OI-0080-001 parked pre-v2).'
-    echo '- Windows test run — **not runnable on this host.** Needs a Windows machine (AD-0070).'
-    echo '- Linux test run — **not runnable on this host.** Needs a Linux host or container (AD-0070).'
+    # R0002-0064: say what is true of THIS host.
+    #
+    # Both lines were emitted unconditionally, so on Windows the summary
+    # claimed a Windows test run was not runnable immediately after running
+    # the suite on Windows — and the same on Linux. A gate that contradicts
+    # the lanes above it is worse than one that says less, because the
+    # contradiction is what a reader has to resolve before trusting anything.
+    case "$(uname -s)" in
+        Darwin)  host_kind="macOS" ;;
+        Linux)   host_kind="Linux" ;;
+        MINGW*|MSYS*|CYGWIN*) host_kind="Windows" ;;
+        *)       host_kind="$(uname -s)" ;;
+    esac
+    echo "- Host: **${host_kind}** — the lanes above ran here."
+    for other in Windows Linux macOS; do
+        if [[ "${other}" != "${host_kind}" ]]; then
+            echo "- ${other} test run — **not runnable on this host.** Needs a ${other} machine (AD-0070)."
+        fi
+    done
     echo
     echo "- finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "- artifacts: \`${artifacts}\`"

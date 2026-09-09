@@ -14,7 +14,7 @@
 //! the correct `AAAAA` to disk and *then* returned
 //! `Extract: Other("LZMA properties too short")` — a complaint about the other
 //! entry's block, reported as the failure of an operation that had succeeded.
-#![cfg(feature = "sevenzip")]
+#![cfg(all(feature = "sevenzip", feature = "read"))]
 
 use unified_archive::{Archive, ExtractionOptions};
 

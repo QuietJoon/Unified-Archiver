@@ -681,6 +681,10 @@ impl Archive {
     ///
     /// A no-op for every other backend: only libarchive synthesises a `"data"`
     /// member for raw single-file compressed payloads and needs a name for it.
+    // Both call sites are the staged SFX / offset opens, which are `sfx`-gated,
+    // so in a profile without `sfx` there is nothing to forward and this is
+    // legitimately dead rather than accidentally unused.
+    #[cfg(feature = "sfx")]
     fn set_logical_source_name_for_raw_naming(&mut self, name: &Path) {
         #[cfg(feature = "libarchive")]
         if let ArchiveBackend::Libarchive(backend) = &mut self.backend {

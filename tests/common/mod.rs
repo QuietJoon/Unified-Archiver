@@ -214,7 +214,17 @@ pub fn backend_available(fixture: &str) -> bool {
     {
         return cfg!(feature = "libarchive");
     }
-    // ZIP and anything else is always compiled in.
+    // R0002-0054: ZIP is NOT always compiled in. AD-0058's Stage 1 split it
+    // out behind `zip-read`, and `Archive::open`'s match now refuses ZIP
+    // without it — so this helper's "always" was stale and its callers were
+    // handed fixtures the build cannot read. The lie is only visible in a
+    // profile that omits `zip-read`, which is exactly where a wrong answer is
+    // hardest to notice.
+    if f.ends_with(".zip") {
+        return cfg!(feature = "zip-read");
+    }
+    // Anything else is a format this helper does not gate; the caller's own
+    // fixture list decides.
     true
 }
 

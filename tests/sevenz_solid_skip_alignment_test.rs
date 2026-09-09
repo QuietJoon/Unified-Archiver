@@ -30,7 +30,7 @@
 //! free because the next block's decoder is built from scratch and re-seeks.
 //! Nothing here reproduces without an archive that actually packs several
 //! entries into one block, which is what `solid_7z` below builds.
-#![cfg(feature = "sevenzip")]
+#![cfg(all(feature = "sevenzip", feature = "read", feature = "integrity"))]
 
 use unified_archive::{Archive, ExtractionOptions};
 

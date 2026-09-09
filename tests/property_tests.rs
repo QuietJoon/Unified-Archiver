@@ -20,14 +20,31 @@ fn fixtures_dir() -> PathBuf {
 /// instead, so each profile exercises exactly what it can read and ZIP is
 /// never lost (AD 0058 format features). ZIP is unconditional, so the list is
 /// never empty and `select` always has an arm.
+///
+/// R0002-0054: ZIP is **not** unconditional. AD-0058's Stage 1 put it behind
+/// `zip-read`, and `Archive::open` refuses ZIP without that feature — so
+/// seeding `test.zip` unconditionally handed these properties a fixture the
+/// build cannot read. `select` also panics on an empty list, so a profile with
+/// none of the three would fail inside proptest with an unrelated message; it
+/// now says what is actually wrong.
 fn available_fixtures() -> Vec<(&'static str, ArchiveFormat)> {
-    let mut v = vec![("test.zip", ArchiveFormat::Zip)];
+    let mut v = Vec::new();
+    if cfg!(feature = "zip-read") {
+        v.push(("test.zip", ArchiveFormat::Zip));
+    }
     if cfg!(feature = "rar-support") {
         v.push(("test.rar", ArchiveFormat::Rar5));
     }
     if cfg!(feature = "sevenzip") {
         v.push(("test.7z", ArchiveFormat::SevenZip));
     }
+    assert!(
+        !v.is_empty(),
+        "no readable archive backend is compiled in, so these property tests \
+         have nothing to draw from. Enable one of `zip-read`, `rar-support` or \
+         `sevenzip`, or give this target `required-features` so it is not built \
+         in a profile it cannot exercise."
+    );
     v
 }
 

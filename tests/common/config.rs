@@ -17,17 +17,43 @@ static TEMP_DIR: OnceCell<PathBuf> = OnceCell::new();
 pub fn temp_dir() -> PathBuf {
     TEMP_DIR
         .get_or_init(|| {
-            // Priority 1: Environment variable
-            if let Ok(env_dir) = std::env::var("UNIFIED_ARCHIVE_TEMP_DIR") {
+            // Priority 1: Environment variable.
+            //
+            // R0002-0052: an EXPLICIT choice is honoured or the run stops. This
+            // helper exists so an operator can point the large-archive tests at
+            // a volume with room for them, and every previous failure mode
+            // quietly ignored that instruction:
+            //
+            //   * `env::var` reports a valid non-UTF-8 path as absent, so a
+            //     perfectly usable directory was skipped. `var_os` does not.
+            //   * `path.exists()` is true for a regular file, a symlink to one,
+            //     a socket — anything. The tests then wrote into "a directory"
+            //     that was not one, failing later with an unrelated error.
+            //   * a failed `create_dir_all` fell through to the next candidate,
+            //     so a typo'd or unwritable path silently became the system
+            //     temp directory — and a multi-gigabyte test filled the wrong
+            //     volume while reporting nothing.
+            //
+            // The config file keeps falling through, because it is a default
+            // rather than an instruction, but an unusable *configured* value
+            // still has to be a directory before it is accepted.
+            if let Some(env_dir) = std::env::var_os("UNIFIED_ARCHIVE_TEMP_DIR") {
                 let path = PathBuf::from(env_dir);
-                if path.exists() || std::fs::create_dir_all(&path).is_ok() {
-                    return path;
+                match usable_directory(&path) {
+                    Ok(()) => return path,
+                    Err(reason) => panic!(
+                        "UNIFIED_ARCHIVE_TEMP_DIR is set to `{}`, which cannot be used \
+                         as a scratch directory: {reason}. This variable is an explicit \
+                         instruction, so it is not silently replaced with the system \
+                         temp directory — fix the path or unset the variable.",
+                        path.display()
+                    ),
                 }
             }
 
             // Priority 2: Config file
             if let Some(config_dir) = read_config_file()
-                && (config_dir.exists() || std::fs::create_dir_all(&config_dir).is_ok())
+                && usable_directory(&config_dir).is_ok()
             {
                 return config_dir;
             }
@@ -36,6 +62,25 @@ pub fn temp_dir() -> PathBuf {
             std::env::temp_dir()
         })
         .clone()
+}
+
+/// Is `path` a directory this run can write into, creating it if needed?
+///
+/// R0002-0052: `Path::exists()` was the whole test before, and it is true for a
+/// regular file or anything else that occupies the name. A scratch path has to
+/// be a *directory*, so that is what gets checked — after attempting creation,
+/// since a not-yet-existing path is a normal thing for an operator to name.
+fn usable_directory(path: &std::path::Path) -> Result<(), String> {
+    if !path.exists() {
+        std::fs::create_dir_all(path)
+            .map_err(|e| format!("it does not exist and could not be created ({e})"))?;
+    }
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("its metadata could not be read ({e})"))?;
+    if !meta.is_dir() {
+        return Err("it exists but is not a directory".to_string());
+    }
+    Ok(())
 }
 
 /// Read temp directory from config file

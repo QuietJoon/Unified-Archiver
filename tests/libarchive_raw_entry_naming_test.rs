@@ -7,7 +7,11 @@
 //! remap was reached on two wrong inputs: the wrong *test* (an extension,
 //! rather than the format libarchive actually bid) and the wrong *path* (the
 //! staging tempfile, rather than the file the caller named).
-#![cfg(feature = "libarchive")]
+// These tests build their own archives and open one at an offset, so they need
+// the write and SFX surfaces as well as the libarchive backend. Without the
+// gate they fail to COMPILE in a read-only profile, which is a build break
+// rather than a test result.
+#![cfg(all(feature = "libarchive", feature = "create", feature = "sfx"))]
 
 use unified_archive::{Archive, ArchiveFormat, CompressionOptions};
 

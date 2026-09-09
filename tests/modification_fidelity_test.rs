@@ -5,7 +5,7 @@
 //! source and written into a staging archive. Both halves of that had gaps —
 //! what got *read* (by name, which cannot address one of two duplicates) and
 //! what got *written* (directories, with their metadata dropped).
-#![cfg(feature = "modify")]
+#![cfg(all(feature = "modify", feature = "create"))]
 
 use unified_archive::{Archive, ArchiveFormat, CompressionOptions, EntryType};
 

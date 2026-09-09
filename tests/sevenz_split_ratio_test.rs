@@ -6,7 +6,7 @@
 //! opened with — one `.001` — while the numerator covers every entry in the
 //! archive, which spans all the parts. A four-part set therefore read a ratio
 //! about four times its real one, and healthy archives were refused.
-#![cfg(feature = "sevenzip")]
+#![cfg(all(feature = "sevenzip", feature = "read"))]
 
 use unified_archive::{
     Archive, ExtractionOptions,

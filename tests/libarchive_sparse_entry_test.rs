@@ -19,7 +19,7 @@
 //! which does not) and GNU tar only looks for holes in a file the filesystem
 //! already reports as sparse. The archives below are therefore assembled byte
 //! by byte, which also makes them deterministic and host-independent.
-#![cfg(feature = "libarchive")]
+#![cfg(all(feature = "libarchive", feature = "read"))]
 
 use unified_archive::{Archive, ExtractionOptions};
 

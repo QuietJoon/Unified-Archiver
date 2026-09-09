@@ -15,7 +15,7 @@
 //!   `lzma-rust2` 0.15.1 -> 0.20.1, which rides along with the upgrade.
 //!   Attribution was measured, not assumed: reverting the one-thread clamp and
 //!   keeping only the upgrade still completes in 0.06 s.
-#![cfg(feature = "sevenzip")]
+#![cfg(all(feature = "sevenzip", feature = "read"))]
 
 use std::io::Write as _;
 

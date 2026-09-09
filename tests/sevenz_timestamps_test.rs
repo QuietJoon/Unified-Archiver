@@ -1,6 +1,6 @@
 //! 7z timestamp coverage and NT-time range (review 0002, findings R0002-0062
 //! and R0002-0063).
-#![cfg(feature = "sevenzip")]
+#![cfg(all(feature = "sevenzip", feature = "read"))]
 
 use unified_archive::Archive;
 

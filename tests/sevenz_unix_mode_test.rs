@@ -1,7 +1,7 @@
 //! 7z Unix-mode reporting (review 0002, finding R0002-0058), and the volume
 //! discovery both the extraction and inspection paths now share
 //! (R0002-0022 / R0002-0023).
-#![cfg(feature = "sevenzip")]
+#![cfg(all(feature = "sevenzip", feature = "read"))]
 
 use unified_archive::Archive;
 

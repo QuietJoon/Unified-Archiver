@@ -20,7 +20,7 @@
 //! The archives here are assembled byte by byte: the `zip` crate's writer
 //! cannot emit a central directory with colliding names, and that collision is
 //! the entire point.
-#![cfg(feature = "zip-read")]
+#![cfg(all(feature = "zip-read", feature = "zip-write", feature = "create"))]
 
 use unified_archive::{Archive, ExtractionOptions, security::ExtractionLimits};
 

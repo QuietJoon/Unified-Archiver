@@ -1,6 +1,7 @@
 //! libarchive write-path cadence, teardown checking, and fallible memory
 //! growth (review 0002, findings R0002-0032, R0002-0031 and R0002-0036).
-#![cfg(feature = "libarchive")]
+// Every test here creates an archive, so the write surface is required.
+#![cfg(all(feature = "libarchive", feature = "create"))]
 
 use unified_archive::{Archive, ArchiveFormat, CompressionOptions};
 

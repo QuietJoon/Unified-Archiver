@@ -1625,6 +1625,9 @@ mod root_naming_tests {
 /// duration. Setting the mode at creation is what makes that airtight:
 /// chmod-after-create would still leave a window, and the window is the whole
 /// problem. The original's real mode is applied later, before the install.
+// Called by the ZIP and libarchive writers; a read-only profile compiles
+// neither, so the exclusive-create helper has no caller there.
+#[cfg(any(feature = "zip-write", feature = "libarchive"))]
 pub(crate) fn create_new_file(path: &Path, private: bool) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

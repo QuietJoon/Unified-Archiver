@@ -295,11 +295,38 @@ fn is_in_scope(rel_path: &str) -> bool {
     }
 }
 
+/// R0002-0082: an unreadable corpus must not read as an empty one.
+///
+/// `read_dir` failure returned silently and per-entry failures were dropped by
+/// `entries.flatten()`, so a permission problem or a transient I/O error
+/// shrank the audited corpus instead of failing the audit. The global count
+/// floors this test relies on cannot notice one missing directory when the
+/// rest of the corpus is large — which is precisely when a silent omission
+/// matters, because the citations in the skipped files are then unchecked and
+/// reported as fine.
+///
+/// `SCAN_DIRS` are required inputs; a *missing* one is still a hard failure
+/// here rather than an optional root, because every entry in that list is a
+/// directory this repository is expected to have.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = entries.flatten().collect();
+    let entries = fs::read_dir(dir).unwrap_or_else(|e| {
+        panic!(
+            "record-citation audit cannot read `{}`: {e}. Refusing to audit a \
+             partial corpus — an unreadable directory would silently shrink the \
+             set and its citations would go unchecked.",
+            dir.display()
+        )
+    });
+    let mut entries: Vec<_> = entries
+        .map(|entry| {
+            entry.unwrap_or_else(|e| {
+                panic!(
+                    "record-citation audit cannot enumerate an entry under `{}`: {e}",
+                    dir.display()
+                )
+            })
+        })
+        .collect();
     entries.sort_by_key(|e| e.path());
     for entry in entries {
         let path = entry.path();
@@ -330,12 +357,20 @@ fn collect_files() -> Vec<PathBuf> {
             raw.push(p);
         }
     }
-    if let Ok(entries) = fs::read_dir(&root) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md") {
-                raw.push(p);
-            }
+    // R0002-0082: the repository root is a required input too.
+    let root_entries = fs::read_dir(&root).unwrap_or_else(|e| {
+        panic!(
+            "record-citation audit cannot read the repository root `{}`: {e}",
+            root.display()
+        )
+    });
+    for entry in root_entries {
+        let entry = entry.unwrap_or_else(|e| {
+            panic!("record-citation audit cannot enumerate a repository-root entry: {e}")
+        });
+        let p = entry.path();
+        if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md") {
+            raw.push(p);
         }
     }
     let mut out: Vec<PathBuf> = raw.into_iter().filter(|p| is_in_scope(&rel(p))).collect();

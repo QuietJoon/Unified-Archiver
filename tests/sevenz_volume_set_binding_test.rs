@@ -15,7 +15,7 @@
 //! closes that, and it is the same reasoning DCR-014 applies to UnRAR — except
 //! there the SDK owns the continuation handles, while here this crate owns
 //! all of them.
-#![cfg(feature = "sevenzip")]
+#![cfg(all(feature = "sevenzip", feature = "read"))]
 
 use unified_archive::{Archive, ExtractionOptions};
 
