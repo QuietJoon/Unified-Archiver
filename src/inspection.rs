@@ -1119,7 +1119,6 @@ impl Archive {
     /// decision that has not been taken (R0080-0093).
     pub fn volume_set_report(&self) -> Result<crate::format::multipart::VolumeSetReport> {
         use crate::format::multipart::VolumeSetReport;
-        use std::fs;
 
         let unvolumed = || VolumeSetReport::Unvolumed {
             paths: vec![self.path.clone()],
@@ -1177,8 +1176,6 @@ impl Archive {
             })?
             .to_string_lossy();
 
-        let parent_dir = sibling_scan_dir(&self.path);
-
         // Collect directory entries once. Propagate I/O failures so a
         // permission error or missing directory is distinguishable from
         // "this archive is not multipart"; previously `.ok().unwrap_or_default()`
@@ -1186,21 +1183,11 @@ impl Archive {
         // ahead of the anchor check below so an unreadable parent surfaces
         // as `ArchiveError::Io` whatever the source archive is named
         // (R0068-0082).
-        let dir_entries: Vec<PathBuf> = fs::read_dir(parent_dir)
-            .map_err(|e| ArchiveError::io("read_dir", parent_dir.to_path_buf(), e))?
-            .map(|entry| {
-                let entry = entry
-                    .map_err(|e| ArchiveError::io("read_dir_entry", parent_dir.to_path_buf(), e))?;
-                let path = entry.path();
-                let file_type = entry
-                    .file_type()
-                    .map_err(|e| ArchiveError::io("file_type", path.clone(), e))?;
-                Ok((file_type.is_file() && path != self.path).then_some(path))
-            })
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect();
+        // R0002-0022 / R0002-0023: this logic moved to
+        // `multipart::regular_file_siblings` so the 7z extraction path shares
+        // it rather than carrying a laxer copy.
+        let dir_entries: Vec<PathBuf> =
+            crate::format::multipart::regular_file_siblings(&self.path)?;
 
         // A source whose own name parses as no volume name belongs to no
         // set, and must say so before the parser is consulted:
@@ -1427,7 +1414,7 @@ fn content_digest_element(crc32: u32) -> String {
 /// with a spurious `NotFound`, turning a common relative path into an
 /// I/O error instead of a multipart result. Filter the empty parent
 /// explicitly, matching `ffi::common::sync_parent_dir`.
-fn sibling_scan_dir(path: &Path) -> &Path {
+pub(crate) fn sibling_scan_dir(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))

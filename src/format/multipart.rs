@@ -601,6 +601,46 @@ pub fn parse_volume_set(paths: &[PathBuf]) -> VolumeSetReport {
     build_report(paths, None)
 }
 
+/// Every **regular file** beside `source`, as volume-set candidates
+/// (R0002-0022 / R0002-0023).
+///
+/// One helper for every caller that asks "what else is in this directory",
+/// because the two that existed disagreed in ways that made the same sibling
+/// mean different things to inspection and to extraction.
+///
+/// **Enumeration failures propagate.** A per-entry `read_dir` failure — a
+/// permission error, a transient `EIO` — is not evidence that a part does not
+/// exist, but discarding it with `filter_map(|e| e.ok())` made it exactly
+/// that: the set silently looked incomplete, and the caller was told its
+/// archive was not multipart rather than that the directory could not be read.
+///
+/// **Only regular files are candidates.** A directory named `set.7z.002`
+/// otherwise completed a set and then failed at open with an unrelated read
+/// error; a FIFO or device node with a matching name could block the open
+/// outright. Neither is a volume, and the file type is the cheap, honest way
+/// to say so before anything is opened.
+///
+/// `source` itself is excluded: the caller already holds it, and every current
+/// consumer either re-adds it or anchors on it explicitly.
+pub fn regular_file_siblings(source: &Path) -> crate::error::Result<Vec<PathBuf>> {
+    use crate::error::ArchiveError;
+
+    let dir = crate::inspection::sibling_scan_dir(source);
+    std::fs::read_dir(dir)
+        .map_err(|e| ArchiveError::io("read_dir", dir.to_path_buf(), e))?
+        .map(|entry| {
+            let entry =
+                entry.map_err(|e| ArchiveError::io("read_dir_entry", dir.to_path_buf(), e))?;
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|e| ArchiveError::io("file_type", path.clone(), e))?;
+            Ok((file_type.is_file() && path != source).then_some(path))
+        })
+        .collect::<crate::error::Result<Vec<_>>>()
+        .map(|entries| entries.into_iter().flatten().collect())
+}
+
 /// As [`parse_volume_set`], but anchored on `source`: the set is the one
 /// `source` itself belongs to, whatever the candidate counts say.
 ///

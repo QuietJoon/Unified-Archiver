@@ -392,18 +392,19 @@ impl SevenZArchive {
             return Ok(None);
         }
 
-        let Some(parent) = self.path.parent() else {
-            return Ok(None);
-        };
-        let scan_dir = if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
-        };
-        let siblings: Vec<PathBuf> = std::fs::read_dir(scan_dir)
-            .map_err(|e| ArchiveError::io("scan for volumes", self.path.clone(), e))?
-            .filter_map(|entry| entry.ok().map(|e| e.path()))
-            .collect();
+        // R0002-0022 / R0002-0023: the shared discovery helper. It propagates
+        // per-entry enumeration failures instead of discarding them (a
+        // permission error is not evidence that a part is absent) and admits
+        // only regular files (a directory or FIFO named `set.7z.002` is not a
+        // volume, and used to complete a set and then fail at open with an
+        // unrelated error). The public inspection path already did both; this
+        // path did neither, so the same sibling meant different things to
+        // `Archive::multipart_info` and to extraction.
+        //
+        // `self.path` is re-added because `parse_volume_set_for` anchors on it
+        // and needs it present among the candidates.
+        let mut siblings = crate::format::multipart::regular_file_siblings(&self.path)?;
+        siblings.push(self.path.clone());
 
         let report = parse_volume_set_for(&self.path, &siblings);
         let Some(set) = report.set() else {
@@ -557,15 +558,27 @@ impl SevenZArchive {
 
     /// Unix permission bits from the 7z attribute field's upper half
     /// (the p7zip convention used by `parse_entry` for listing).
-    /// `None` when the archive carries no attributes or no Unix mode
-    /// bits — Windows-created 7z archives are not given a synthetic
-    /// mode (R0079-0019).
+    /// `None` when the archive carries no attributes or no Unix mode at
+    /// all — Windows-created 7z archives are not given a synthetic mode
+    /// (R0079-0019).
+    ///
+    /// R0002-0058: presence is decided by the whole upper half, not by
+    /// whether any *permission* bit is set. `0o100000` — a regular file with
+    /// no permissions, `chmod 000`, a deliberate and meaningful state — masks
+    /// to zero permission bits, so the old `mode != 0` test reported it as
+    /// "no Unix mode recorded" and metadata preservation then extracted it at
+    /// the umask default. An intentionally unreadable file came back readable.
+    ///
+    /// The upper half is where p7zip writes the mode and nowhere else: a
+    /// Windows-created archive leaves it zero and sets only lower-half
+    /// attributes, so `upper != 0` is exactly "a Unix mode is recorded" —
+    /// including a mode that happens to be all type bits and no permissions.
     fn entry_unix_mode(entry: &sevenz_rust2::ArchiveEntry) -> Option<u32> {
         if !entry.has_windows_attributes {
             return None;
         }
-        let mode = (entry.windows_attributes >> 16) & 0o7777;
-        (mode != 0).then_some(mode)
+        let upper = entry.windows_attributes >> 16;
+        (upper != 0).then_some(upper & 0o7777)
     }
 
     /// Link probe shared by listing and every extract/integrity path
