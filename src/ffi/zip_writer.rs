@@ -897,6 +897,13 @@ mod tests {
         assert_eq!(zip.len(), 3);
     }
 
+    /// R0002-0065: the point of `Store` is the compression method, so the
+    /// method is what gets asserted.
+    ///
+    /// `assert!(path.exists())` was the only check, and the archive file exists
+    /// from the moment `create` opens it — before any member is written. The
+    /// test would have passed with `Store` silently ignored, with the member
+    /// missing, or with the payload wrong.
     #[test]
     fn test_zip_writer_store_compression() {
         let tmp = tempfile::tempdir().unwrap();
@@ -910,9 +917,26 @@ mod tests {
             .unwrap();
         writer.finish().unwrap();
 
-        assert!(path.exists());
+        let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        assert_eq!(zip.len(), 1);
+        let mut entry = zip.by_index(0).unwrap();
+        assert_eq!(entry.name(), "stored.txt");
+        assert_eq!(
+            entry.compression(),
+            zip::CompressionMethod::Stored,
+            "CompressionLevel::Store must emit a Stored member"
+        );
+        let mut payload = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut payload).unwrap();
+        assert_eq!(payload, b"stored content");
     }
 
+    /// R0002-0066: an empty member has to be shown to exist.
+    ///
+    /// The archive file exists as soon as `create` opens it, so `path.exists()`
+    /// could not distinguish "wrote an empty member" from "wrote nothing at
+    /// all". CRC32 of nothing is 0x00000000 and that is a *valid* checksum
+    /// (AD-0012), so the zero is asserted rather than waved past.
     #[test]
     fn test_zip_writer_empty_file() {
         let tmp = tempfile::tempdir().unwrap();
@@ -923,9 +947,24 @@ mod tests {
         writer.add_file_from_data("empty.txt", b"").unwrap();
         writer.finish().unwrap();
 
-        assert!(path.exists());
+        let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        assert_eq!(zip.len(), 1, "exactly one member");
+        let mut entry = zip.by_index(0).unwrap();
+        assert_eq!(entry.name(), "empty.txt");
+        assert!(!entry.is_dir(), "an empty file is not a directory entry");
+        assert_eq!(entry.size(), 0);
+        assert_eq!(entry.crc32(), 0, "CRC32 of nothing is a real 0");
+        let mut payload = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut payload).unwrap();
+        assert!(payload.is_empty());
     }
 
+    /// R0002-0067: the directory test now uses the directory API.
+    ///
+    /// It called `add_file_from_data("mydir/", b"")` — the FILE path, with a
+    /// trailing slash — and asserted only that the archive existed. So it
+    /// exercised neither `add_directory_entry` nor the resulting entry's kind,
+    /// and would have passed with directory support entirely absent.
     #[test]
     fn test_zip_writer_add_directory() {
         let tmp = tempfile::tempdir().unwrap();
@@ -933,13 +972,33 @@ mod tests {
 
         let mut opts = CompressionOptions::for_writable(WritableFormat::ZIP);
         let mut writer = ZipWriter::create(&path, &mut opts).unwrap();
-        writer.add_file_from_data("mydir/", b"").unwrap(); // Directory entry
+        writer.add_directory_entry("mydir").unwrap();
         writer
             .add_file_from_data("mydir/file.txt", b"content")
             .unwrap();
         writer.finish().unwrap();
 
-        assert!(path.exists());
+        let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        assert_eq!(zip.len(), 2);
+
+        let dir = zip.by_index(0).unwrap();
+        assert!(
+            dir.is_dir(),
+            "the entry must classify as a directory, not merely be named like one"
+        );
+        assert_eq!(
+            dir.name(),
+            "mydir/",
+            "a ZIP directory entry carries the trailing slash"
+        );
+        drop(dir);
+
+        let mut nested = zip.by_index(1).unwrap();
+        assert_eq!(nested.name(), "mydir/file.txt");
+        assert!(!nested.is_dir());
+        let mut payload = Vec::new();
+        std::io::Read::read_to_end(&mut nested, &mut payload).unwrap();
+        assert_eq!(payload, b"content");
     }
 
     #[test]
@@ -956,7 +1015,20 @@ mod tests {
             // Drop should call finish()
         }
 
-        assert!(path.exists());
+        // R0002-0068: `path.exists()` was the only assertion, and creation
+        // already made it exist — so the test passed whether or not `Drop`
+        // finalized anything. What proves finalization is a READABLE central
+        // directory: without the final records the archive cannot be opened at
+        // all, let alone yield its member.
+        let mut zip = zip::ZipArchive::new(File::open(&path).unwrap())
+            .expect("Drop must emit the central directory, or this will not open");
+        assert_eq!(zip.len(), 1);
+        let mut entry = zip
+            .by_name("auto.txt")
+            .expect("the member added before Drop");
+        let mut payload = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut payload).unwrap();
+        assert_eq!(payload, b"auto finish");
     }
 
     /// R0079-0027: ZIP64 policy — unknown sizes always opt in; known
