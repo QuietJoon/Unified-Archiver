@@ -1857,11 +1857,28 @@ fn parse_header(header: &RARHeaderDataEx) -> Result<ArchiveEntry> {
     entry.size = if is_directory { None } else { Some(unp_size) };
     entry.compressed_size = if is_directory { None } else { Some(pack_size) };
     entry.modified = modified;
-    // CRC32 value 0 is valid (e.g. empty files) — only skip for directories
-    entry.crc32 = if is_directory {
-        None
-    } else {
+    // R0002-0003: publish a CRC32 only when the header actually carries one.
+    //
+    // The vendored producer (`src/ffi/native/unrar/dll.cpp`) assigns
+    // `D->FileCRC = hd->FileHash.CRC32` unconditionally, and only THEN
+    // switches on the hash type. In `hash.hpp` the value is a union —
+    // `union { uint CRC32; byte Digest[SHA256_DIGEST_SIZE]; }` — so for a
+    // BLAKE2 entry `CRC32` aliases the first four digest bytes, and for
+    // `HASH_NONE` it is whatever `Init` left there (`hash.cpp` zeroes it only
+    // for RAR14/CRC32). Publishing it regardless produced a number that looks
+    // like a checksum, is not one, and cannot be distinguished downstream.
+    //
+    // `crc32 == None` is already the crate's "no checksum available" signal:
+    // `inspection.rs` routes those entries through `entry_crc32_for_digest`,
+    // which computes a real digest from the decoded bytes. A fictitious value
+    // silently defeated that path.
+    //
+    // CRC32 value 0 stays valid for a genuine CRC32 entry (AD-0012) — the
+    // discriminator is the hash type, never the value.
+    entry.crc32 = if !is_directory && header.hash_type == crate::ffi::unrar::RAR_HASH_CRC32 {
         Some(header.file_crc)
+    } else {
+        None
     };
     // R0075-0056: `header.file_attr` is host-OS-dependent. On Windows
     // hosts (host_os == 0 || host_os == 2 — the same predicate used for

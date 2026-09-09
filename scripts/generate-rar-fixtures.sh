@@ -97,6 +97,22 @@ made=()
 #    file was byte-identical to test.rar and carried no recovery record at
 #    all, which left the positive branch of the recovery-percentage contract
 #    with no fixture anywhere in the repository (R0001-0088).
+# 0. test_blake2.rar — RAR5 with a BLAKE2 file hash (`-htb`) instead of the
+#    default CRC32. The UnRAR SDK stores both in one union
+#    (`hash.hpp`: `union { uint CRC32; byte Digest[SHA256_DIGEST_SIZE]; }`)
+#    and `dll.cpp` assigns `D->FileCRC = hd->FileHash.CRC32` before it
+#    switches on the hash type — so for a BLAKE2 entry that field aliases the
+#    first four digest bytes. Without this fixture nothing in the tree
+#    exercises a non-CRC32 RAR hash: every other .rar here is CRC32, so the
+#    bug (R0002-0003) was invisible to the whole suite. Measured on this
+#    fixture: before the fix the entry reported crc32 = Some(776225897); it
+#    now reports None.
+if want "test_blake2.rar"; then
+    rm -f "$staging/test_blake2.rar"
+    run_rar a -htb -ep -idq test_blake2.rar test_file.txt
+    made+=("test_blake2.rar")
+fi
+
 if want "test_recovery.rar"; then
     rm -f "$staging/test_recovery.rar"
     run_rar a -rr5p -ep -idq test_recovery.rar test_file.txt
