@@ -164,6 +164,22 @@ unsafe extern "C" {
     pub fn archive_entry_hardlink(entry: *mut LibarchiveEntry) -> *const c_char;
     pub fn archive_entry_symlink(entry: *mut LibarchiveEntry) -> *const c_char;
 
+    // R0002-0004: the entry's sparse map — the list of (offset, length)
+    // runs that actually carry data. Empty for an ordinary entry; for a
+    // sparse one the declared size covers holes that no data block will
+    // ever be reported for, so the map is the only way to know how much
+    // data the decoder is *supposed* to deliver. Per `archive_entry.h`,
+    // "first reset, then repeatedly ask for the next entry"; `_next`
+    // returns `ARCHIVE_OK` while a run remains and `ARCHIVE_WARN` once
+    // the list is exhausted.
+    pub fn archive_entry_sparse_count(entry: *mut LibarchiveEntry) -> c_int;
+    pub fn archive_entry_sparse_reset(entry: *mut LibarchiveEntry) -> c_int;
+    pub fn archive_entry_sparse_next(
+        entry: *mut LibarchiveEntry,
+        offset: *mut c_longlong,
+        length: *mut c_longlong,
+    ) -> c_int;
+
     // Phase 1: Additional metadata functions
     pub fn archive_entry_birthtime(entry: *mut LibarchiveEntry) -> i64;
     pub fn archive_entry_atime(entry: *mut LibarchiveEntry) -> i64;

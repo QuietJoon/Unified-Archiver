@@ -55,6 +55,55 @@ unsafe fn entry_declared_size(entry: *mut LibarchiveEntry) -> Option<u64> {
     u64::try_from(unsafe { archive_entry_size(entry) }).ok()
 }
 
+/// How many bytes of *data* the decoder is supposed to deliver for this
+/// entry — the end of its last sparse run, or `None` when the entry is not
+/// sparse (R0002-0004).
+///
+/// A sparse entry's declared size counts its holes, but
+/// `archive_read_data_block` only ever reports the runs that carry data.
+/// Nothing is emitted for a hole — in particular there is NO zero-length
+/// block at the end offset to mark a trailing one; this module previously
+/// assumed there was, and treated the shortfall as a truncated payload.
+/// Measured against libarchive 3.7.4 on an old-GNU sparse tar whose single
+/// data run is `[0, 4096)` inside a 1052672-byte file: the last block ends
+/// at 4096 and EOF follows, so every such entry was refused as corrupt
+/// while `bsdtar` extracted it correctly.
+///
+/// This is what the declared-size contract (R0080-0014) should have been
+/// comparing against all along. Keeping the comparison — rather than
+/// dropping it for sparse entries — preserves the guard for the case it was
+/// written for: a decoder that stops early still fails, because it stops
+/// short of the last run's end.
+///
+/// The map is read through libarchive's documented "reset, then repeatedly
+/// ask for the next entry" protocol; `_next` reports `ARCHIVE_OK` while a
+/// run remains. Runs are taken at face value and combined with `max`
+/// rather than assumed ordered, and an overflowing or negative run yields
+/// `None` so the caller falls back to the declared size.
+///
+/// # Safety
+/// `entry` must be a live libarchive entry pointer (or NULL).
+unsafe fn entry_sparse_data_end(entry: *mut LibarchiveEntry) -> Option<u64> {
+    if entry.is_null() {
+        return None;
+    }
+    if unsafe { archive_entry_sparse_count(entry) } <= 0 {
+        return None;
+    }
+
+    unsafe { archive_entry_sparse_reset(entry) };
+    let mut end: u64 = 0;
+    let mut offset: c_longlong = 0;
+    let mut length: c_longlong = 0;
+    while unsafe { archive_entry_sparse_next(entry, &mut offset, &mut length) } == ARCHIVE_OK {
+        let (Ok(offset), Ok(length)) = (u64::try_from(offset), u64::try_from(length)) else {
+            return None;
+        };
+        end = end.max(offset.checked_add(length)?);
+    }
+    Some(end)
+}
+
 /// RAII owner for a libarchive *disk-writer* handle
 /// (`archive_write_disk_new`): frees via `archive_write_free` on drop.
 /// Declare it after the [`ReadHandleGuard`] so reverse drop order frees
@@ -643,11 +692,15 @@ fn extract_flags(
 /// `extract_all` / `extract_file` failures carry their own op instead
 /// of a hard-coded generic label (R0076-0047).
 ///
-/// `expected_size` (R0080-0014): the entry's authoritative declared
-/// size as reported by [`entry_declared_size`], else `None`. When
-/// `Some(n)`, a clean EOF whose sparse-aware logical extent is not `n`
-/// is reported as corruption, so a truncated payload cannot install
-/// silently. `None` skips the equality check (unknown-size streams).
+/// `expected_data_end` (R0080-0014, corrected by R0002-0004): the logical
+/// offset the last data block is expected to reach. For an ordinary entry
+/// that is its declared size, as reported by [`entry_declared_size`]. For a
+/// sparse entry it is the end of the last run in its sparse map
+/// ([`entry_sparse_data_end`]) — NOT the declared size, which counts holes
+/// that no block is ever reported for. When `Some(n)`, a clean EOF whose
+/// logical extent is not `n` is reported as corruption, so a truncated
+/// payload cannot install silently. `None` skips the equality check
+/// (unknown-size streams).
 ///
 /// `cancel` (R0080-0015): an optional callback invoked with the running
 /// decoded-byte total after each committed block, rate-limited to the
@@ -660,7 +713,7 @@ unsafe fn copy_data(
     entry_path: &str,
     max_bytes: Option<u64>,
     op: &'static str,
-    expected_size: Option<u64>,
+    expected_data_end: Option<u64>,
     mut cancel: Option<&mut dyn FnMut(u64) -> std::ops::ControlFlow<()>>,
 ) -> Result<u64> {
     let mut buff: *const c_void = std::ptr::null();
@@ -669,9 +722,11 @@ unsafe fn copy_data(
     let mut total: u64 = 0;
     // R0080-0014: highest logical extent (offset + size) any block
     // reached. For a sequential entry this equals `total`; for a sparse
-    // entry libarchive reports data at its logical offset (and a
-    // trailing hole as a zero-length block at the end offset), so this
-    // still lands on the declared size when the entry is well formed.
+    // entry libarchive reports data at its logical offset and reports
+    // nothing at all for a hole, so this lands on the end of the last
+    // data run — which is exactly what `expected_data_end` carries
+    // (R0002-0004 corrected an earlier belief that a trailing hole
+    // arrived as a zero-length block at the end offset).
     let mut logical_end: u64 = 0;
     // R0080-0015: throttle the cancellation poll to the same ~60 Hz
     // cadence as the between-header check so a Break aborts inside a
@@ -805,11 +860,15 @@ unsafe fn copy_data(
         }
     }
 
-    // R0080-0014: a decoder that reached a clean EOF before its
-    // authoritative declared size produced a truncated file. Compare the
-    // logical extent (sparse-aware) with the declared size and surface a
-    // corruption error naming the entry, declared, and decoded counts.
-    if let Some(expected) = expected_size
+    // R0080-0014: a decoder that reached a clean EOF before the last data
+    // run it promised produced a truncated file. Surface a corruption error
+    // naming the entry, the expected extent, and the decoded count.
+    //
+    // The file on disk still ends up its full declared length: libarchive's
+    // write-disk handle sizes the file from `archive_entry_size` when the
+    // header is written, so a trailing hole materialises without any block
+    // being written for it.
+    if let Some(expected) = expected_data_end
         && logical_end != expected
     {
         return Err(ArchiveError::corruption(
@@ -1889,13 +1948,14 @@ impl LibarchiveArchive {
                     (None, None) => None,
                 };
 
-                // R0080-0014: hand copy_data the declared size so it can
-                // reject a clean short decode (a decoder that ends before
-                // its authoritative size installs a truncated file). The
-                // check is sparse-aware — it compares the logical extent
-                // (max offset+size across blocks), which equals the
-                // declared size for well-formed sparse entries.
-                let expected_size = declared;
+                // R0080-0014: hand copy_data the extent the last data block
+                // should reach, so a clean short decode (a decoder that ends
+                // before its authoritative size installs a truncated file) is
+                // rejected. R0002-0004: for a sparse entry that extent is the
+                // end of its sparse map, not its declared size — the declared
+                // size counts holes, and libarchive reports no block at all
+                // for a hole.
+                let expected_data_end = entry_sparse_data_end(entry_ptr).or(declared);
 
                 // R0080-0015: thread a rate-limited cancellation hook into
                 // copy_data's block loop so a Break vote aborts inside a
@@ -1932,7 +1992,7 @@ impl LibarchiveArchive {
                     &entry_archive_path,
                     effective_cap,
                     crate::error::ops::EXTRACT_ALL,
-                    expected_size,
+                    expected_data_end,
                     Some(&mut cancel_hook),
                 ) {
                     Ok(n) => n,
@@ -2222,13 +2282,12 @@ impl LibarchiveArchive {
                 let declared = entry_declared_size(entry_ptr);
                 let entry_byte_cap = declared.or(max_file_size);
 
-                // R0080-0014: hand copy_data the declared size so a clean
-                // short decode surfaces as corruption instead of
-                // installing a truncated single file — mirrors the
-                // extract-all guard. No archive-wide budget or
-                // cancellation surface here, so `max_bytes` stays the
-                // per-entry cap and the cancellation hook is `None`.
-                let expected_size = declared;
+                // R0080-0014 / R0002-0004: mirrors the extract-all guard —
+                // the sparse map's end where there is one, the declared size
+                // otherwise. No archive-wide budget or cancellation surface
+                // here, so `max_bytes` stays the per-entry cap and the
+                // cancellation hook is `None`.
+                let expected_data_end = entry_sparse_data_end(entry_ptr).or(declared);
 
                 // Copy data — clean up the staging file on any
                 // failure (the guards free both handles;
@@ -2239,7 +2298,7 @@ impl LibarchiveArchive {
                     &validated_path,
                     entry_byte_cap,
                     crate::error::ops::EXTRACT_FILE,
-                    expected_size,
+                    expected_data_end,
                     None,
                 ) {
                     let _ = std::fs::remove_file(&stage);
@@ -2509,10 +2568,15 @@ impl LibarchiveArchive {
                     // are the consumer's responsibility, which the disk path
                     // delegates to `archive_write_data_block`. Zero-fill the
                     // gap between the bytes assembled so far and this block's
-                    // offset (a trailing hole arrives as a zero-length block
-                    // at the end offset). Gap bytes count against `cap`
-                    // exactly like payload bytes, so a hostile offset cannot
-                    // grow the buffer past the ceiling.
+                    // offset. Gap bytes count against `cap` exactly like
+                    // payload bytes, so a hostile offset cannot grow the
+                    // buffer past the ceiling.
+                    //
+                    // This only ever closes a hole that has data after it.
+                    // A hole at the END of the entry is followed by no block
+                    // at all — R0002-0004 corrected the belief that it
+                    // arrived as a zero-length block at the end offset — so
+                    // it is filled after the loop instead.
                     let gap = block_offset - assembled;
                     let needed = gap.saturating_add(size as u64);
                     if needed > 0 {
@@ -2565,6 +2629,43 @@ impl LibarchiveArchive {
                             buffer.extend_from_slice(slice);
                         }
                     }
+                }
+
+                // R0002-0004: a sparse entry whose last run ends before its
+                // declared size ends in a hole, and no block is reported for
+                // it. The bytes are real — the file contains them, and the
+                // disk path materialises them because libarchive sizes the
+                // file from the header — so assemble them here rather than
+                // handing back a buffer shorter than the entry.
+                //
+                // Guarded by the sparse map, not by "the buffer came up
+                // short": for a non-sparse entry a shortfall is exactly the
+                // truncation R0075-0025 exists to catch, and must stay an
+                // error.
+                //
+                // The map's end must be *reached*, not merely exist. `buffer`
+                // already has its interior gaps zero-filled, so its length is
+                // the logical extent the decoder got to; if that falls short
+                // of the last run, the entry is short of what it promised and
+                // falls through to the corruption check below. Testing only
+                // `is_some()` here would zero-pad such an entry into a
+                // plausible-looking buffer and return it as success, which the
+                // disk path rejects — the two would disagree about the same
+                // archive.
+                if let Some(declared) = size_usize
+                    && buffer.len() < declared
+                    && entry_sparse_data_end(entry) == Some(buffer.len() as u64)
+                {
+                    if declared as u64 > cap {
+                        return Err(ArchiveError::operation_blocked(
+                            crate::error::ops::EXTRACT_TO_MEMORY,
+                            format!(
+                                "extract_to_memory: output exceeds the caller-configured {} byte limit",
+                                cap
+                            ),
+                        ));
+                    }
+                    buffer.resize(declared, 0);
                 }
 
                 // R0075-0025: when the header declared a positive
@@ -2885,7 +2986,13 @@ impl LibarchiveArchive {
                 // R0001-0014 / R0001-0017: `_is_set`-aware declared size —
                 // `None` for a format that never declared one, which skips
                 // the length equality check below.
-                let declared_size = entry.size;
+                //
+                // R0002-0004: for a sparse entry the blocks stop at the end
+                // of the last data run, because libarchive reports nothing
+                // for a hole. Comparing against the declared size, which
+                // counts the holes, condemned every trailing-hole entry as
+                // damaged — the same defect the extraction paths carried.
+                let expected_data_end = entry_sparse_data_end(entry_ptr).or(entry.size);
                 let path = entry.path;
 
                 // Stream through data — libarchive validates checksums during read
@@ -2894,9 +3001,9 @@ impl LibarchiveArchive {
                 let mut offset: c_longlong = 0;
                 let mut failed = false;
                 // R0001-0017: highest logical extent (offset + size) any
-                // block reached, the same sparse-aware accounting
-                // `copy_data` performs, so a hole-bearing entry still
-                // lands on its declared size.
+                // block reached, the same accounting `copy_data` performs,
+                // so a hole-bearing entry lands on the end of its last data
+                // run — which is what `expected_data_end` carries.
                 let mut logical_end: u64 = 0;
                 loop {
                     let r = archive_read_data_block(archive, &mut buf, &mut size, &mut offset);
@@ -2978,8 +3085,8 @@ impl LibarchiveArchive {
                 // not reproduce the payload, even though no checksum
                 // fired. Unknown-size entries skip the check.
                 if !failed
-                    && let Some(declared) = declared_size
-                    && logical_end != declared
+                    && let Some(expected) = expected_data_end
+                    && logical_end != expected
                 {
                     failed = true;
                 }
