@@ -114,6 +114,129 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MultipartLayout` is deliberately left alone — widening it would break a type callers match on,
   and a caller who does not care about defects should not have to.
 
+### Fixed
+
+Independent review 0002 (83 findings, all addressed). The entries below are the
+ones a caller can observe; the rest were test, benchmark, script and example
+defects with no effect on library behaviour.
+
+- **Solid 7z archives are extractable.** Every member of a solid block after the
+  first was previously impossible to extract, in any solid archive, through
+  every path that gates on the compression ratio. `sevenz-rust2` credits a
+  block's whole pack size to its first file and leaves the rest at `0`; this
+  crate published that `0` as `Some(0)`, and the anti-bomb rule reads
+  zero-compressed-with-nonzero-uncompressed as an undefined ratio and refuses
+  (R0002-0002). With that fixed, the members then decoded their predecessor's
+  bytes, because skipping an entry in a shared block without consuming it
+  leaves the cursor where it was (R0002-0001). Both are fixed and covered.
+
+- **`ArchiveEntry::compressed_size` is `None` for a solid 7z member.** Solid
+  members share one compressed stream, so no per-entry compressed size exists
+  to report. A non-solid entry still reports its own. Callers dividing size by
+  compressed size must handle `None`; the archive-level ratio gate already did
+  (R0002-0002).
+
+- **Sparse TAR entries ending in a hole extract correctly.** They were reported
+  as corrupt on every path — disk, memory and `validate_integrity` — while
+  `bsdtar`, driving the same libarchive, extracted them. `archive_read_data_block`
+  reports nothing at all for a hole, so the highest block extent was being
+  compared against a declared size that counts holes (R0002-0004).
+
+- **A split 7z set is no longer refused as a decompression bomb.** The ratio
+  denominator came from one part while the numerator covered every entry, so a
+  four-part archive read about four times its real ratio (R0002-0020).
+
+- **RAR4 Unix permissions are read correctly.** They were right-shifted by 16,
+  which flattens every real RAR4 mode to zero and then reports "no mode
+  recorded". Both RAR formats store `st_mode` unshifted (R0002-0024).
+
+- **RAR entry names longer than 1023 characters are no longer silently
+  truncated.** A shortened path could collide with a real sibling or fail to
+  address its own entry; names beyond 8192 characters are now refused by name
+  instead (R0002-0025).
+
+- **A BLAKE2-hashed RAR entry reports `crc32: None`.** The SDK keeps the CRC32
+  and the digest in one union, so the field previously carried the first four
+  digest bytes — a number that looks like a checksum and is not one, which
+  silently defeated the recompute path that `None` selects (R0002-0003).
+
+- **7z listings report `created` and `accessed`.** Both were left unset although
+  the archive carries them, and NT timestamps beyond roughly 2554 are no longer
+  dropped as unrepresentable (R0002-0062, R0002-0063). A `chmod 000` 7z member
+  now reports `Some(0)` rather than `None` (R0002-0058).
+
+- **A single-entry 7z read no longer fails because a later block is broken.**
+  The entry was produced and its CRC verified, and then the walk's error from an
+  unrelated block was returned over it (R0002-0021).
+
+- **Modification keeps retained directories' modes and times** when
+  `preserve_metadata` is on (R0002-0028), **can remove one of two duplicate
+  entries** — the repair `remove_entry_by_id` advertises, which previously
+  failed to commit (R0002-0029) — and **accepts the separator spelling the
+  archive stores** in `remove_entry` (R0002-0035).
+
+- **`add_directory` after adding a file beneath it writes the directory.** It
+  returned `Ok(())` and wrote nothing, so an archive's contents depended on call
+  order (R0002-0017). A recursive add no longer duplicates a directory added
+  explicitly (R0002-0018), and one that fails mid-write now poisons the handle
+  rather than forgetting paths already in the stream (R0002-0019).
+
+- **Security: the external-RAR diagnostics no longer leak the password.**
+  `AddArgv`'s derived `Debug` printed it verbatim, and child stderr was
+  interpolated into errors unscrubbed (R0002-0011, R0002-0012). Windows-only
+  code, so unverifiable on the development host — see the commit for what that
+  means.
+
+- **A modification staging file is created `0600`.** Rewriting a `0600` archive
+  under a `022` umask previously exposed its whole contents through a `0644`
+  sibling for the length of the rewrite (R0002-0006), and a failed commit could
+  delete a colliding file it never created (R0002-0005).
+
+- **7z volume sets are bound to the listing.** Replacing a *later* part between
+  listing and extraction served cached metadata while decoding different bytes
+  (R0002-0007). Volume discovery also no longer accepts directories as volumes,
+  no longer hides directory-enumeration failures, and no longer counts a bare
+  relative first volume twice (R0002-0022, R0002-0023, R0002-0039).
+
+- **A duplicate-heavy ZIP central directory respects the entry budget**
+  (R0002-0010), **libarchive disk-writer teardown is checked** so a deferred
+  directory fixup failure cannot pass for success (R0002-0031), and
+  **unknown-size memory reads allocate fallibly** instead of aborting the
+  process (R0002-0036).
+
+- **Raw single-file payloads are named from the right facts.** A real TAR stored
+  as `sample.gz` kept its own member names instead of being renamed from the
+  file stem (R0002-0033), and an SFX/offset-opened raw payload is named from the
+  file the caller opened rather than the random staging tempfile, so the same
+  input no longer lists under a different name on every open (R0002-0034).
+
+- **Raw-stream checksum peeks.** A gzip of 10–17 bytes reported a CRC and size
+  read out of its own header bytes (R0002-0037), and concatenated bzip2 streams
+  reported the *last* stream's checksum rather than whichever marker happened to
+  be byte-aligned (R0002-0038).
+
+- **`Archive::extract_to_memory` on a RAR entry whose archived mode denies
+  access now succeeds.** The archived mode was applied to the crate's own
+  private staging file, which then could not be reopened (R0002-0026).
+
+- **Examples accept non-Unicode path arguments** instead of panicking inside
+  `env::args()`, and the extraction example's progress display is flushed
+  (R0002-0072, R0002-0073).
+
+**Not fixed, filed for decision.** Correcting the performance lane's malformed
+`7z -o` switch (R0002-0056) revealed that SC-010 is **not met**: extraction of
+the 10 MB fixture measures 5.14x a native 7-Zip against a documented 1.2x
+ceiling. The lane had never compared against 7-Zip — it silently fell back to
+`unzip`, where the ratio was about 1.6x, also over. The ceiling was not relaxed
+and the test was not silenced; both are guarded by other findings in the same
+review. See ticgit `2cc90a77`.
+
+Three findings in Windows-only code are filed rather than fixed, because they
+cannot be observed or tested on the development host: OI-0002-001 /
+R0002-0027 (readonly RAR members cannot be finalized), and R0002-0040 /
+R0002-0041 (unbounded child-output capture, and `@`-prefixed entry arguments
+reinterpreted as response files).
+
 ### Removed
 
 - Two unreachable dispatch arms, deleted after a per-site review rather than a sweep (ticgit
