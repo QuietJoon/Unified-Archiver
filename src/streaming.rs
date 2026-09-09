@@ -249,6 +249,7 @@ impl StreamingExtractor {
         }
     }
 
+    #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
     /// Wrap an already-buffered entry payload in a size-reporting
     /// extractor. Used by the backends whose upstream API cannot hand
     /// out an owned entry reader (ZIP/7z/RAR — see AD 0035 / DEF-004),

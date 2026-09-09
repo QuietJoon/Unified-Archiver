@@ -246,6 +246,7 @@ impl Archive {
                 // bug — surface it as an internal error instead of
                 // silently returning 0 (which makes the broken state
                 // look like an empty archive).
+                #[cfg_attr(not(feature = "zip-write"), allow(unreachable_patterns))]
                 other => Err(ArchiveError::operation_blocked(
                     "entry_count",
                     format!(

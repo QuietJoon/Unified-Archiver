@@ -440,11 +440,43 @@ impl ArchiveFormat {
                     }
                 }
             }
-            // Every other format is unconditional in this build. As more
-            // AD 0058 format features land, their arms join this match —
-            // which is the point of routing the question through one
-            // function rather than scattering `cfg!` at call sites.
-            _ => Support::Full,
+            // R0002-0015: ZIP and the libarchive family were previously
+            // swept into a `_ => Support::Full` catch-all, so `availability()`
+            // claimed every one of them was present in builds that had gated
+            // the backend out. The arms are enumerated rather than matched
+            // with `_` on purpose: a newly added format now fails to compile
+            // here instead of silently inheriting `Full`.
+            ArchiveFormat::Zip => {
+                if cfg!(feature = "zip-read") {
+                    Support::Full
+                } else {
+                    Support::BehindFeature {
+                        feature: "zip-read",
+                    }
+                }
+            }
+            ArchiveFormat::Tar
+            | ArchiveFormat::TarGzip
+            | ArchiveFormat::TarBzip2
+            | ArchiveFormat::TarXz
+            | ArchiveFormat::TarZst
+            | ArchiveFormat::TarLz4
+            | ArchiveFormat::TarLzma
+            | ArchiveFormat::Gzip
+            | ArchiveFormat::Bzip2
+            | ArchiveFormat::Xz
+            | ArchiveFormat::Zst
+            | ArchiveFormat::Lz4
+            | ArchiveFormat::Lzma
+            | ArchiveFormat::Iso => {
+                if cfg!(feature = "libarchive") {
+                    Support::Full
+                } else {
+                    Support::BehindFeature {
+                        feature: "libarchive",
+                    }
+                }
+            }
         }
     }
 

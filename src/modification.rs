@@ -956,10 +956,18 @@ impl Archive {
                 &self.path,
                 modifications.locked_identity,
             )?;
-            let extras = load_zip_source_extras(&self.path)?;
-            let listing = self.list_files()?;
-            cross_check_source_listing(listing, &extras.per_index)?;
-            return Ok(Some(extras));
+            // Without `zip-read` there is no side-car reader and no ZIP to
+            // read: `open_as_format` refuses ZIP in that build, so this arm is
+            // unreachable rather than degraded (R0002-0059).
+            #[cfg(feature = "zip-read")]
+            {
+                let extras = load_zip_source_extras(&self.path)?;
+                let listing = self.list_files()?;
+                cross_check_source_listing(listing, &extras.per_index)?;
+                return Ok(Some(extras));
+            }
+            #[cfg(not(feature = "zip-read"))]
+            return Ok(None);
         }
 
         Ok(None)
@@ -1246,7 +1254,10 @@ impl Archive {
         #[cfg(feature = "zip-write")]
         let zip_extras = validated_zip_extras
             .filter(|_| matches!(new_archive.backend, ArchiveBackend::ZipWriter(_)));
+        // Without `zip-write` nothing downstream reads it; the binding exists
+        // only so the two cfg halves have the same shape.
         #[cfg(not(feature = "zip-write"))]
+        #[allow(unused_variables)]
         let zip_extras: Option<ZipSourceExtras> = {
             let _ = &validated_zip_extras;
             None
@@ -1315,10 +1326,16 @@ impl Archive {
             let _ = streamable_size;
             // Only the ZIP writer consumes this; without `zip-write` the
             // side-car lookup has no destination.
+            // The field only exists under `zip-read`, and its only consumer is
+            // the `zip-write` writer below (R0002-0059).
+            #[cfg(feature = "zip-read")]
             #[cfg_attr(not(feature = "zip-write"), allow(unused_variables))]
             let compression_override = zip_extras
                 .as_ref()
                 .and_then(|extras| extras.per_index.get(entry.id).map(|v| v.compression));
+            #[cfg(not(feature = "zip-read"))]
+            #[allow(unused_variables)]
+            let compression_override: Option<()> = None;
 
             // One match on the backend routing; `preserve` only
             // selects the writer method at each call site, so the
@@ -1790,6 +1807,7 @@ struct CommitPlan {
     validated_zip_extras: Option<ZipSourceExtras>,
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Side-car ZIP metadata read directly from the source file via the `zip`
 /// crate during `commit_changes`. Used to preserve archive-level comments and
 /// per-entry compression methods that the libarchive-backed source reader
@@ -1804,6 +1822,7 @@ pub(crate) struct ZipSourceExtras {
     per_index: Vec<ZipSourceEntryView>,
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Snapshot of one ZIP central-directory entry — name, CRC, size, and
 /// compression method. Used by [`cross_check_source_listing`] to verify
 /// the side-car `zip` crate's index alignment with the facade's
@@ -1814,9 +1833,15 @@ struct ZipSourceEntryView {
     name: String,
     crc32: u32,
     size: u64,
+    // Names the `zip` crate, which is only in the build under `zip-read`
+    // (R0002-0059). Nothing outside a ZIP-capable build can populate or read
+    // it: the side-car that fills it is `zip-read`-gated, and its only
+    // consumer is the `zip-write` writer.
+    #[cfg(feature = "zip-read")]
     compression: zip::CompressionMethod,
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Verify that the ZIP central-directory listing (read via the side-car
 /// `zip` crate) agrees with the facade's listing (read via libarchive)
 /// at every index. Catches the case where the two readers disagree —
@@ -2154,6 +2179,11 @@ fn looks_like_encryption(err: &ArchiveError) -> bool {
     matches!(err, ArchiveError::Password { .. })
 }
 
+// Opens a second, independent `zip`-crate reader on the same file to recover
+// central-directory metadata libarchive does not surface. Requires the `zip`
+// crate, hence the gate (R0002-0059); a build without `zip-read` cannot open a
+// ZIP through `open_as_format` either, so this is unreachable there.
+#[cfg(feature = "zip-read")]
 fn load_zip_source_extras(path: &Path) -> Result<ZipSourceExtras> {
     let file =
         std::fs::File::open(path).map_err(|e| ArchiveError::io("open", path.to_path_buf(), e))?;

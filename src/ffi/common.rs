@@ -114,6 +114,7 @@ pub(crate) fn open_file_no_follow_symlinks(
     Ok((file, metadata))
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Normalize archive entry path by converting backslashes to forward slashes
 #[inline]
 pub(crate) fn normalize_path(path: &str) -> String {
@@ -133,6 +134,7 @@ pub(crate) fn unix_mode_is_symlink(mode: u32) -> bool {
     (mode & 0xF000) == 0xA000
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Atomic output file backed by `tempfile::NamedTempFile`.
 ///
 /// Writes go to a randomly-named sibling tempfile in the destination's
@@ -149,6 +151,7 @@ pub(crate) struct AtomicOutputFile {
 }
 
 impl AtomicOutputFile {
+    #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
     /// Open a tempfile in `path`'s parent directory; commit will move it to `path`.
     ///
     /// `op` labels the originating operation so error messages (noclobber
@@ -247,6 +250,7 @@ impl AtomicOutputFile {
     }
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Apply preserved entry metadata (Unix permission bits, modification
 /// time) to a staged output file (R0079-0019).
 ///
@@ -478,7 +482,7 @@ pub(crate) fn rename_noclobber(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg_attr(not(feature = "read"), allow(dead_code))]
+#[cfg_attr(not(all(feature = "read", feature = "zip-read")), allow(dead_code))]
 /// Convert year/month/day/hour/minute/second to SystemTime
 ///
 /// Returns `None` for pre-1970 dates, for years past a sane four-digit
@@ -552,6 +556,10 @@ pub(crate) fn ymd_hms_to_system_time(
 /// values produce `None`: `SystemTime` itself *can* represent instants
 /// before 1970, but this crate drops pre-epoch timestamps on read as a
 /// matter of policy (R0076-0043), so they never reach entry metadata.
+#[cfg_attr(
+    not(any(feature = "zip-read", feature = "libarchive")),
+    allow(dead_code)
+)]
 pub(crate) fn unix_seconds_to_system_time(seconds: i64) -> Option<std::time::SystemTime> {
     use std::time::{Duration, UNIX_EPOCH};
     if seconds < 0 {
@@ -564,10 +572,10 @@ pub(crate) fn unix_seconds_to_system_time(seconds: i64) -> Option<std::time::Sys
 ///
 /// Returns None if the time cannot be represented in ZIP's DOS date format
 /// (valid range: 1980-01-01 through 2107-12-31).
-#[cfg_attr(
-    not(all(any(feature = "create", feature = "modify"), feature = "zip-write")),
-    allow(dead_code)
-)]
+// Names `zip::DateTime` in its signature, so this is a real gate rather than a
+// lint suppression: without `zip-write` the `zip` crate is not in the build at
+// all (R0002-0059) and the signature would not resolve.
+#[cfg(feature = "zip-write")]
 pub(crate) fn system_time_to_zip_datetime(time: std::time::SystemTime) -> Option<zip::DateTime> {
     use std::time::UNIX_EPOCH;
 
@@ -642,6 +650,7 @@ pub(crate) fn map_entry_read_error(e: std::io::Error, entry_path: &Path) -> Arch
     }
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Read a declared-size entry payload into memory under the shared
 /// bounds contract the ZIP/7z memory paths previously re-implemented
 /// per backend (R0070-0015 / R0075-0051):
@@ -719,6 +728,7 @@ pub(crate) fn read_entry_to_memory_bounded<R: Read + ?Sized>(
     Ok(buffer)
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// [`read_entry_to_memory_bounded`] with an additional caller-supplied
 /// per-entry byte cap, honoured *before* any buffering: an entry whose
 /// declared size already exceeds `max_bytes` is rejected up front, so
@@ -758,6 +768,7 @@ pub(crate) fn read_entry_to_memory_capped<R: Read + ?Sized>(
     )
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Loop-invariant spec for [`write_entry_atomically`].
 pub(crate) struct StagedEntryWrite<'a> {
     /// Final destination path (staging sibling + atomic install).
@@ -780,6 +791,7 @@ pub(crate) struct StagedEntryWrite<'a> {
     pub modified: Option<std::time::SystemTime>,
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// The staged-write pipeline every ZIP/7z extract path previously
 /// re-strung by hand: stage via [`AtomicOutputFile`], copy with the
 /// exact-size budget + optional CRC, apply preserved metadata to the
@@ -834,6 +846,7 @@ pub(crate) fn check_extraction_cancelled(
     Ok(())
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Build the per-entry cancellation hook handed to
 /// [`copy_with_optional_crc_bounded`]: reports `bytes_before +
 /// bytes_in_entry` against the loop's precomputed total so a `Break`
@@ -1209,6 +1222,7 @@ pub(crate) fn copy_with_progress<R: Read + ?Sized, W: Write>(
     Ok(total)
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Byte-size contract for [`copy_with_optional_crc_bounded`].
 ///
 /// Lets call sites distinguish "this is an upper bound; short reads are
@@ -1226,18 +1240,36 @@ pub(crate) fn copy_with_progress<R: Read + ?Sized, W: Write>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CopyByteBudget {
     /// No declared size — the helper does not bound the running total.
-    #[expect(
-        dead_code,
-        reason = "kept for type-level contract completeness; no current call site constructs this variant"
+    // MADR-0018 wants `#[expect]` with a reason for dead code, and that holds
+    // wherever the surrounding copy machinery is live. In a build with no ZIP
+    // backend that machinery is itself allow(dead_code), so the variant lint
+    // never fires and a bare `#[expect]` would report as unfulfilled — hence
+    // the pair rather than a plain `allow` (R0002-0059).
+    #[cfg_attr(
+        feature = "zip-read",
+        expect(
+            dead_code,
+            reason = "kept for type-level contract completeness; no current call site constructs this variant"
+        )
     )]
+    #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
     Unbounded,
     /// Upper bound only. Decoder may legitimately EOF before reaching
     /// `n` (e.g. inspection-time CRC walks where the archive declares
     /// no size).
-    #[expect(
-        dead_code,
-        reason = "kept for type-level contract completeness; no current call site constructs this variant"
+    // MADR-0018 wants `#[expect]` with a reason for dead code, and that holds
+    // wherever the surrounding copy machinery is live. In a build with no ZIP
+    // backend that machinery is itself allow(dead_code), so the variant lint
+    // never fires and a bare `#[expect]` would report as unfulfilled — hence
+    // the pair rather than a plain `allow` (R0002-0059).
+    #[cfg_attr(
+        feature = "zip-read",
+        expect(
+            dead_code,
+            reason = "kept for type-level contract completeness; no current call site constructs this variant"
+        )
     )]
+    #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
     Cap(u64),
     /// Exact byte count. The decoded payload must equal `n` on EOF —
     /// short reads are reported as corruption, overflow is rejected on
@@ -1245,6 +1277,7 @@ pub(crate) enum CopyByteBudget {
     Exact(u64),
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Loop-invariant context for [`copy_with_optional_crc_bounded`].
 ///
 /// Bundles the labels and policy fields each call needs (entry diagnostics
@@ -1268,6 +1301,7 @@ pub(crate) struct CopyContext<'a> {
     pub budget: CopyByteBudget,
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Copy data with optional CRC32 verification, a byte-size contract,
 /// and an optional chunk-level cancellation hook.
 ///

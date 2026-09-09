@@ -67,6 +67,7 @@ pub(crate) enum PayloadSource {
     /// [`tempfile::TempPath`] deletes the copy when the `Archive` drops.
     #[cfg_attr(not(feature = "sfx"), allow(dead_code))]
     Staged(tempfile::TempPath),
+    #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
     /// Payload read directly out of the caller's file, starting at
     /// `offset`. No bytes were copied and no ceiling was consulted.
     InPlace {
@@ -868,9 +869,15 @@ impl Archive {
     /// directly via this method. Pre-staged SFX payloads
     /// are materialised into a tempfile, then re-opened against the
     /// password-capable backend (UnRAR / encrypted ZIP / 7z).
+    #[cfg_attr(
+        not(any(feature = "zip-read", feature = "sevenzip", feature = "rar-support")),
+        allow(unreachable_code, unused_variables)
+    )]
     pub fn open_encrypted(path: impl AsRef<Path>, password: impl AsRef<str>) -> Result<Self> {
         let path_buf = path.as_ref().to_path_buf();
+        #[cfg_attr(not(feature = "zip-read"), allow(unused_variables))]
         let pwd_str = password.as_ref();
+        #[cfg_attr(not(feature = "zip-read"), allow(unused_variables))]
         // OI-0081-001: mirror `Archive::open` — capture identity at the
         // detection open so the password-capable backend, constructed
         // from a second open of the pathname, is bound to the bytes
@@ -904,6 +911,7 @@ impl Archive {
             }
         };
 
+        #[cfg_attr(not(feature = "zip-read"), allow(unused_variables))]
         let backend = match format {
             #[cfg(feature = "rar-support")]
             ArchiveFormat::Rar | ArchiveFormat::Rar5 => {
@@ -929,6 +937,23 @@ impl Archive {
                 // `Archive::open` ZIP path, just constructed with a password.
                 let zip = ZipArchive::open_with_password(&path_buf, pwd_str)?;
                 ArchiveBackend::ZipReader(Box::new(zip))
+            }
+            // R0002-0014: without this mirror arm ZIP fell through to the
+            // catch-all, whose `debug_assert!(!other.supports_encryption())`
+            // says the format cannot be encrypted at all — a debug panic and a
+            // wrong error, instead of the same "enable `zip-read`" refusal
+            // `Archive::open` already gives.
+            #[cfg(not(feature = "zip-read"))]
+            ArchiveFormat::Zip => {
+                return Err(ArchiveError::unsupported(
+                    "open_encrypted",
+                    format,
+                    Some(
+                        "reading ZIP needs the `zip-read` Cargo feature, which \
+                         is disabled in this build"
+                            .to_string(),
+                    ),
+                ));
             }
             #[cfg(feature = "sevenzip")]
             ArchiveFormat::SevenZip => {
@@ -1572,6 +1597,7 @@ impl Archive {
         Ok(None)
     }
 
+    #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
     /// Read the first `N` bytes at `offset`, or `None` if that cannot be
     /// done — a short file, an unreadable one, an offset past the end.
     ///
@@ -1813,6 +1839,7 @@ impl Archive {
     /// [`Archive::payload_access`] reports and what keeps
     /// `payload_size_for_ratio` measuring the payload rather than
     /// `stub + payload` (R0069-0006).
+    #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
     fn in_place_handle(
         backend: ArchiveBackend,
         path_ref: &Path,

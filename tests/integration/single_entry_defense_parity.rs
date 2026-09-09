@@ -55,13 +55,17 @@ fn assert_contains(haystack: &str, needle: &str, ctx: &str) {
     );
 }
 
-#[cfg_attr(not(any(feature = "create", feature = "modify")), allow(dead_code))]
 /// Build a ZIP exercising every gate branch: regular `a.txt`, directory
 /// `subdir/`, symlink `link.txt -> a.txt`, and a duplicated name
 /// `dup0.txt` (written as `dup0.txt` + `dup1.txt`, then byte-patched —
 /// entry names are not covered by any checksum, mirroring the
 /// R0079-0026 fixture technique from the since-removed piz unit tests).
-#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
+// Dead unless the build can both write the fixture and read it back — one
+// condition, not two stacked allows (clippy rejects the duplicate).
+#[cfg_attr(
+    not(all(feature = "zip-read", any(feature = "create", feature = "modify"))),
+    allow(dead_code)
+)]
 fn build_parity_zip(path: &Path) {
     let file = fs::File::create(path).unwrap();
     let mut writer = zip::ZipWriter::new(file);

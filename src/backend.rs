@@ -136,6 +136,7 @@ pub(crate) struct ExtractionPlan<'a> {
     /// honours the opt-out too (R0080-0023): the archive's entry times it
     /// stamps on the staged file are overridden when `false`.
     pub preserve_times: bool,
+    #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
     /// Verify per-entry CRC32 during extraction (ZIP / 7z).
     pub verify_crc32: bool,
     /// Selection subset by entry id; `None` means "extract everything".

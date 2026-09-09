@@ -1636,6 +1636,7 @@ pub(crate) fn check_single_entry_safe_with_archive(
     Ok(())
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Verify CRC32 checksum of extracted data
 ///
 /// Compares the computed CRC32 of the data against the expected value
@@ -1660,6 +1661,7 @@ pub(crate) fn verify_crc32(data: &[u8], expected_crc: Option<u32>, file_path: &s
     Ok(())
 }
 
+#[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 pub(crate) fn verify_crc32_value(
     actual: u32,
     expected_crc: Option<u32>,

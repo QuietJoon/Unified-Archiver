@@ -43,6 +43,18 @@ impl Archive {
             ArchiveBackend::ZipWriter(w) => Ok(WriteBackend::Zip(w)),
             #[cfg(feature = "libarchive")]
             ArchiveBackend::Libarchive(b) => Ok(WriteBackend::Libarchive(b)),
+            // In a build whose only writer is libarchive the arm above is
+            // total, so this one is unreachable — but it is not removable:
+            // any profile carrying a read backend (or `zip-write`) needs it.
+            #[cfg_attr(
+                not(any(
+                    feature = "zip-write",
+                    feature = "zip-read",
+                    feature = "sevenzip",
+                    feature = "rar-support"
+                )),
+                allow(unreachable_patterns)
+            )]
             _ => Err(ArchiveError::read_only_backend(op)),
         }
     }
@@ -156,6 +168,25 @@ impl Archive {
         // CREATE_NEW on Windows), which surfaces `AlreadyExists`
         // atomically — no facade-level `exists()` race window.
         let backend = match format {
+            // R0002-0016: without this arm, ZIP fell through to the
+            // libarchive catch-all below. libarchive can write a ZIP, so the
+            // call SUCCEEDED — silently producing an archive through a
+            // different writer, losing the native ZIP side-car (archive
+            // comment, per-entry compression method) that the modify path
+            // later cross-checks against. A quiet substitution of backends is
+            // worse than a refusal, so refuse by name.
+            #[cfg(not(feature = "zip-write"))]
+            ArchiveFormat::Zip => {
+                return Err(ArchiveError::unsupported(
+                    "create",
+                    format,
+                    Some(
+                        "creating ZIP needs the `zip-write` Cargo feature, \
+                         which is disabled in this build"
+                            .to_string(),
+                    ),
+                ));
+            }
             #[cfg(feature = "zip-write")]
             ArchiveFormat::Zip => {
                 // Use native Rust zip crate for ZIP creation

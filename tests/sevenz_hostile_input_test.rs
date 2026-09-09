@@ -129,6 +129,9 @@ fn short_lzma_properties_are_refused_not_panicked() {
         // This is the call that reached the out-of-bounds slice in 0.19.3.
         let _ = archive.extract_to_memory(&entry.path);
     }
+    // `validate_integrity` lives behind the `integrity` feature; the panic this
+    // test guards is reached through extraction regardless.
+    #[cfg(feature = "integrity")]
     let _ = archive.validate_integrity();
 }
 
@@ -190,5 +193,12 @@ fn corrupt_lzma2_integrity_terminates() {
     // The point of the test is that this returns at all. The verdict itself is
     // not asserted: which member a given decoder blames for a mid-stream
     // corruption is not a contract this crate makes.
+    #[cfg(feature = "integrity")]
     let _ = archive.validate_integrity();
+    // Without `integrity`, drive the same decode path through extraction so the
+    // test still exercises what it exists to guard.
+    #[cfg(not(feature = "integrity"))]
+    for entry in entries.iter() {
+        let _ = archive.extract_to_memory(&entry.path);
+    }
 }
