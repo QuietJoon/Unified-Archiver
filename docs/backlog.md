@@ -217,8 +217,12 @@ this section held before that — the `ArchiveEntry` builder work, filed here th
 days under a heading that said "blocked" — was implemented the same day under ticgit `c1296744` and
 is discharged below.
 
-**`32ae28`, `3fdead` and `19bf87` are discharged below (all 2026-09-10). One entry, `9448d8`,
-remains.** It is multi-week and says so.
+**`32ae28`, `3fdead` and `19bf87` are discharged below (all 2026-09-10). `9448d8` is narrowed to
+its last criterion and stays here.** Its structural halves — AD-0053 D2's backend split and the
+state extraction that lets `Archive` be deleted without deleting the implementation — landed the
+same day in three commits. What remains is `#[deprecated]` on `Archive`, which the owner chose not
+to take in the same pass and which the ticket itself says must not ride the same release as the
+removal that follows it. Nothing blocks it, so it stays Type 1 rather than moving.
 
 **And one correction, made the same day it was filed.** `05e2de` was registered here as Type 1 and
 is not — it is re-typed to Type 2 and moved. The verdict came from reading the ticket's Problem and
@@ -241,6 +245,43 @@ of an agent claiming a decision-blocked item as ready work.
 - **Background:** Type 1 because AD-0053 already decided the shape and the public v2 surface is
   already clean — `Archive` leaks only through two private helpers, so this is an implementation
   change, not an API redesign. Multi-week, and the largest item in this section.
+- **NARROWED 2026-09-10 — criteria 1 and 2 are done; only the deprecation remains.** Three commits:
+  the D2 backend split (`5d1d6c7`), the state extraction (`015ad6c`), and the writer-less-profile
+  fixes the second feature lane exposed (`8914b5e`).
+
+  `ArchiveBackend` is now the sum of `ReadArchiveBackend` and `WriteArchiveBackend`, exactly as D2
+  specified, and the asymmetry says something the flat enum could not: no `Unrar` write arm (RAR
+  creation is an external CLI, never a backend here) and no `SevenZ` write arm (7z *creation* goes
+  through libarchive). `ArchiveState` is crate-private and carries the thirteen fields, the `Drop`
+  impl and all seventy method bodies; `Archive` is seventy one-line forwarders in
+  `src/archive/facade.rs`; the v2 handles hold an `ArchiveState`. The ticket's acceptance grep for
+  `inner: Archive` is empty, and empty because the dependency is gone — the handles' field is
+  `state`, so it cannot pass on a substring either.
+
+  **D2's letter was diverged from, and AD-0053 says so rather than the divergence being silent**
+  (the ticket's criterion 2 asks for exactly that). D2 framed the god object as the backend enum; it
+  was not only that, because the handles wrapped an `Archive`, and splitting the enum alone would
+  have left them holding it. What shipped is D2's split *plus* a state extraction D2 did not name.
+
+  **Three defects the split surfaced**, all cases the flat enum had collapsed: `extract_file` served
+  both modes of a libarchive handle through the reader, so a write handle failed inside the reader
+  instead of returning `write_mode_only`; `bound_read_identity` answered a write handle's question
+  from its reader; and five read dispatches carried one write arm per writer, which made them
+  non-exhaustive in `read-minimal`, where no writer is compiled and `WriteArchiveBackend` is
+  uninhabited. That last one was found only by running the second feature profile the ticket's
+  verification names — the full-feature lane cannot see it.
+
+  **Still owed: criterion 3**, `#[deprecated]` on `Archive` naming the v2 replacement per method.
+  Deliberately not taken here — the owner chose the structural work and not the deprecation when
+  asked, and the ticket is explicit that the deprecation and the removal (criterion 4) must not ride
+  one release. Nothing blocks it: because the crate no longer uses `Archive` internally, the
+  `#[allow(deprecated)]` sweep the ticket warned would be underestimated is now nearly empty — what
+  remains is `tests/` and `examples/`.
+
+  Verification, both profiles the ticket asks for: `--all-features` 2231 passed / 0 failed / 11
+  ignored, exit 0; `read,zip-read` 1146 passed / 0 failed / 5 ignored, exit 0; clippy `-D warnings`
+  clean on both. `tests/v2_api_test.rs` passed unchanged throughout, which is the ticket's own
+  stated signal that the public surface did not move.
 
 ## Type 2 — needs decision
 
