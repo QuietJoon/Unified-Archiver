@@ -3,6 +3,8 @@
 //! This module provides both FFI wrappers around native C libraries
 //! and native Rust implementations for optimal performance.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 pub(crate) mod common; // Shared utilities (AtomicOutputFile, write_entry_atomically, normalize_path)
 #[cfg(feature = "libarchive")]
 pub mod libarchive; // libarchive manual bindings

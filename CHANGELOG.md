@@ -1071,6 +1071,40 @@ reinterpreted as response files).
 
 ### Deprecated
 
+- **`Archive`'s methods are deprecated in favour of the v2 handles — 65 of 70, each naming its
+  replacement** (ticgit `9448d8`, AD-0053 D2 criterion 3). `Archive::list_files` says "use
+  `unified_archive::v2::ReadArchive::list_files`"; `Archive::add_file_from_data` names
+  `WriteArchive`; `Archive::modify` names `ModifyArchive::open`. Where a method exists on more than
+  one handle — `path`, `format`, `entry_count`, `list_files`, `find_entry`, `find_entries`, `open` —
+  the note names the mode rather than picking one for you.
+
+  **`Archive` itself is not deprecated, and five of its methods are not either.** The type stays
+  undeprecated because a type-level attribute cannot name a per-method replacement, and per-method
+  is the useful signal — it tells you *which* handle to move to.
+
+  The five without a deprecation are a **coverage gap, not an oversight**, and deprecating them
+  would point a caller at nothing:
+
+  * `open_sfx_with_limits`, `open_at_offset_with_limits` and
+    `open_with_sfx_progress_and_limits` — `v2::ReadArchive` carries the limits-free forms only, so
+    a caller who needs to bound the AD 0040 staging copy has no v2 spelling.
+  * `payload_access` — no v2 equivalent, and it is what answers "did my `max_sfx_payload_size` bind
+    on this handle?".
+  * `commit_changes_with_warnings` — `v2::ModifyArchive`'s two commit methods both return
+    `Result<()>`, so the warnings a modify rewrite produced (including
+    `ArchiveWarning::SkippedUnsupportedEntry`) have nowhere to surface.
+
+  DCR-004 already called the typed handles a *curated subset*; these five are what that costs. They
+  are what blocks **removing** `Archive`, not deprecating it, and are tracked as ticgit `7dd69d`.
+  `src/archive/facade.rs`'s module docs carry the same list.
+
+  *Nothing in this crate needed an `#[allow(deprecated)]`.* That is worth stating because the ticket
+  predicted the opposite — "`Archive` is used throughout src" — and it stopped being true when the
+  implementation moved to `ArchiveState` in the same pass. The suppressions are confined to the test
+  and example targets, which go on calling the facade deliberately, because something has to keep
+  testing it while it is still supported.
+
+
 Six items now carry `since = "0.5.0"`. Three of them were written as `since = "0.4.0"`, which named
 a release that does not contain them — `v0.4.0` is tagged at `2c7f349`, before either change landed,
 so a caller on 0.4.0 would never see the warning the attribute promised.

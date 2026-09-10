@@ -31,7 +31,8 @@
 //! Nothing here reproduces without an archive that actually packs several
 //! entries into one block, which is what `solid_7z` below builds.
 #![cfg(all(feature = "sevenzip", feature = "read", feature = "integrity"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ExtractionOptions};
 
 const A: (&str, u8, usize) = ("a.txt", b'A', 3000);

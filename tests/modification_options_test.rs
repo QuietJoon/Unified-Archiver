@@ -14,7 +14,8 @@
 // file needs the `modify` operation feature — which itself implies `read`,
 // `create` and `libarchive` (AD 0058 decision 1 / AD 0071).
 #![cfg(feature = "modify")]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use std::path::PathBuf;
 #[cfg_attr(not(feature = "libarchive"), allow(unused_imports))]
 use unified_archive::{Archive, CompressionOptions, ModificationOptions, WritableFormat};

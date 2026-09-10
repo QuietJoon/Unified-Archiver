@@ -9,6 +9,7 @@
 //! Example:
 //!   cargo run --example detect_sfx -- installer.exe
 
+#![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::env;
 use std::process;
 use unified_archive::{Archive, ArchiveError};

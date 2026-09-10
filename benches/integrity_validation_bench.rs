@@ -1,6 +1,7 @@
 // Performance benchmarks for archive integrity validation
 // Critical for ensuring the library performs well in production
 
+#![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use std::time::Duration;
 use unified_archive::Archive;

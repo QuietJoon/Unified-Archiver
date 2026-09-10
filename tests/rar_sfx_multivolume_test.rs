@@ -38,7 +38,8 @@
 //! to find, so they belong with the capability, not in a footnote.
 
 #![cfg(all(feature = "rar-support", feature = "sfx"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[path = "common/mod.rs"]
 mod common;
 

@@ -7,7 +7,8 @@
 //! different facts: a directory can be reserved because a file lives under it
 //! without any directory entry existing in the archive.
 #![cfg(all(feature = "create", feature = "zip-write"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ArchiveFormat, CompressionOptions, EntryType};
 
 fn zip_options() -> CompressionOptions {

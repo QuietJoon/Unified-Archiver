@@ -3,6 +3,8 @@
 //! Verifies that the progress callback is invoked once per added entry and
 //! that returning `ControlFlow::Break` cancels creation with a useful error.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 #[cfg_attr(

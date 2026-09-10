@@ -23,6 +23,8 @@
 //! Review 0068; relocating them is tracked as future test-suite
 //! reorganization work alongside R0074-0079 (test taxonomy doc).
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[path = "common/mod.rs"]
 mod common;
 

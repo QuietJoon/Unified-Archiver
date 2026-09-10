@@ -2,7 +2,8 @@
 //! discovery both the extraction and inspection paths now share
 //! (R0002-0022 / R0002-0023).
 #![cfg(all(feature = "sevenzip", feature = "read"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::Archive;
 
 /// Build a 7z whose single entry carries `mode` in the attribute word's

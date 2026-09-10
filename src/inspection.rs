@@ -3,6 +3,8 @@
 //! This module provides methods for inspecting archive contents, validating integrity,
 //! and querying archive metadata without extraction.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[cfg_attr(
     not(any(feature = "create", feature = "modify")),
     allow(unused_imports)

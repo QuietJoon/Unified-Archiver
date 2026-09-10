@@ -6,6 +6,7 @@
 //! - Replacing existing files with updated content
 //! - Committing changes back to the archive
 
+#![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::path::Path;
 use unified_archive::{Archive, ArchiveError, CompressionOptions, Result, WritableFormat};
 

@@ -29,7 +29,8 @@
 // gated rather than each test: gating them individually left the imports
 // and fixture constants dangling in the minimal profile.
 #![cfg(feature = "sevenzip")]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[path = "common/mod.rs"]
 mod common;
 

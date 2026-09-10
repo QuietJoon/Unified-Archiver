@@ -1,7 +1,8 @@
 //! 7z timestamp coverage and NT-time range (review 0002, findings R0002-0062
 //! and R0002-0063).
 #![cfg(all(feature = "sevenzip", feature = "read"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::Archive;
 
 /// R0002-0062: creation and access times are reported when the archive

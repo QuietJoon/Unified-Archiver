@@ -6,7 +6,8 @@
 //! that did not exist, because every committed `.rar` was an ordinary
 //! short-named CRC32 archive of a mode-644 file.
 #![cfg(feature = "rar-support")]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::Archive;
 
 fn fixture(name: &str) -> std::path::PathBuf {

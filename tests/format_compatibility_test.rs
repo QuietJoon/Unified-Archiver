@@ -11,6 +11,8 @@
 //! contract+integration suite is tracked as test-suite reorganization
 //! work (R0074-0079).
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[cfg_attr(not(feature = "libarchive"), allow(unused_imports))]
 use unified_archive::{Archive, ArchiveFormat, EntryType};
 

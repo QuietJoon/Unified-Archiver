@@ -2,7 +2,8 @@
 //! growth (review 0002, findings R0002-0032, R0002-0031 and R0002-0036).
 // Every test here creates an archive, so the write surface is required.
 #![cfg(all(feature = "libarchive", feature = "create"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ArchiveFormat, CompressionOptions};
 
 /// R0002-0032: an in-memory member must report progress more than once.

@@ -20,7 +20,8 @@
 //! already reports as sparse. The archives below are therefore assembled byte
 //! by byte, which also makes them deterministic and host-independent.
 #![cfg(all(feature = "libarchive", feature = "read"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ExtractionOptions};
 
 // ── Old-GNU sparse tar, built by hand ────────────────────────────────────────

@@ -20,6 +20,8 @@
 //! 4. a sparse TAR member digests and streams to a clean EOF, guarding the
 //!    assumption that libarchive delivers the full logical extent.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 mod common;
 
 #[cfg_attr(

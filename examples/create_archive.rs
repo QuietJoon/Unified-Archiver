@@ -8,6 +8,7 @@
 //! - Encrypted-archive creation is NOT supported (see MADR-0027) —
 //!   use the demo below to see how the API rejects such requests.
 
+#![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::path::Path;
 use unified_archive::{
     Archive, ArchiveError, CompressionLevel, CompressionOptions, Result, WritableFormat,

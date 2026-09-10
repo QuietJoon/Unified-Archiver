@@ -19,7 +19,8 @@
 //! was already occupied. `create_new` refusing to create a file is precisely
 //! the case where the file is *not* ours.
 #![cfg(all(feature = "modify", feature = "zip-write"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ArchiveFormat, CompressionOptions};
 
 fn zip_options() -> CompressionOptions {

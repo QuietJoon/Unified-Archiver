@@ -21,7 +21,8 @@
 //! cannot emit a central directory with colliding names, and that collision is
 //! the entire point.
 #![cfg(all(feature = "zip-read", feature = "zip-write", feature = "create"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ExtractionOptions, security::ExtractionLimits};
 
 const LOCAL_SIGNATURE: u32 = 0x0403_4b50;

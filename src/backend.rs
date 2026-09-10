@@ -93,6 +93,8 @@
 //! they share (D1/D2 backend trait + Archive split) already has AD
 //! 0053. Use that as the umbrella reference.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use crate::archive::{ArchiveBackend, ArchiveMode, ArchiveState, ReadArchiveBackend};
 use crate::entry::ArchiveEntry;
 use crate::error::{ArchiveError, ArchiveWarning, Result};

@@ -2,6 +2,8 @@
 //!
 //! Verifies that is_solid() and has_recovery_record() methods work correctly across different formats
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::Archive;
 
 #[cfg(feature = "rar-support")]

@@ -2,6 +2,8 @@
 //!
 //! Tests the extraction API for RAR/RAR5 archives
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 mod common;
 
 // All seven tests here are `rar-support`-gated, so the minimal profile

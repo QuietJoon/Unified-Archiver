@@ -8,6 +8,8 @@
 // external prerequisite left to be missing and no lane that can skip. The
 // R0079-0032 rule that every step must assert still holds.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[path = "common/mod.rs"]
 mod common;
 

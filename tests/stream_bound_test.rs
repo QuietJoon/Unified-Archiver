@@ -11,6 +11,8 @@
 //!    `Cap(n)` binds *before* a staging backend buffers the entry, and
 //!    the caller's limits stay a ceiling the bound can only tighten.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 mod common;
 
 use std::io::Read;

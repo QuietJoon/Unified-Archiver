@@ -8,6 +8,7 @@
 //! - Binary executable SFX: 20-70ms (whole fixed ELF/PE/Mach-O header validated from
 //!   the 4 KiB prefix — R0001-0066 / R0001-0067 — plus the 1 MiB signature scan)
 
+#![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
 use std::io::Write;
 use tempfile::NamedTempFile;

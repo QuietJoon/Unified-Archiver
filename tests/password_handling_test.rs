@@ -3,6 +3,8 @@
 //! Verifies password detection, correct password extraction, and error handling
 //! for encrypted archives across different formats.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[path = "common/mod.rs"]
 mod common;
 

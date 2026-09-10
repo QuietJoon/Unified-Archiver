@@ -5,6 +5,8 @@
 // Every use of `ArchiveFormat` and `EntryType` in this file is inside a
 // RAR-gated test, so the import has to be gated too or
 // `--no-default-features` warns. See AD-0070: that profile is a release lane.
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::Archive;
 #[cfg(feature = "rar-support")]
 use unified_archive::{ArchiveFormat, EntryType};

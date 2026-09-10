@@ -37,6 +37,7 @@
 //! can reproduce from a stopwatch, so the raw ratio is what gets asserted and
 //! the startup cost is printed beside it as the margin's error bar.
 
+#![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};

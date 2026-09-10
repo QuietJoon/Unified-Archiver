@@ -27,7 +27,8 @@
 //! no reason to wait for each other. The RAR cases are now their own
 //! functions, and only they take the lock.
 #![cfg(feature = "read")]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[cfg(all(feature = "zip-read", feature = "zip-write", feature = "create"))]
 use proptest::prelude::*;
 use std::path::PathBuf;

@@ -30,6 +30,7 @@
 //! Usage:
 //!   cargo run --example archive_crc -- <archive_file> [--digest]
 
+#![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::env;
 use unified_archive::Archive;
 

@@ -2,6 +2,8 @@
 //!
 //! Verifies memory-efficient streaming extraction meets SC-009 (<100MB memory for large archives)
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use std::io::Read;
 use std::path::PathBuf;
 use unified_archive::{Archive, StreamBound};

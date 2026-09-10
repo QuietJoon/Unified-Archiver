@@ -6,7 +6,8 @@
 //! what got *read* (by name, which cannot address one of two duplicates) and
 //! what got *written* (directories, with their metadata dropped).
 #![cfg(all(feature = "modify", feature = "create"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ArchiveFormat, CompressionOptions, EntryType};
 
 /// R0002-0029: `remove_entry_by_id` must be able to perform the repair it

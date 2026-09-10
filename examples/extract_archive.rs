@@ -2,6 +2,7 @@
 //!
 //! Usage: cargo run --example extract_archive -- <archive_path> [destination]
 
+#![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::env;
 use std::io;
 use std::ops::ControlFlow;

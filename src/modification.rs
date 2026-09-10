@@ -3,6 +3,8 @@
 //! This module provides methods for modifying existing archives by adding, removing,
 //! or replacing entries using a copy-on-write strategy.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use crate::archive::{
     ArchiveBackend, ArchiveMode, ArchiveState, ReadArchiveBackend, WriteArchiveBackend,
 };

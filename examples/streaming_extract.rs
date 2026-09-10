@@ -37,6 +37,7 @@
 //! Example:
 //!   cargo run --example streaming_extract -- backup.tar.gz large_video.mp4
 
+#![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};

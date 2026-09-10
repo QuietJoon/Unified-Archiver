@@ -20,6 +20,8 @@
 // Only the two `rar-support`-gated lanes touch the filesystem directly; the
 // third reads through the facade. Gated so the minimal profile compiles
 // warning-free (AD-0070).
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[cfg(feature = "rar-support")]
 use std::fs;
 use std::path::PathBuf;

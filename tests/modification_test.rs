@@ -5,7 +5,8 @@
 // `modify` operation feature — which implies `read`, `create` and `libarchive`
 // (AD 0058 decision 1 / AD 0071).
 #![cfg(all(feature = "modify", feature = "zip-write"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[cfg_attr(not(any(feature = "create", feature = "modify")), allow(dead_code))]
 #[cfg_attr(
     not(any(feature = "create", feature = "modify")),

@@ -1,3 +1,5 @@
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 mod common;
 
 // Comprehensive integrity checking tests for critical core library validation

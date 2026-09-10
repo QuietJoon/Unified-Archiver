@@ -16,7 +16,8 @@
 //! there the SDK owns the continuation handles, while here this crate owns
 //! all of them.
 #![cfg(all(feature = "sevenzip", feature = "read"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ExtractionOptions};
 
 /// Copy the committed split set into `dir` and return the first part.

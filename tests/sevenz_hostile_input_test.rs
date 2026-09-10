@@ -16,7 +16,8 @@
 //!   Attribution was measured, not assumed: reverting the one-thread clamp and
 //!   keeping only the upgrade still completes in 0.06 s.
 #![cfg(all(feature = "sevenzip", feature = "read"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use std::io::Write as _;
 
 // ── R0002-0008: crafted short-properties LZMA coder ──────────────────────────

@@ -17,6 +17,8 @@
 //! single policy is: accept it, and keep the message
 //! (`ArchiveWarning::BackendAdvisory`) rather than discarding it.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use std::path::PathBuf;
 
 fn reader_source() -> String {

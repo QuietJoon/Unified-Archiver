@@ -35,6 +35,8 @@
 //! Every one of those name and cardinality guards is still in place; this
 //! binding is additive, and catches only what a name comparison cannot.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 mod common;
 
 use std::path::Path;

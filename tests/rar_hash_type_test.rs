@@ -18,7 +18,8 @@
 //! `crc32 = Some(776225897)` (0x2E44D5A9, the leading digest bytes); it now
 //! reports `None`.
 #![cfg(feature = "rar-support")]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, EntryType};
 
 fn fixture(name: &str) -> std::path::PathBuf {

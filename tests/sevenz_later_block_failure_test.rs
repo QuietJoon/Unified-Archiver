@@ -15,7 +15,8 @@
 //! `Extract: Other("LZMA properties too short")` — a complaint about the other
 //! entry's block, reported as the failure of an operation that had succeeded.
 #![cfg(all(feature = "sevenzip", feature = "read"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ExtractionOptions};
 
 // ── A two-block 7z, assembled by hand ────────────────────────────────────────

@@ -12,7 +12,8 @@
 // gate they fail to COMPILE in a read-only profile, which is a build break
 // rather than a test result.
 #![cfg(all(feature = "libarchive", feature = "create", feature = "sfx"))]
-
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use unified_archive::{Archive, ArchiveFormat, CompressionOptions};
 
 /// A gzip member carrying NO stored filename, holding `payload` uncompressed.

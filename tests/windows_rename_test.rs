@@ -3,6 +3,8 @@
 //! Tests the platform-specific rename functionality for archive modification.
 //! On Windows, `std::fs::rename()` fails if destination exists, so we use `MoveFileExW`.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 #[path = "common/mod.rs"]
 mod common;
 

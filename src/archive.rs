@@ -1,5 +1,7 @@
 //! Archive handle and core operations
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use crate::entry::ArchiveEntry;
 use crate::error::{ArchiveError, Result};
 #[cfg(feature = "libarchive")]

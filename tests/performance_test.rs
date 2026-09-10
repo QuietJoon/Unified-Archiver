@@ -7,6 +7,8 @@
 //!
 //! These tests use actual timing assertions rather than relative benchmarks.
 
+#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
+// cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 mod common;
 
 // `Read` and `StreamBound` used to be gated on `rar-support`, because the

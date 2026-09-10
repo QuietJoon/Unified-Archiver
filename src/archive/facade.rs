@@ -14,6 +14,28 @@
 //! [`ModifyArchive`](crate::v2::ModifyArchive). Deleting `Archive` therefore
 //! deletes a wrapper, not a subsystem.
 //!
+//! # Deprecation (0.5.0)
+//!
+//! Sixty-five of the seventy methods carry `#[deprecated]` naming the v2
+//! handle and method that replaces them. **Five do not, and that is a finding
+//! rather than an oversight** — deprecating a method with no replacement tells
+//! a caller to go nowhere:
+//!
+//! * `open_sfx_with_limits`, `open_at_offset_with_limits` and
+//!   `open_with_sfx_progress_and_limits` — [`crate::v2::ReadArchive`] has the
+//!   limits-free forms only, so a caller who needs to bound the AD 0040
+//!   staging copy has nowhere to go.
+//! * `payload_access` — no v2 equivalent at all, and it is the accessor that
+//!   answers "did my `max_sfx_payload_size` bind on this handle?".
+//! * `commit_changes_with_warnings` — [`crate::v2::ModifyArchive`]'s
+//!   `commit_changes` and `try_commit_changes` both return `Result<()>`, so
+//!   the warning-carrying commit has no counterpart.
+//!
+//! DCR-004 already described the typed handles as a *curated subset* of this
+//! surface. These five are what that subset costs, and they are what blocks
+//! the removal step rather than the deprecation one: `Archive` cannot go while
+//! five of its methods are the only way to do something.
+//!
 //! # Where the documentation lives
 //!
 //! On the forwarders here, not on `ArchiveState`. Two reasons and they point
@@ -90,10 +112,18 @@ impl Archive {
     /// extensions route through [`Archive::open_sfx`]. Compare
     /// [`Archive::extension_format`] against [`Archive::format`] to
     /// detect extension/content mismatches.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::open, or unified_archive::v2::ModifyArchive::open to modify"
+    )]
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         ArchiveState::open(path).map(|state| Self { state })
     }
 
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::open_encrypted"
+    )]
     pub fn open_encrypted(path: impl AsRef<Path>, password: impl AsRef<str>) -> Result<Self> {
         ArchiveState::open_encrypted(path, password).map(|state| Self { state })
     }
@@ -124,6 +154,10 @@ impl Archive {
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
     #[cfg(feature = "sfx")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::detect_sfx"
+    )]
     pub fn detect_sfx(path: impl AsRef<Path>) -> Result<crate::sfx::SfxDetectionResult> {
         ArchiveState::detect_sfx(path)
     }
@@ -169,6 +203,10 @@ impl Archive {
     /// own ceiling. The ceiling bounds a copy, so it does not apply to
     /// an in-place open.
     #[cfg(feature = "sfx")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::open_sfx"
+    )]
     pub fn open_sfx(path: impl AsRef<Path>) -> Result<Self> {
         ArchiveState::open_sfx(path).map(|state| Self { state })
     }
@@ -242,6 +280,10 @@ impl Archive {
     /// [`Archive::open_with_sfx_progress_and_limits`] takes the
     /// caller's ceiling instead.
     #[cfg(feature = "sfx")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::open_with_sfx_progress"
+    )]
     pub fn open_with_sfx_progress(
         path: impl AsRef<Path>,
         progress: Option<crate::options::SfxStagingProgress>,
@@ -346,6 +388,10 @@ impl Archive {
     /// tighten (or lift) that ceiling. An in-place open copies nothing,
     /// so the ceiling cannot bind on it.
     #[cfg(feature = "sfx")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::open_at_offset"
+    )]
     pub fn open_at_offset(path: impl AsRef<Path>, offset: u64) -> Result<Self> {
         ArchiveState::open_at_offset(path, offset).map(|state| Self { state })
     }
@@ -408,6 +454,10 @@ impl Archive {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[cfg(feature = "sfx")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_stub"
+    )]
     pub fn extract_stub(
         path: impl AsRef<Path>,
         detection: &crate::sfx::SfxDetectionResult,
@@ -421,6 +471,10 @@ impl Archive {
     /// extension is **not** consulted unless magic-byte detection
     /// failed. Compare against [`Archive::extension_format`] to
     /// detect cases where the extension lies about content.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use format() on the v2 handle for your mode (ReadArchive / WriteArchive / ModifyArchive)"
+    )]
     pub fn format(&self) -> ArchiveFormat {
         self.state.format()
     }
@@ -459,6 +513,10 @@ impl Archive {
     /// caller-facing path has an executable extension) as "outer
     /// claims executable, payload is an archive" — not as a
     /// content/extension mismatch.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extension_format"
+    )]
     pub fn extension_format(&self) -> Option<ArchiveFormat> {
         self.state.extension_format()
     }
@@ -483,6 +541,10 @@ impl Archive {
     /// candidate password and treat
     /// [`ArchiveError::Password`] as
     /// "wrong password / encryption confirmed".
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::is_encrypted"
+    )]
     pub fn is_encrypted(&self) -> Result<bool> {
         self.state.is_encrypted()
     }
@@ -510,6 +572,10 @@ impl Archive {
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
     #[cfg(feature = "integrity")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::has_recovery_record"
+    )]
     pub fn has_recovery_record(&self) -> Result<bool> {
         self.state.has_recovery_record()
     }
@@ -551,6 +617,10 @@ impl Archive {
     /// # Ok(())
     /// # }
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::take_backend_warnings"
+    )]
     pub fn take_backend_warnings(&self) -> Vec<crate::error::ArchiveWarning> {
         self.state.take_backend_warnings()
     }
@@ -603,6 +673,10 @@ impl Archive {
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
     #[cfg(feature = "integrity")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::recovery_percentage"
+    )]
     pub fn recovery_percentage(&self) -> Result<Option<u16>> {
         self.state.recovery_percentage()
     }
@@ -634,6 +708,10 @@ impl Archive {
     /// }
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::is_solid"
+    )]
     pub fn is_solid(&self) -> Result<bool> {
         self.state.is_solid()
     }
@@ -703,11 +781,19 @@ impl Archive {
     /// }
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::validate"
+    )]
     pub fn validate(&self) -> Result<()> {
         self.state.validate()
     }
 
     /// Get the archive file path
+    #[deprecated(
+        since = "0.5.0",
+        note = "use path() on the v2 handle for your mode (ReadArchive / WriteArchive / ModifyArchive)"
+    )]
     pub fn path(&self) -> &Path {
         self.state.path()
     }
@@ -760,6 +846,10 @@ impl Archive {
     /// Call [`Archive::commit_changes`] to apply queued operations or
     /// [`Archive::clear_operations`] to discard them before `finish` /
     /// `close`.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::finish"
+    )]
     pub fn finish(self) -> Result<()> {
         self.state.finish()
     }
@@ -768,6 +858,7 @@ impl Archive {
     ///
     /// Same contract as [`Archive::finish`] including the
     /// pending-modify-operations rejection.
+    #[deprecated(since = "0.5.0", note = "use unified_archive::v2::WriteArchive::close")]
     pub fn close(self) -> Result<()> {
         self.state.close()
     }
@@ -782,6 +873,10 @@ impl Archive {
     /// * `Ok(Archive)` - Archive handle in Write mode
     /// * `Err` - If creation fails
     #[cfg(feature = "create")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::create"
+    )]
     pub fn create(
         path: impl AsRef<Path>,
         options: crate::options::CompressionOptions,
@@ -802,6 +897,10 @@ impl Archive {
     /// through the same writer construction path so any landed
     /// behavioural fix applies to both surfaces.
     #[cfg(feature = "create")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::create_zip"
+    )]
     pub fn create_zip(
         path: impl AsRef<Path>,
         opts: crate::options::ZipCompressionOptions,
@@ -817,6 +916,10 @@ impl Archive {
     /// (MADR-0027), so the builder exposes no password setter
     /// (R0081-0005) — there is no encrypted-creation state to reject here.
     #[cfg(feature = "create")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::create_seven_zip"
+    )]
     pub fn create_seven_zip(
         path: impl AsRef<Path>,
         opts: crate::options::SevenZCompressionOptions,
@@ -832,6 +935,10 @@ impl Archive {
     /// `Self::create`; passing a non-libarchive-creatable format
     /// surfaces the same `OperationBlocked` as the legacy path.
     #[cfg(feature = "create")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::create_libarchive"
+    )]
     pub fn create_libarchive(
         path: impl AsRef<Path>,
         opts: crate::options::LibarchiveCompressionOptions,
@@ -849,6 +956,10 @@ impl Archive {
     /// * `Ok(())` - File added successfully
     /// * `Err` - If archive not in Write mode or add fails
     #[cfg(feature = "create")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::add_file_from_data"
+    )]
     pub fn add_file_from_data(&mut self, path: &str, data: &[u8]) -> Result<()> {
         self.state.add_file_from_data(path, data)
     }
@@ -863,6 +974,10 @@ impl Archive {
     /// filenames should pass an explicit archive path via
     /// [`Self::add_file_from_path_as`].
     #[cfg(feature = "create")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::add_file_from_path"
+    )]
     pub fn add_file_from_path(&mut self, path: impl AsRef<Path>) -> Result<()> {
         self.state.add_file_from_path(path)
     }
@@ -873,6 +988,10 @@ impl Archive {
     /// * `fs_path` - Path on filesystem to read from
     /// * `archive_path` - Path to store as within archive
     #[cfg(feature = "create")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::add_file_from_path_as"
+    )]
     pub fn add_file_from_path_as(
         &mut self,
         fs_path: impl AsRef<Path>,
@@ -888,6 +1007,10 @@ impl Archive {
     /// the call is a no-op success rather than a duplicate
     /// central-directory record.
     #[cfg(feature = "create")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::add_directory"
+    )]
     pub fn add_directory(&mut self, path: &str) -> Result<()> {
         self.state.add_directory(path)
     }
@@ -952,6 +1075,10 @@ impl Archive {
     /// stay in the output stream — as before, a partway recursive add
     /// leaves a partial archive that the caller should discard.
     #[cfg(feature = "create")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::WriteArchive::add_directory_recursive"
+    )]
     pub fn add_directory_recursive(&mut self, path: impl AsRef<Path>) -> Result<()> {
         self.state.add_directory_recursive(path)
     }
@@ -1001,6 +1128,10 @@ impl Archive {
     /// let _ = archive.extract_all(options)?;
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_all"
+    )]
     pub fn extract_all(&self, options: ExtractionOptions) -> Result<ResultWithWarnings<()>> {
         self.state.extract_all(options)
     }
@@ -1035,6 +1166,10 @@ impl Archive {
     /// [`Archive::extract_files`] with its path) when a byte-granular
     /// bar over one entry matters — those route through the bulk core,
     /// which polls inside the copy loop.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_file"
+    )]
     pub fn extract_file(&self, file_path: &str, options: ExtractionOptions) -> Result<()> {
         self.state.extract_file(file_path, options)
     }
@@ -1065,6 +1200,10 @@ impl Archive {
     /// caller to [`Archive::extract_by_ids`]. There is no by-ID form of this
     /// method today: resolving such a collision means extracting to disk.
     #[cfg_attr(not(feature = "read"), allow(dead_code))]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_to_memory"
+    )]
     pub fn extract_to_memory(&self, file_path: &str) -> Result<Vec<u8>> {
         self.state.extract_to_memory(file_path)
     }
@@ -1089,6 +1228,10 @@ impl Archive {
     /// `progress`) describe disk-write semantics or selective traversal
     /// and have no effect on a single in-memory read; they are ignored by
     /// this entry point.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_to_memory_with_options"
+    )]
     pub fn extract_to_memory_with_options(
         &self,
         file_path: &str,
@@ -1234,6 +1377,10 @@ impl Archive {
     /// }
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_to_stream"
+    )]
     pub fn extract_to_stream(
         &self,
         file_path: &str,
@@ -1278,6 +1425,10 @@ impl Archive {
     /// two pair; under `Cap(n)` and `Unbounded` only the budget row is
     /// uniform across backends — see the table on
     /// [`StreamBound`](crate::StreamBound) (DCR-006 Amendments 4 and 5).
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_to_stream_with_options"
+    )]
     pub fn extract_to_stream_with_options(
         &self,
         file_path: &str,
@@ -1308,6 +1459,10 @@ impl Archive {
     /// the threshold. When extracting subsets from untrusted archives in
     /// those formats, tighten `ExtractionLimits::max_total_size` and
     /// `max_file_size` rather than relying on the ratio alone.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_some"
+    )]
     pub fn extract_some<F>(
         &self,
         predicate: F,
@@ -1323,6 +1478,10 @@ impl Archive {
     ///
     /// Thin wrapper over [`Archive::extract_some`] — single-pass through the
     /// archive with warning-aware return (FR-022).
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_filtered"
+    )]
     pub fn extract_filtered<F>(
         &self,
         predicate: F,
@@ -1357,6 +1516,10 @@ impl Archive {
     /// )?;
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_files"
+    )]
     pub fn extract_files(
         &self,
         paths: &[&str],
@@ -1433,6 +1596,10 @@ impl Archive {
     /// )?;
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::extract_by_ids"
+    )]
     pub fn extract_by_ids(
         &self,
         ids: &[usize],
@@ -1446,6 +1613,10 @@ impl Archive {
     /// Returns cached `&[ArchiveEntry]` (zero-cost repeated access).
     /// - First call: reads from backend, caches in `OnceCell`
     /// - Subsequent calls: returns cached slice (O(1), no allocation)
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::list_files, or unified_archive::v2::ModifyArchive::list_files in modify mode"
+    )]
     pub fn list_files(&self) -> Result<&[ArchiveEntry]> {
         self.state.list_files()
     }
@@ -1457,6 +1628,10 @@ impl Archive {
     /// listing without populating the facade cache. The backend-level
     /// cache (AD 0065) still serves the walk; one `Vec` clone pays for
     /// the owned-return contract.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::list_files_for_limits"
+    )]
     pub fn list_files_for_limits(&self) -> Result<Vec<ArchiveEntry>> {
         self.state.list_files_for_limits()
     }
@@ -1478,6 +1653,10 @@ impl Archive {
     /// Callers that care about the difference should branch on
     /// [`Archive::mode`](crate::Archive) (read mode is the default
     /// after [`Archive::open`]).
+    #[deprecated(
+        since = "0.5.0",
+        note = "use entry_count() on the v2 handle for your mode (ReadArchive / WriteArchive / ModifyArchive)"
+    )]
     pub fn entry_count(&self) -> Result<usize> {
         self.state.entry_count()
     }
@@ -1493,6 +1672,10 @@ impl Archive {
     /// [`ArchiveEntry::id`] instead.
     ///
     /// Performs O(n) linear search through all entries.
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::find_entry, or unified_archive::v2::ModifyArchive::find_entry in modify mode"
+    )]
     pub fn find_entry(&self, path: &str) -> Result<Option<ArchiveEntry>> {
         self.state.find_entry(path)
     }
@@ -1505,6 +1688,10 @@ impl Archive {
     /// legitimately contain duplicate paths (e.g. an archive that
     /// shadows an older entry with a newer one); callers that need
     /// every match should use this instead of [`find_entry`](Self::find_entry).
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::find_entries, or unified_archive::v2::ModifyArchive::find_entries in modify mode"
+    )]
     pub fn find_entries(&self, path: &str) -> Result<Vec<ArchiveEntry>> {
         self.state.find_entries(path)
     }
@@ -1538,6 +1725,10 @@ impl Archive {
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
     #[cfg(feature = "integrity")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::validate_integrity"
+    )]
     pub fn validate_integrity(&self) -> Result<ValidationReport> {
         self.state.validate_integrity()
     }
@@ -1594,6 +1785,10 @@ impl Archive {
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
     #[cfg(feature = "integrity")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::calculate_archive_crc"
+    )]
     pub fn calculate_archive_crc(&self) -> Result<u32> {
         self.state.calculate_archive_crc()
     }
@@ -1683,6 +1878,10 @@ impl Archive {
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
     #[cfg(feature = "integrity")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::calculate_manifest_digest"
+    )]
     pub fn calculate_manifest_digest(&self) -> Result<String> {
         self.state.calculate_manifest_digest()
     }
@@ -1866,6 +2065,10 @@ impl Archive {
     /// other, so an incomplete total sits beside a complete digest.
     #[cfg(feature = "integrity")]
     #[cfg(feature = "integrity")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::calculate_content_multiset_digest_and_size"
+    )]
     pub fn calculate_content_multiset_digest_and_size(
         &self,
     ) -> Result<(String, SizedContentTotal)> {
@@ -1922,6 +2125,10 @@ impl Archive {
     /// [`ArchiveError::Corruption`]
     /// instead of a summary computed over the short payload.
     #[cfg(feature = "integrity")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::calculate_manifest_summary"
+    )]
     pub fn calculate_manifest_summary(&self) -> Result<(String, SizedContentTotal)> {
         self.state.calculate_manifest_summary()
     }
@@ -1964,6 +2171,10 @@ impl Archive {
     /// }
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::detect_multipart"
+    )]
     pub fn detect_multipart(&self) -> Result<(bool, Vec<PathBuf>)> {
         self.state.detect_multipart()
     }
@@ -2001,6 +2212,10 @@ impl Archive {
     /// That includes 7z numeric splits today: the parser understands
     /// `VolumeScheme::Numeric`, but routing 7z through it is a capability
     /// decision that has not been taken (R0080-0093).
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::volume_set_report"
+    )]
     pub fn volume_set_report(&self) -> Result<crate::format::multipart::VolumeSetReport> {
         self.state.volume_set_report()
     }
@@ -2035,6 +2250,10 @@ impl Archive {
     /// }
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::multipart_layout"
+    )]
     pub fn multipart_layout(&self) -> Result<MultipartLayout> {
         self.state.multipart_layout()
     }
@@ -2059,12 +2278,17 @@ impl Archive {
     /// }
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ReadArchive::check_symlinks"
+    )]
     pub fn check_symlinks(&self) -> Result<Vec<ArchiveWarning>> {
         self.state.check_symlinks()
     }
 
     #[cfg(feature = "modify")]
     #[cfg_attr(not(feature = "libarchive"), allow(unreachable_code, unused_variables))]
+    #[deprecated(since = "0.5.0", note = "use unified_archive::v2::ModifyArchive::open")]
     pub fn modify(path: impl AsRef<Path>) -> Result<Self> {
         ArchiveState::modify(path).map(|state| Self { state })
     }
@@ -2091,6 +2315,10 @@ impl Archive {
     ///   extra field from each central-directory record (OI-0065-002).
     /// - `compression`: overrides compression settings during archive recreation.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::open_with_options"
+    )]
     pub fn modify_with_options(
         path: impl AsRef<Path>,
         options: ModificationOptions,
@@ -2113,6 +2341,10 @@ impl Archive {
     /// both stream the payload at commit time without buffering the
     /// entire entry.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::add_entry"
+    )]
     pub fn add_entry(&mut self, path: &str, data: &[u8]) -> Result<()> {
         self.state.add_entry(path, data)
     }
@@ -2137,6 +2369,10 @@ impl Archive {
     /// payload never buffers in RAM and the writer's per-backend
     /// fast path handles compression directly from the file.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::add_entry_from_path"
+    )]
     pub fn add_entry_from_path(&mut self, archive_path: &str, fs_path: &Path) -> Result<()> {
         self.state.add_entry_from_path(archive_path, fs_path)
     }
@@ -2167,6 +2403,10 @@ impl Archive {
     /// after a failed commit, open a fresh `Archive::modify()` and
     /// requeue.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::add_entry_from_reader"
+    )]
     pub fn add_entry_from_reader<R>(
         &mut self,
         archive_path: &str,
@@ -2184,6 +2424,10 @@ impl Archive {
     /// In Modify mode, this tracks the directory addition. Changes are applied
     /// when `commit_changes()` is called.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::add_directory_entry"
+    )]
     pub fn add_directory_entry(&mut self, path: &str) -> Result<()> {
         self.state.add_directory_entry(path)
     }
@@ -2200,6 +2444,10 @@ impl Archive {
     /// callers who need strict removal semantics should check the return
     /// value. Changes are applied when `commit_changes()` is called.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::remove_entry"
+    )]
     pub fn remove_entry(&mut self, path: &str) -> Result<usize> {
         self.state.remove_entry(path)
     }
@@ -2210,6 +2458,10 @@ impl Archive {
     /// order — the precise removal API for archives containing duplicate
     /// paths.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::remove_entry_by_id"
+    )]
     pub fn remove_entry_by_id(&mut self, id: usize) -> Result<()> {
         self.state.remove_entry_by_id(id)
     }
@@ -2230,6 +2482,10 @@ impl Archive {
     /// mirrors `tar --update` and matches the contract documented on
     /// `remove_entry`.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::replace_entry"
+    )]
     pub fn replace_entry(&mut self, path: &str, data: &[u8]) -> Result<()> {
         self.state.replace_entry(path, data)
     }
@@ -2242,6 +2498,10 @@ impl Archive {
     /// silent semantic applies — if the path does not exist in the
     /// source listing, the new entry is added regardless.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::replace_entry_from_path"
+    )]
     pub fn replace_entry_from_path(&mut self, path: &str, fs_path: &Path) -> Result<()> {
         self.state.replace_entry_from_path(path, fs_path)
     }
@@ -2252,6 +2512,10 @@ impl Archive {
     /// `size` follows the same `Some` / `None` contract as
     /// [`Self::add_entry_from_reader`].
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::replace_entry_from_reader"
+    )]
     pub fn replace_entry_from_reader<R>(
         &mut self,
         path: &str,
@@ -2271,6 +2535,10 @@ impl Archive {
     /// than silently returning zero, which hid misuse from read/write
     /// handles).
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::pending_operations"
+    )]
     pub fn pending_operations(&self) -> Result<usize> {
         self.state.pending_operations()
     }
@@ -2280,6 +2548,10 @@ impl Archive {
     /// Returns `OperationBlocked` if the archive is not in Modify mode
     /// rather than silently no-oping.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::clear_operations"
+    )]
     pub fn clear_operations(&mut self) -> Result<()> {
         self.state.clear_operations()
     }
@@ -2385,6 +2657,10 @@ impl Archive {
     /// # Errors
     /// Returns error if not in Modify mode or if I/O operations fail.
     #[cfg(feature = "modify")]
+    #[deprecated(
+        since = "0.5.0",
+        note = "use unified_archive::v2::ModifyArchive::commit_changes"
+    )]
     pub fn commit_changes(self) -> Result<()> {
         self.state.commit_changes()
     }
