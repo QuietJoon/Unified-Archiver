@@ -83,6 +83,44 @@ impl ModificationOptions {
         }
     }
 
+    /// Whether metadata is preserved on retained entries.
+    pub fn preserve_metadata(&self) -> bool {
+        self.preserve_metadata
+    }
+
+    /// Whether the original archive is backed up before the rewrite.
+    pub fn create_backup(&self) -> bool {
+        self.create_backup
+    }
+
+    /// The suffix appended to the source path to name the backup.
+    pub fn backup_suffix(&self) -> &str {
+        &self.backup_suffix
+    }
+
+    /// The compression override for the recreated archive, if any.
+    pub fn compression_ref(&self) -> Option<&crate::options::CompressionOptions> {
+        self.compression.as_ref()
+    }
+
+    /// Set the compression override for the recreated archive.
+    ///
+    /// `None` restores the format defaults. This is the only field with
+    /// no setter before OI-0076-005's demotion, so it is the one the
+    /// demotion would otherwise have made unreachable.
+    ///
+    /// The override's `format` must agree with the archive's detected
+    /// format; `commit_changes` rejects a disagreement rather than
+    /// silently substituting either side (R0071-0002). That check stays
+    /// where it is — it needs the archive, which this type does not have.
+    pub fn with_compression(
+        mut self,
+        compression: Option<crate::options::CompressionOptions>,
+    ) -> Self {
+        self.compression = compression;
+        self
+    }
+
     /// Enable backup creation with specified suffix.
     ///
     /// `suffix` must be a sibling-file suffix (e.g. `.bak`, `.orig`).

@@ -65,6 +65,49 @@ pub struct FileAttributes {
     pub archive_specific: Option<String>,
 }
 
+impl FileAttributes {
+    /// Windows file attributes (`FILE_ATTRIBUTE_*`), if the backend
+    /// recorded any.
+    pub fn windows(&self) -> Option<u32> {
+        self.windows
+    }
+
+    /// Unix extended attributes as name/value pairs.
+    ///
+    /// Never populated by any backend today; see the field.
+    pub fn unix_xattr(&self) -> Option<&[(String, Vec<u8>)]> {
+        self.unix_xattr.as_deref()
+    }
+
+    /// The format-dependent attribute string, if the backend records one.
+    pub fn archive_specific(&self) -> Option<&str> {
+        self.archive_specific.as_deref()
+    }
+
+    /// Set the Windows attribute word.
+    ///
+    /// The setters exist so that [`ArchiveEntryBuilder::attributes`] stays
+    /// usable once the fields are demoted (OI-0076-005) — this is an
+    /// output type in every backend path, but it is an *input* on the one
+    /// public path that accepts it.
+    pub fn with_windows(mut self, windows: u32) -> Self {
+        self.windows = Some(windows);
+        self
+    }
+
+    /// Set the Unix extended attributes.
+    pub fn with_unix_xattr(mut self, xattr: Vec<(String, Vec<u8>)>) -> Self {
+        self.unix_xattr = Some(xattr);
+        self
+    }
+
+    /// Set the format-dependent attribute string.
+    pub fn with_archive_specific(mut self, value: impl Into<String>) -> Self {
+        self.archive_specific = Some(value.into());
+        self
+    }
+}
+
 /// Metadata for a single file or directory within an archive
 ///
 /// This structure provides consistent metadata across all archive formats.

@@ -1141,6 +1141,43 @@ impl<T> ResultWithWarnings<T> {
     pub fn add_warning(&mut self, warning: ArchiveWarning) {
         self.warnings.push(warning);
     }
+
+    /// Borrow the operation's result.
+    pub fn value(&self) -> &T {
+        &self.value
+    }
+
+    /// The warnings emitted during the operation.
+    pub fn warnings(&self) -> &[ArchiveWarning] {
+        &self.warnings
+    }
+
+    /// Whether any warning was emitted.
+    ///
+    /// The common shape at a call site is "succeeded, but check whether
+    /// anything was skipped", and `!r.warnings().is_empty()` reads worse
+    /// than it needs to.
+    pub fn has_warnings(&self) -> bool {
+        !self.warnings.is_empty()
+    }
+
+    /// Take the result, discarding the warnings.
+    ///
+    /// Named `into_value` rather than `unwrap` on purpose: nothing here
+    /// can fail, and the warnings are being *dropped*, which is a choice
+    /// the call site should be seen to make.
+    pub fn into_value(self) -> T {
+        self.value
+    }
+
+    /// Take both halves.
+    ///
+    /// The replacement for the destructuring that `#[non_exhaustive]`
+    /// already blocked outside this crate and that the field demotion
+    /// blocks inside it.
+    pub fn into_parts(self) -> (T, Vec<ArchiveWarning>) {
+        (self.value, self.warnings)
+    }
 }
 
 pub type Result<T> = std::result::Result<T, ArchiveError>;

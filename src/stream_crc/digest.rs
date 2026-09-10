@@ -70,6 +70,36 @@ impl StreamChecksum {
         }
     }
 
+    /// The raw `crc32` field, whatever [`Self::check_type`] says.
+    ///
+    /// Prefer [`Self::crc32_value`], which gates on the check type. This
+    /// accessor exists so the field demotion of OI-0076-005 takes nothing
+    /// away: a caller diagnosing a contradictory trailer needs to see the
+    /// raw value precisely *because* it disagrees with `check_type`.
+    pub fn crc32_raw(&self) -> Option<u32> {
+        self.crc32
+    }
+
+    /// The raw `crc64` field, whatever [`Self::check_type`] says.
+    ///
+    /// See [`Self::crc32_raw`]; prefer [`Self::crc64_value`].
+    pub fn crc64_raw(&self) -> Option<u64> {
+        self.crc64
+    }
+
+    /// Uncompressed size recorded in the stream metadata, if any.
+    ///
+    /// Read the field's own documentation before using it for gzip: the
+    /// trailer records `ISIZE`, the size modulo 2^32.
+    pub fn uncompressed_size(&self) -> Option<u64> {
+        self.uncompressed_size
+    }
+
+    /// Which checksum the stream trailer carries.
+    pub fn check_type(&self) -> CheckType {
+        self.check_type
+    }
+
     /// Return the CRC64 value only when [`Self::check_type`] is
     /// [`CheckType::Crc64`].
     pub fn crc64_value(&self) -> Option<u64> {

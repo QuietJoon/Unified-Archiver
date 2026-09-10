@@ -60,6 +60,36 @@ pub struct ValidationReport {
     pub failed: Vec<String>,
 }
 
+impl ValidationReport {
+    /// Entries inspected, including directories and skipped entries.
+    pub fn total_entries(&self) -> usize {
+        self.total_entries
+    }
+
+    /// Regular file entries considered for validation.
+    pub fn total_files(&self) -> usize {
+        self.total_files
+    }
+
+    /// Regular file entries that validated successfully.
+    pub fn validated(&self) -> usize {
+        self.validated
+    }
+
+    /// Paths of the regular file entries that failed validation.
+    pub fn failed(&self) -> &[String] {
+        &self.failed
+    }
+
+    /// Whether every file entry considered was validated.
+    ///
+    /// Equivalent to `failed().is_empty()`, and named because that is the
+    /// question nearly every call site is actually asking.
+    pub fn is_clean(&self) -> bool {
+        self.failed.is_empty()
+    }
+}
+
 /// The uncompressed byte total returned beside a content-multiset digest,
 /// carrying how much of the listing it actually covers (OI-0001-007).
 ///
