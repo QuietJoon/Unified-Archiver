@@ -1,4 +1,5 @@
 use super::*;
+use crate::Archive;
 use crate::test_utils::fixture;
 
 // ── ensure_destination tests ──

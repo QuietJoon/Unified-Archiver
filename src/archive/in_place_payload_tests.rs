@@ -14,7 +14,7 @@
 /// denominator of the compression-ratio (zip-bomb) gate, and counting
 /// stub bytes in it would dilute the ratio by the size of the stub and
 /// quietly loosen the gate (R0069-0006).
-use super::{Archive, PayloadAccess};
+use super::{Archive, ArchiveState, PayloadAccess};
 use crate::test_utils::fixture;
 use std::io::Write;
 
@@ -40,6 +40,7 @@ fn in_place_ratio_denominator_excludes_the_stub() {
     assert_eq!(archive.payload_access(), PayloadAccess::InPlace);
     assert_eq!(
         archive
+            .state()
             .payload_size_for_ratio(crate::error::ops::EXTRACT_ALL)
             .unwrap(),
         zip_bytes.len() as u64,
@@ -65,6 +66,7 @@ fn staged_ratio_denominator_is_the_staged_payload() {
     assert_eq!(archive.payload_access(), PayloadAccess::Staged);
     assert_eq!(
         archive
+            .state()
             .payload_size_for_ratio(crate::error::ops::EXTRACT_ALL)
             .unwrap(),
         zip_bytes.len() as u64,
@@ -101,7 +103,7 @@ fn in_place_open_still_refuses_a_post_detection_inode_swap() {
     std::fs::rename(&replacement, &path).unwrap();
 
     // `Archive` is not `Debug`, so match instead of `expect_err`.
-    let err = match Archive::open_at_offset_with_format_hint_and_progress(
+    let err = match ArchiveState::open_at_offset_with_format_hint_and_progress(
         &path,
         offset,
         DEFAULT_SFX_PAYLOAD_CAP,
@@ -132,12 +134,15 @@ fn reopen_source_follows_the_payload_path() {
 
     let (in_place_path, offset) = build_sfx(dir.path(), "installer.sh", &zip_bytes);
     let in_place = Archive::open_at_offset(&in_place_path, offset).expect("in-place open");
-    assert_eq!(in_place.source_path_for_reopen(), in_place_path.as_path());
+    assert_eq!(
+        in_place.state().source_path_for_reopen(),
+        in_place_path.as_path()
+    );
 
     let (staged_path, offset) = build_sfx(dir.path(), "payload.bin", &zip_bytes);
     let staged = Archive::open_at_offset(&staged_path, offset).expect("staged open");
     assert_ne!(
-        staged.source_path_for_reopen(),
+        staged.state().source_path_for_reopen(),
         staged_path.as_path(),
         "a staged handle must reopen the tempfile, not the outer file",
     );

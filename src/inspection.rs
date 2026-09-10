@@ -7,7 +7,7 @@
     not(any(feature = "create", feature = "modify")),
     allow(unused_imports)
 )]
-use crate::archive::{Archive, ArchiveBackend, WriteArchiveBackend};
+use crate::archive::{ArchiveBackend, ArchiveState, WriteArchiveBackend};
 use crate::entry::{ArchiveEntry, EntryType};
 use crate::error::ops;
 use crate::error::{ArchiveError, ArchiveWarning, Result};
@@ -224,48 +224,19 @@ impl std::fmt::Display for SizedContentTotal {
     }
 }
 
-impl Archive {
-    /// List all files in the archive
-    ///
-    /// Returns cached `&[ArchiveEntry]` (zero-cost repeated access).
-    /// - First call: reads from backend, caches in `OnceCell`
-    /// - Subsequent calls: returns cached slice (O(1), no allocation)
-    pub fn list_files(&self) -> Result<&[ArchiveEntry]> {
+impl ArchiveState {
+    pub(crate) fn list_files(&self) -> Result<&[ArchiveEntry]> {
         self.entry_cache
             .get_or_try_init(|| self.list_entries(ops::LIST_FILES))
             .map(|v| v.as_slice())
     }
 
-    /// List files for limit checking (metadata only, no CRC32 computation)
-    ///
-    /// Same contract as [`list_files`](Self::list_files) but without the
-    /// facade `OnceCell` caching step — used by callers that want a
-    /// listing without populating the facade cache. The backend-level
-    /// cache (AD 0065) still serves the walk; one `Vec` clone pays for
-    /// the owned-return contract.
-    pub fn list_files_for_limits(&self) -> Result<Vec<ArchiveEntry>> {
+    pub(crate) fn list_files_for_limits(&self) -> Result<Vec<ArchiveEntry>> {
         self.list_entries(ops::LIST_FILES_FOR_LIMITS)
             .map(|arc| (*arc).clone())
     }
 
-    /// Get count of entries in archive.
-    ///
-    /// **Mode-dependent semantics.** The meaning of the
-    /// returned count differs by archive mode:
-    ///
-    /// - **Read / Modify mode** — returns the number of entries listed
-    ///   in the archive's central directory / TOC. This is the number
-    ///   of entries [`Archive::list_files`] would surface.
-    /// - **Write mode** — returns the number of entries the writer has
-    ///   already emitted (i.e. successful `add_*` calls). This is the
-    ///   *write-progress* count, not the eventual entry count of the
-    ///   completed archive — additional entries may still be added
-    ///   before [`Archive::finish`].
-    ///
-    /// Callers that care about the difference should branch on
-    /// [`Archive::mode`](crate::Archive) (read mode is the default
-    /// after [`Archive::open`]).
-    pub fn entry_count(&self) -> Result<usize> {
+    pub(crate) fn entry_count(&self) -> Result<usize> {
         use crate::archive::ArchiveMode;
         if self.mode == ArchiveMode::Write {
             return match &self.backend {
@@ -293,31 +264,12 @@ impl Archive {
         self.list_files().map(|entries| entries.len())
     }
 
-    /// Find a specific entry by path.
-    ///
-    /// **First-match-only contract.** Archives may
-    /// legitimately contain duplicate paths (ZIP/7z central
-    /// directories permit this); this helper returns the *first*
-    /// match in `list_files()` order. Callers that need
-    /// duplicate-aware lookup should use [`find_entries`](Self::find_entries)
-    /// or `extract_by_ids`, which keys on
-    /// [`ArchiveEntry::id`] instead.
-    ///
-    /// Performs O(n) linear search through all entries.
-    pub fn find_entry(&self, path: &str) -> Result<Option<ArchiveEntry>> {
+    pub(crate) fn find_entry(&self, path: &str) -> Result<Option<ArchiveEntry>> {
         let entries = self.list_files()?;
         Ok(entries.iter().find(|entry| entry.path == path).cloned())
     }
 
-    /// Find every entry whose path matches `path`.
-    ///
-    /// Returns *all* entries with the given path in `list_files()`
-    /// order. Most archives have unique paths and this returns a
-    /// single-element vector, but ZIP/7z central directories can
-    /// legitimately contain duplicate paths (e.g. an archive that
-    /// shadows an older entry with a newer one); callers that need
-    /// every match should use this instead of [`find_entry`](Self::find_entry).
-    pub fn find_entries(&self, path: &str) -> Result<Vec<ArchiveEntry>> {
+    pub(crate) fn find_entries(&self, path: &str) -> Result<Vec<ArchiveEntry>> {
         let entries = self.list_files()?;
         Ok(entries
             .iter()
@@ -326,36 +278,8 @@ impl Archive {
             .collect())
     }
 
-    /// Validate integrity of all entries by verifying checksums
-    ///
-    /// This method performs actual integrity verification by:
-    /// - RAR/RAR5: Using UnRAR's test mode (RAR_TEST) - no disk extraction
-    /// - ZIP: Extracting to memory and verifying CRC32
-    /// - 7z: Extracting to memory with built-in CRC32 verification
-    /// - TAR/etc: Extracting to memory and verifying checksums
-    ///
-    /// Returns a report with the number of files validated and list of failures.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open("data.rar")?;
-    /// let report = archive.validate_integrity()?;
-    ///
-    /// if report.failed().is_empty() {
-    ///     println!("✓ All {} files validated successfully", report.validated());
-    /// } else {
-    ///     println!("✗ {} files failed validation:", report.failed().len());
-    ///     for path in report.failed() {
-    ///         println!("  - {}", path);
-    ///     }
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
     #[cfg(feature = "integrity")]
-    pub fn validate_integrity(&self) -> Result<ValidationReport> {
+    pub(crate) fn validate_integrity(&self) -> Result<ValidationReport> {
         let entries = self.list_files()?;
         let total_entries = entries.len();
 
@@ -394,59 +318,8 @@ impl Archive {
         })
     }
 
-    /// Cheap archive-level CRC32 summary built from the listing's
-    /// CRC32 metadata only.
-    ///
-    /// Computes the wrapping arithmetic sum of every entry's
-    /// **already-stored** CRC32 — the same value 7-Zip displays as the
-    /// "archive CRC". Entries whose listing has no CRC32 (libarchive
-    /// formats: TAR, TAR.GZ, TAR.BZ2, TAR.XZ, ISO; standalone Gzip /
-    /// Bzip2 / Xz) contribute nothing to the sum.
-    ///
-    /// # Format independence (R0072-0011)
-    ///
-    /// This method is **format-independent only when every entry of
-    /// every archive being compared exposes a CRC32 in its listing**.
-    /// RAR always does. ZIP and 7z do for the ordinary case but not
-    /// unconditionally: an AE-2 AES ZIP entry stores the specification's
-    /// placeholder rather than a checksum and lists `None` (DCR-012), and
-    /// 7z's kCRC digest is optional, so an entry written without it lists
-    /// `None` too. A ZIP and a TAR.GZ holding the same files never agree —
-    /// TAR.GZ has no per-entry CRC32 metadata at all.
-    ///
-    /// For a true content-identity hash that handles CRC-less formats
-    /// uniformly, use [`Archive::calculate_manifest_digest`], which
-    /// streams each entry's payload through a CRC32 hasher when the
-    /// listing does not carry one (AD 0047 / `docs/STREAM_CRC32.md`).
-    ///
-    /// # A zero result is ambiguous
-    ///
-    /// A returned `0` can mean any of three distinct states, and this
-    /// method cannot tell them apart:
-    ///
-    /// - the archive is empty;
-    /// - no entry exposes a CRC32 in its listing (every CRC-less format
-    ///   named above), so nothing contributed to the sum;
-    /// - the summed CRC32s genuinely wrap to `0` — a valid CRC32 value
-    ///   and a valid sum (AD 0012), not a sentinel.
-    ///
-    /// Treat the result as a cheap fingerprint, not a presence check. To
-    /// distinguish "no checksummable content" from a real zero sum, use
-    /// [`Archive::calculate_manifest_digest`], which streams payloads for
-    /// CRC-less entries and never conflates the empty and zero cases.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open("file.zip")?;
-    /// let crc = archive.calculate_archive_crc()?;
-    /// println!("Archive CRC: {:08X}", crc);
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
     #[cfg(feature = "integrity")]
-    pub fn calculate_archive_crc(&self) -> Result<u32> {
+    pub(crate) fn calculate_archive_crc(&self) -> Result<u32> {
         let entries = self.list_files()?;
 
         let mut sum: u32 = 0;
@@ -723,276 +596,15 @@ impl Archive {
         }
     }
 
-    /// Calculate the manifest digest for archive identity
-    ///
-    /// Computes a CRC32-based digest from sorted per-entry CRC32 values.
-    /// This is deterministic: same entries (regardless of order in archive)
-    /// produce the same digest — unconditionally, duplicate-path archives
-    /// included (DCR-012). See
-    /// [`Self::calculate_content_multiset_digest_and_size`] for how
-    /// CRC-less formats materialise the per-entry CRC32.
-    ///
-    /// Used by AdvancedDeduplicator for content-identity matching — two archives
-    /// with identical file contents produce the same manifest_digest even if
-    /// compressed differently or stored in different archive formats.
-    ///
-    /// Unlike [`Self::calculate_archive_crc`] (wrapping sum — less collision-resistant),
-    /// this method sorts individual CRC32 hex representations and hashes the
-    /// joined string, preserving per-entry identity.
-    ///
-    /// Returns empty string if the archive contains no file entries.
-    ///
-    /// **Naming note.** The historical name "manifest"
-    /// suggests the digest covers paths and metadata — it does not.
-    /// The digest is a *content multiset* hash: archives with the same
-    /// per-entry CRC32 set produce the same digest regardless of
-    /// filenames, directory layout, modification times, or
-    /// permissions. New callers should prefer
-    /// [`Self::calculate_content_multiset_digest_and_size`], which
-    /// names the contract correctly and computes the total size in
-    /// one pass. This shim is kept for source-compat.
-    ///
-    /// # Algorithm
-    ///
-    /// 1. For each file entry, resolve a CRC32:
-    ///    - Use `entry.crc32()` when the listing carries one (most ZIP, 7z
-    ///      and RAR5 entries).
-    ///    - Otherwise — the TAR family and ISO always, plus AE-2 AES ZIP
-    ///      entries and 7z entries lacking the optional kCRC digest —
-    ///      stream the entry through a CRC32 hasher so the digest remains
-    ///      a content-identity hash.
-    /// 2. Convert each CRC32 to 8-char hex — one element per file entry,
-    ///    so repeated contents appear as repeated elements
-    /// 3. Sort lexicographically
-    /// 4. Join with ","
-    /// 5. CRC32-hash the joined string
-    /// 6. Return as 8-char lowercase hex
-    ///
-    /// # Password required for AE-2 AES ZIP entries
-    ///
-    /// Inherited from
-    /// [`Self::calculate_content_multiset_digest_and_size`]: AE-2 entries
-    /// list no CRC32 (DCR-012), so their payloads are decrypted and read,
-    /// and a handle opened without a password errors instead of returning
-    /// a digest. See that method for the full note, including the
-    /// still-mislabelled error variant (ticgit `9bdf2c`).
-    ///
-    /// # Performance
-    ///
-    /// On CRC-less formats (TAR, TAR+gz/bz2/xz, ISO) each file entry is
-    /// decompressed to compute its CRC32. Since OI-0001-009 (ticgit
-    /// `82bf8fd4`) the libarchive backend resolves them in a single
-    /// traversal instead of re-opening the archive per entry, so a
-    /// compressed TAR is decompressed once rather than once per member —
-    /// still use [`Self::calculate_archive_crc`] when a cheaper summary
-    /// suffices, since every payload is read either way.
-    ///
-    /// # Truncated entries (R6 / DCR-011)
-    ///
-    /// Inherited from
-    /// [`Self::calculate_content_multiset_digest_and_size`]: a CRC-less
-    /// entry whose payload does not match its declared size returns
-    /// [`ArchiveError::Corruption`]
-    /// rather than a digest computed over the short payload.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open("file.zip")?;
-    /// let digest = archive.calculate_manifest_digest()?;
-    /// if !digest.is_empty() {
-    ///     println!("Manifest digest: {}", digest);
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
     #[cfg(feature = "integrity")]
-    pub fn calculate_manifest_digest(&self) -> Result<String> {
+    pub(crate) fn calculate_manifest_digest(&self) -> Result<String> {
         let (digest, _) = self.calculate_content_multiset_digest_and_size()?;
         Ok(digest)
     }
 
     #[cfg(feature = "integrity")]
-    /// Calculate content-multiset digest and total uncompressed file size in
-    /// a single pass over the entry list (R0070-0089).
-    ///
-    /// The previous `calculate_manifest_summary` implementation called
-    /// `calculate_manifest_digest` separately, which re-walked the
-    /// listing and re-computed CRC32 for every entry on CRC-less
-    /// formats. Folding the two passes into one halves the cost on
-    /// TAR/ISO-like backends where CRC32 is materialised by streaming
-    /// the entry payload.
-    ///
-    /// `digest` represents content identity, not archive layout —
-    /// archives with the same files but different names / directory
-    /// structures produce identical digests, with no remaining
-    /// exception (DCR-012). The naming
-    /// "manifest digest" is misleading because no path data
-    /// participates; the new helper name (`content_multiset_digest`)
-    /// makes that explicit (R0070-0088). The legacy
-    /// `calculate_manifest_digest` / `calculate_manifest_summary`
-    /// methods are kept as thin shims for source-compat.
-    ///
-    /// # What the digest is a function of
-    ///
-    /// The sorted multiset of per-file-entry CRC32 values, and nothing
-    /// else. Not paths, not directory layout, not entry order, not
-    /// timestamps or permissions, not the compression method, and not
-    /// which entries happen to share a name. Non-file entries
-    /// (directories, symlinks, hard links) do not participate at all;
-    /// an archive with no file entries returns the empty string.
-    /// Collision resistance is CRC32-grade — the final fold is 32 bits
-    /// wide, so this is an identity hint, not a cryptographic identity
-    /// (AD-0047 amendment (a)).
-    ///
-    /// The digest is defined over the archive's **listing** multiset,
-    /// not over what an extraction would materialise on disk. A
-    /// shadowed duplicate contributes an element even though unpacking
-    /// materialises only the surviving occurrence, and `total_size`
-    /// likewise sums every occurrence. A caller who needs "the same
-    /// files in the same places", or "the same files after extraction",
-    /// must not use this method: it does not answer those questions and
-    /// never did.
-    ///
-    /// # Duplicate entry paths
-    ///
-    /// Archives may legitimately repeat a path (TAR append/update
-    /// semantics; ZIP/7z central directories permit shadowed entries).
-    /// Each occurrence contributes one ordinary element — no occurrence
-    /// ordinal, no positional suffix, nothing derived from the path. Two
-    /// archives holding the same multiset of file contents therefore
-    /// digest identically whether the duplicates share one path or
-    /// occupy distinct paths (DCR-012 / OI-0001-008).
-    ///
-    /// Multiplicity is still significant: `n` copies of one payload
-    /// contribute `n` elements, so a listing of `a.txt` alone and a
-    /// listing of `a.txt` + `b.txt` with identical contents do *not*
-    /// collide.
-    ///
-    /// On CRC-less formats (TAR family, ISO) the per-entry CRC32 is
-    /// resolved by streaming each entry *by its stable listing id*
-    /// (ti-2a6e3153), so every occurrence hashes its own payload and two
-    /// duplicate-path archives that differ only in a shadowed payload
-    /// digest differently. With the ordinal gone that id-keyed
-    /// resolution is the only thing standing between those two archives:
-    /// nothing in the *encoding* distinguishes them any more. Reverting
-    /// the resolver to a by-path walk would produce a silent false
-    /// positive.
-    ///
-    /// # Encoding change in 0.4.0 (DCR-012)
-    ///
-    /// Duplicate-path archives previously carried a zero-based per-path
-    /// occurrence ordinal in the digest input (`<crc32-hex>#<ordinal>`,
-    /// R0079-0028); their digests changed value once when it was
-    /// removed. Unique-path archives are unaffected — ordinal 0 already
-    /// emitted the bare hex, so their digests are byte-identical. The
-    /// ordinal was a compensating control over the by-path CRC-less
-    /// resolver that ticgit `2a6e3153` replaced; once resolution became
-    /// id-keyed the ordinal encoded archive layout and nothing else,
-    /// contradicting this method's own contract.
-    ///
-    /// The bump is a *minor* one despite no signature changing: a
-    /// public-API diff against 0.3.1 shows no added, removed or altered
-    /// `pub` item. What changed is the value this method returns, which
-    /// callers compare against stored results, so code that still
-    /// compiles no longer still agrees.
-    ///
-    /// # Password required for AE-2 AES ZIP entries
-    ///
-    /// **Behaviour change (DCR-012).** An AE-2 AES entry stores the
-    /// specification's placeholder 0 in its CRC32 field rather than a
-    /// checksum, so the listing reports `crc32: None` and this method
-    /// resolves the value by decrypting and reading the payload. That
-    /// needs the password.
-    ///
-    /// Consequently, on an archive holding AE-2 entries this method — and
-    /// [`Self::calculate_manifest_digest`] and
-    /// [`Self::calculate_manifest_summary`], which delegate to it —
-    /// **requires a handle opened with
-    /// [`Archive::open_encrypted`](crate::Archive::open_encrypted)**.
-    /// Called on a password-less handle it returns an error instead of the
-    /// `Ok` it previously produced. It previously produced that `Ok` by
-    /// folding the placeholder 0 into the digest for every AE-2 entry,
-    /// which made two AES ZIPs with entirely different contents collide —
-    /// so the old success was wrong, not merely cheaper.
-    ///
-    /// Which error is raised is not yet what it should be: the ZIP
-    /// no-password read path classifies the failure as
-    /// [`ArchiveError::Format`] carrying a "Password required to decrypt
-    /// file" message rather than [`ArchiveError::Password`]. That
-    /// mislabel predates this change and is tracked as ticgit `9bdf2c`;
-    /// do not pattern-match on `Format` to detect a missing password.
-    ///
-    /// Plaintext, ZipCrypto and AE-1 entries are unaffected — their
-    /// listings carry a real CRC32 and never stream here.
-    ///
-    /// # Performance
-    ///
-    /// Entries that carry a per-entry CRC32 in their metadata cost one
-    /// listing walk and no payload reads at all. That is every RAR5 file
-    /// entry, every ZIP entry except the AE-2 AES case below, and every 7z
-    /// entry that was written with the format's *optional* kCRC digest.
-    ///
-    /// On CRC-less formats (TAR family, ISO) every file entry's payload is
-    /// decoded to materialise its CRC32. Since OI-0001-009 (ticgit
-    /// `82bf8fd4`) the libarchive backend resolves all of them in a
-    /// **single traversal** rather than re-opening the archive once per
-    /// entry, so the cost is linear in the archive's bytes: a compressed
-    /// TAR is decompressed once, not once per member. Prefer
-    /// [`Self::calculate_archive_crc`] when a cheap summary suffices —
-    /// this call still reads every payload, and still reports no progress.
-    ///
-    /// Two cases make a nominally CRC-carrying format pay payload cost.
-    /// An AE-2 AES ZIP entry has no checksum to read, so each is decrypted
-    /// and read in full (and, per the section above, a password is
-    /// required); a 7z entry written without the optional kCRC digest is
-    /// read in full for the same reason. Neither is resolved by a
-    /// sequential walk — ZIP seeks into the indexed central directory, and
-    /// sevenz-rust2 seeks by index into the TOC it materialized on open.
-    ///
-    /// # Truncated entries (R6 / DCR-011)
-    ///
-    /// On CRC-less formats the payload stream used to resolve a per-entry
-    /// CRC32 is held to the listing's declared size **exactly**. An entry
-    /// whose payload ends before its declaration — the shape a truncated
-    /// TAR/CPIO/ISO member takes, where no per-entry checksum exists to
-    /// catch it — now returns
-    /// [`ArchiveError::Corruption`]
-    /// naming that entry, instead of digesting the short payload and
-    /// reporting success. Over-production past the declaration returns the
-    /// same error. The digest surface is therefore a truncation detector on
-    /// the TAR family and ISO, not only a content hash.
-    ///
-    /// Entries whose listing carries no size (raw gzip/bzip2/xz single-file
-    /// readers) get no invented declaration: they keep a ceiling-only bound
-    /// at the crate-default per-file limit, and an early end of stream stays
-    /// an ordinary EOF. An entry whose listing *does* carry a CRC32 never
-    /// streams here at all — which is most ZIP, 7z and RAR5 entries, but
-    /// not the AE-2 AES ZIP or kCRC-less 7z exceptions named above.
-    ///
-    /// # The size term is typed, and may be incomplete (OI-0001-007)
-    ///
-    /// **Breaking change in 0.5.0.** The second element was a bare `u64`
-    /// and is now a [`SizedContentTotal`]. It always was a partial sum —
-    /// an entry whose listing declares no size contributed nothing, and
-    /// the `u64` had no way to say so. The two populations that hit this
-    /// are named in the section above: raw single-file `.gz`/`.bz2`/`.xz`
-    /// members, and libarchive entries with an unset size field
-    /// (R0001-0014). An all-`.gz` handle therefore returned a confident
-    /// `0`.
-    ///
-    /// Migration is mechanical and the compiler finds every site:
-    /// `total.sized_bytes()` restores the old number exactly, and
-    /// `total.exact()` is the one to reach for when the caller was
-    /// treating it as the archive's true size. See
-    /// [`SizedContentTotal`] for why this is a struct rather than an
-    /// `Option<u64>` (which would discard the partial sum) or a tuple.
-    ///
-    /// The digest is unaffected: unsized entries are hashed like any
-    /// other, so an incomplete total sits beside a complete digest.
     #[cfg(feature = "integrity")]
-    pub fn calculate_content_multiset_digest_and_size(
+    pub(crate) fn calculate_content_multiset_digest_and_size(
         &self,
     ) -> Result<(String, SizedContentTotal)> {
         let entries = self.list_files()?;
@@ -1012,98 +624,11 @@ impl Archive {
     }
 
     #[cfg(feature = "integrity")]
-    /// Calculate content-multiset digest and total uncompressed file size.
-    ///
-    /// Thin shim over [`Self::calculate_content_multiset_digest_and_size`]
-    /// kept for source-compat. New callers should prefer the typed
-    /// helper directly (R0070-0088 / R0070-0089).
-    ///
-    /// # Why this shim moved with the primary (OI-0001-007)
-    ///
-    /// The shim exists for source-compat, so keeping its historical
-    /// `(String, u64)` shape was the obvious call and is the wrong one.
-    /// The only `u64` it could return is `SizedContentTotal::sized_bytes`
-    /// — the partial sum — which means source-compat here would preserve
-    /// a number that is silently short on raw `.gz`/`.bz2`/`.xz` handles
-    /// and on libarchive entries with an unset size field, in a method
-    /// whose own name promises a *summary*. Compatibility that keeps code
-    /// compiling while it keeps producing the wrong figure is worse than
-    /// the compile error: the error is found once, the figure is found by
-    /// a user. So the shim returns [`SizedContentTotal`] too, and the
-    /// 0.5.0 breaking window pays for it. Callers that genuinely want the
-    /// old number say `.sized_bytes()` and have said so on purpose.
-    ///
-    /// # Performance
-    ///
-    /// Inherited from the underlying helper, and the reason this is not a
-    /// metadata-only call: on formats without per-entry CRC32 in their
-    /// metadata every payload is decompressed to compute one. Since
-    /// OI-0001-009 the libarchive backend resolves all of them in a single
-    /// traversal, so a compressed TAR is decompressed once rather than once
-    /// per member — linear in the archive's bytes, not quadratic in its
-    /// entry count. It is still a full read. When a cheap summary is all
-    /// that is wanted, [`Self::calculate_archive_crc`] reads listing
-    /// metadata only. See
-    /// [`Self::calculate_content_multiset_digest_and_size`] for the full
-    /// note.
-    ///
-    /// # Password required for AE-2 AES ZIP entries
-    ///
-    /// Inherited from the underlying helper: AE-2 entries list no CRC32
-    /// (DCR-012), so their payloads are decrypted and read, and a handle
-    /// opened without a password errors instead of returning a summary.
-    /// See [`Self::calculate_content_multiset_digest_and_size`] for the
-    /// full note.
-    ///
-    /// # Truncated entries (R6 / DCR-011)
-    ///
-    /// Inherited from the underlying helper: a CRC-less entry whose payload
-    /// does not match its declared size returns
-    /// [`ArchiveError::Corruption`]
-    /// instead of a summary computed over the short payload.
-    pub fn calculate_manifest_summary(&self) -> Result<(String, SizedContentTotal)> {
+    pub(crate) fn calculate_manifest_summary(&self) -> Result<(String, SizedContentTotal)> {
         self.calculate_content_multiset_digest_and_size()
     }
 
-    /// Detect if this archive is part of a multi-part archive set (FR-019)
-    ///
-    /// Multi-part archives split data across multiple files. End-to-end
-    /// split-volume support currently covers RAR/RAR5 archives only.
-    /// ZIP split-volume names may be discovered heuristically, but ZIP split
-    /// extraction is not supported end-to-end. 7z numeric split volumes are
-    /// not supported.
-    ///
-    /// Recognized naming schemes: ZIP split sets (`x.zip` + `x.zNN`),
-    /// new-style RAR volumes (`x.partN.rar`), old-style RAR volumes
-    /// (`x.rar` + `x.rNN`, rolling into `x.sNN` after `.r99`;
-    /// R0079-0029), and pure numeric suffixes (`x.001`, `x.002`, ...).
-    /// Sibling volumes are matched by file name only — their contents
-    /// are never opened.
-    ///
-    /// Name classification, grouping and volume order are delegated to
-    /// [`crate::format::multipart`], and the set is *anchored* on the
-    /// member that was opened. Every member of one set therefore reports
-    /// the same list: opening `x.rar`, `x.r00` or `x.r01` of an old-style
-    /// set all return the whole series (OI-0001-006), and a directory
-    /// holding a second, larger set cannot capture this handle.
-    ///
-    /// Returns `(is_multipart, part_files)` where:
-    /// - `is_multipart`: true if this archive is part of a multi-part set
-    /// - `part_files`: list of all detected part files in the set (sorted)
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open("backup.part1.rar")?;
-    /// let (is_multipart, parts) = archive.detect_multipart()?;
-    /// if is_multipart {
-    ///     println!("Found {} parts: {:?}", parts.len(), parts);
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    pub fn detect_multipart(&self) -> Result<(bool, Vec<PathBuf>)> {
+    pub(crate) fn detect_multipart(&self) -> Result<(bool, Vec<PathBuf>)> {
         // Adapt the typed report to the legacy tuple. An `Unvolumed` report
         // is not a set, so it returns the same single-element shape as the
         // non-multipart gate rather than the report's `paths`, which are
@@ -1118,40 +643,7 @@ impl Archive {
         Ok((parts.len() > 1, parts))
     }
 
-    /// The typed volume-set report for this archive: which files form its
-    /// set, in what order, and **what is wrong with it**.
-    ///
-    /// This is the answer [`Self::detect_multipart`] and
-    /// [`Self::multipart_layout`] cannot give. Both reduce the set to a list
-    /// of paths, which can say "these three files" but not "and a fourth is
-    /// missing between them". A hole, a duplicated volume number and a
-    /// foreign sibling all arrive here as [`crate::format::multipart::VolumeSetDefect`]s; through the
-    /// other two they arrive as a shorter list, or as no signal at all.
-    ///
-    /// Nothing is recomputed to provide this. The parser already produced a
-    /// report on every `detect_multipart` call and the tuple simply discarded
-    /// it — which is why this is an additive method rather than a change to
-    /// either existing shape. [`MultipartLayout`] is deliberately left alone:
-    /// widening it would be a breaking change to a type callers match on, and
-    /// a caller who does not care about defects should not have to.
-    ///
-    /// # Errors
-    ///
-    /// Write-mode handles are refused: multipart discovery would walk the
-    /// destination directory for siblings of an archive still being written
-    /// and report filesystem noise as a set. An unreadable parent directory
-    /// surfaces as [`ArchiveError::Io`] rather than as "not multipart", so a
-    /// permission problem is distinguishable from an honest single-volume
-    /// answer.
-    ///
-    /// # Formats that cannot be multi-volume
-    ///
-    /// A format whose `supports_multipart()` is false reports
-    /// [`crate::format::multipart::VolumeSetReport::Unvolumed`] without scanning the directory at all.
-    /// That includes 7z numeric splits today: the parser understands
-    /// `VolumeScheme::Numeric`, but routing 7z through it is a capability
-    /// decision that has not been taken (R0080-0093).
-    pub fn volume_set_report(&self) -> Result<crate::format::multipart::VolumeSetReport> {
+    pub(crate) fn volume_set_report(&self) -> Result<crate::format::multipart::VolumeSetReport> {
         use crate::format::multipart::VolumeSetReport;
 
         let unvolumed = || VolumeSetReport::Unvolumed {
@@ -1249,37 +741,7 @@ impl Archive {
         Ok(parse_volume_set_for(&self.path, &candidates))
     }
 
-    /// Detect this archive's multipart layout, returning a typed
-    /// [`MultipartLayout`] (R0075-0083).
-    ///
-    /// Replaces the historical `(bool, Vec<PathBuf>)` shape from
-    /// [`Self::detect_multipart`]. Single-part archives surface as
-    /// [`MultipartLayout::Single { path }`](MultipartLayout::Single)
-    /// with `path` equal to the source archive; multipart archives
-    /// surface as [`MultipartLayout::Multi { parts }`](MultipartLayout::Multi)
-    /// with all detected volumes in volume order.
-    ///
-    /// New code should prefer this method. `detect_multipart` is kept
-    /// non-deprecated for v0.3 to avoid migration noise across
-    /// existing call sites; v0.4 will deprecate it formally.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use unified_archive::{Archive, MultipartLayout};
-    ///
-    /// let archive = Archive::open("backup.part1.rar")?;
-    /// match archive.multipart_layout()? {
-    ///     MultipartLayout::Single { path } => {
-    ///         println!("Single archive at {}", path.display());
-    ///     }
-    ///     MultipartLayout::Multi { parts } => {
-    ///         println!("Multipart set with {} volumes", parts.len());
-    ///     }
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    pub fn multipart_layout(&self) -> Result<MultipartLayout> {
+    pub(crate) fn multipart_layout(&self) -> Result<MultipartLayout> {
         let (is_multi, parts) = self.detect_multipart()?;
         if is_multi {
             Ok(MultipartLayout::Multi { parts })
@@ -1296,27 +758,7 @@ impl Archive {
         }
     }
 
-    /// Check for symlinks in archive and return warnings (FR-022)
-    ///
-    /// Scans entries for symlink and hard link types. All backends now classify
-    /// link entries: libarchive reads link types from archive metadata,
-    /// ZipReader uses `is_symlink()`, SevenZ inspects
-    /// `windows_attributes` (Unix mode + reparse point), and UnRAR uses `redir_type`
-    /// for symlinks, junctions, and hard links.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open("data.tar.gz")?;
-    /// let warnings = archive.check_symlinks()?;
-    /// for warning in &warnings {
-    ///     eprintln!("Warning: {}", warning);
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    pub fn check_symlinks(&self) -> Result<Vec<ArchiveWarning>> {
+    pub(crate) fn check_symlinks(&self) -> Result<Vec<ArchiveWarning>> {
         let entries = self.list_files()?;
         let mut warnings = Vec::new();
 

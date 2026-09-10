@@ -16,6 +16,10 @@ use crate::format::ArchiveFormat;
 #[cfg_attr(not(feature = "sfx"), allow(unused_imports))]
 use crate::security::{Cap, ExtractionLimits};
 use once_cell::sync::OnceCell;
+
+mod facade;
+
+pub use facade::Archive;
 use std::path::{Path, PathBuf};
 
 /// Access mode for archive
@@ -257,7 +261,7 @@ pub enum PayloadAccess {
 /// }
 /// # Ok::<(), unified_archive::ArchiveError>(())
 /// ```
-pub struct Archive {
+pub(crate) struct ArchiveState {
     /// Backend implementation
     pub(crate) backend: ArchiveBackend,
     /// Archive file path
@@ -355,7 +359,7 @@ pub struct Archive {
 // generic `assert_send` is reachable for monomorphization.
 const _: fn() = || {
     fn assert_send<T: Send>() {}
-    assert_send::<Archive>();
+    assert_send::<ArchiveState>();
 };
 
 // Archive is NOT Sync - it cannot be safely shared between threads via &Archive
@@ -514,7 +518,7 @@ fn stage_sfx_payload(
                     "staging the {payload_size}-byte SFX payload needs more free space than \
                      {} has available ({available} bytes); the payload can be read in place \
                      without staging for archive formats that support it — see \
-                     Archive::payload_access",
+                     ArchiveState::payload_access",
                     staging_dir.display()
                 ),
             ));
@@ -687,7 +691,7 @@ fn sfx_fallback_failure(
     )
 }
 
-impl Archive {
+impl ArchiveState {
     /// Shared-ownership listing threaded with a parse-time entry-count budget
     /// (OI-0080-003). Mirrors [`Self::list_files_shared_budgeted`] but bounds the first
     /// materialization: `budget = Some(n)` aborts the backend parse before
@@ -765,18 +769,7 @@ impl Archive {
         }
     }
 
-    /// Open an existing archive for reading.
-    ///
-    /// Detection is content-first: magic bytes win when present (a
-    /// RAR file renamed `.zip` opens as RAR), and the extension
-    /// promotes ambiguous bare-codec magic to its compound-tar
-    /// variant (`.tar.gz` ↔ Gzip → TarGzip). When no magic matches,
-    /// a narrow extension fallback covers `.tar`, `.iso`, and the
-    /// raw LZMA family (`.lzma`, `.tar.lzma`, `.tlz`); executable
-    /// extensions route through [`Archive::open_sfx`]. Compare
-    /// [`Archive::extension_format`] against [`Archive::format`] to
-    /// detect extension/content mismatches.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+    pub(crate) fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path_buf = path.as_ref().to_path_buf();
 
         // OI-0081-001: the format is detected from one open of the
@@ -938,7 +931,10 @@ impl Archive {
         not(any(feature = "zip-read", feature = "sevenzip", feature = "rar-support")),
         allow(unreachable_code, unused_variables)
     )]
-    pub fn open_encrypted(path: impl AsRef<Path>, password: impl AsRef<str>) -> Result<Self> {
+    pub(crate) fn open_encrypted(
+        path: impl AsRef<Path>,
+        password: impl AsRef<str>,
+    ) -> Result<Self> {
         let path_buf = path.as_ref().to_path_buf();
         #[cfg_attr(not(feature = "zip-read"), allow(unused_variables))]
         let pwd_str = password.as_ref();
@@ -1067,172 +1063,34 @@ impl Archive {
         Ok(Self::new_read(backend, path_buf, format))
     }
 
-    /// Detect if a file is a self-extracting archive (SFX)
-    ///
-    /// Phase 7: Identifies executable files containing embedded archives.
-    /// Uses 3-stage detection: executable validation → signature scan →
-    /// heuristic offset screening (R0071-0016 — Stage 3 is a cheap
-    /// plausibility check that the per-format prefix at the candidate
-    /// offset has the expected shape; full archive validation runs
-    /// later via [`Archive::open_sfx`]).
-    ///
-    /// # Performance
-    /// - Typical detection: 15-70ms
-    /// - Non-executable files: <1ms (early exit)
-    /// - Scans first 1MB only for performance
-    ///
-    /// # Example
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let result = Archive::detect_sfx("installer.exe")?;
-    /// if result.is_sfx() {
-    ///     println!("Archive offset: {:?}", result.data_offset());
-    ///     println!("Format: {:?}", result.archive_format());
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
     #[cfg(feature = "sfx")]
-    pub fn detect_sfx(path: impl AsRef<Path>) -> Result<crate::sfx::SfxDetectionResult> {
+    pub(crate) fn detect_sfx(path: impl AsRef<Path>) -> Result<crate::sfx::SfxDetectionResult> {
         crate::sfx::detect_sfx(path)
     }
 
-    /// Open a self-extracting archive (SFX) for reading
-    ///
-    /// Convenience method that detects SFX and forwards to `open_at_offset()`.
-    ///
-    /// # In place, or staged
-    ///
-    /// A ZIP, RAR or 7z payload behind an SFX-shaped path (one with an
-    /// executable extension — `.exe`, `.sh`, ...) is read **in place**:
-    /// the backend opens the file you named and starts at the detected
-    /// offset, so nothing is copied and no ceiling applies (DCR-015; the
-    /// RAR arm needs the `rar-support` feature). Everything else — the
-    /// libarchive-backed formats (TAR family, ISO), and any payload
-    /// behind a path that does not look executable — is copied
-    /// ("staged") into a temporary file
-    /// first, which is then opened through the normal archive pipeline
-    /// and deleted when the returned handle drops.
-    /// [`Archive::payload_access`] reports which one you got, and
-    /// [`Archive::open_at_offset`] documents the exact conditions.
-    ///
-    /// # Returns
-    /// - `Err(ArchiveError::Format)` if the file is not an SFX
-    /// - Other errors if detection succeeds but the embedded archive cannot be opened
-    ///
-    /// # Example
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open_sfx("installer.exe")?;
-    /// println!("Embedded entries: {}", archive.entry_count()?);
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    ///
-    /// # Staging ceiling
-    ///
-    /// When the payload *is* staged, the copy is capped at
-    /// [`ExtractionLimits::default`]'s
-    /// [`max_sfx_payload_size`](ExtractionLimits::max_sfx_payload_size)
-    /// (AD 0040). Use [`Archive::open_sfx_with_limits`] to supply your
-    /// own ceiling. The ceiling bounds a copy, so it does not apply to
-    /// an in-place open.
     #[cfg(feature = "sfx")]
-    pub fn open_sfx(path: impl AsRef<Path>) -> Result<Self> {
+    pub(crate) fn open_sfx(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_sfx_progress(path, None)
     }
 
-    /// [`Archive::open_sfx`] with a caller-supplied staging ceiling.
-    ///
-    /// Only [`ExtractionLimits::max_sfx_payload_size`] participates —
-    /// it is the one limit the staging copy can honour, because staging
-    /// happens before any listing exists to apply the entry-count,
-    /// size, or ratio gates to. Those still apply later, on the
-    /// extraction call made against the returned handle.
-    ///
-    /// A ceiling bounds a copy, so it has nothing to say about a payload
-    /// that is never copied: a ZIP, RAR or 7z payload opened in place is admitted
-    /// whatever this value is. Check [`Archive::payload_access`] if that
-    /// distinction matters to you.
-    ///
-    /// ```no_run
-    /// use unified_archive::{Archive, Cap, ExtractionLimits};
-    ///
-    /// // Refuse to stage more than 256 MiB of embedded payload.
-    /// let limits = ExtractionLimits::builder()
-    ///     .max_sfx_payload_size(Cap::Limited(256 * 1024 * 1024))
-    ///     .build();
-    /// let archive = Archive::open_sfx_with_limits("installer.exe", &limits)?;
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
     #[cfg(feature = "sfx")]
-    pub fn open_sfx_with_limits(path: impl AsRef<Path>, limits: &ExtractionLimits) -> Result<Self> {
+    pub(crate) fn open_sfx_with_limits(
+        path: impl AsRef<Path>,
+        limits: &ExtractionLimits,
+    ) -> Result<Self> {
         Self::open_sfx_staged(path.as_ref(), None, limits.max_sfx_payload_size())
     }
 
-    /// Open a self-extracting archive while observing or cancelling
-    /// the staging copy (R0075-0003).
-    ///
-    /// `Archive::open` on an SFX whose payload has to be staged copies
-    /// that payload into a tempfile so the underlying backend can
-    /// re-open it at offset zero. For multi-GB installers that copy is
-    /// observable; pass an
-    /// [`SfxStagingProgress`](crate::SfxStagingProgress) hook to
-    /// surface running-byte progress and (optionally) cancel the copy
-    /// partway through.
-    ///
-    /// Returns [`ArchiveError::Cancelled`]
-    /// with `operation == "sfx_staging"` when the callback signals
-    /// cancellation; the partial tempfile is dropped automatically.
-    ///
-    /// # The hook is silent when there is no copy
-    ///
-    /// When the payload is read in place — a ZIP, RAR or 7z payload
-    /// behind a path with an executable extension, per
-    /// [`Archive::open_at_offset`] (tickets `1ddc37ec`, `5858e17b`;
-    /// DCR-015) — no bytes move, so the callback is **never
-    /// invoked** (not even once with a zero total) and there is nothing
-    /// for it to cancel. That is the intended outcome: the copy this
-    /// hook exists to watch did not happen. Callers driving a progress
-    /// bar off it should treat "no emissions, `Ok` returned" as instant
-    /// completion, and can confirm with [`Archive::payload_access`].
-    /// Every input that still stages emits exactly as before — the TAR
-    /// family and ISO always, plus any ZIP, RAR or 7z payload whose
-    /// in-place conditions decline. As of the RAR and 7z arms that is a
-    /// smaller set than it was, which is worth saying plainly: this is a
-    /// *staging* observer, not an open observer, and the fraction of SFX
-    /// opens it can see anything at all has shrunk.
-    ///
-    /// `path` must be an SFX. Non-SFX inputs surface the same error
-    /// as [`Archive::open_sfx`].
-    ///
-    /// The staging copy is capped at [`ExtractionLimits::default`]'s
-    /// [`max_sfx_payload_size`](ExtractionLimits::max_sfx_payload_size);
-    /// [`Archive::open_with_sfx_progress_and_limits`] takes the
-    /// caller's ceiling instead.
     #[cfg(feature = "sfx")]
-    pub fn open_with_sfx_progress(
+    pub(crate) fn open_with_sfx_progress(
         path: impl AsRef<Path>,
         progress: Option<crate::options::SfxStagingProgress>,
     ) -> Result<Self> {
         Self::open_sfx_staged(path.as_ref(), progress, DEFAULT_SFX_PAYLOAD_CAP)
     }
 
-    /// [`Archive::open_with_sfx_progress`] with a caller-supplied
-    /// staging ceiling.
-    ///
-    /// The progress hook observes (and may cancel) the same copy the
-    /// ceiling bounds: the cap is checked against the payload's size
-    /// *before* the first byte is copied, so an over-cap payload fails
-    /// without the callback ever firing. Only
-    /// [`ExtractionLimits::max_sfx_payload_size`] participates — see
-    /// [`Archive::open_sfx_with_limits`].
-    ///
-    /// Both are inert on an in-place open, where there is no copy to
-    /// bound, watch, or cancel — see
-    /// [`Archive::open_with_sfx_progress`].
     #[cfg(feature = "sfx")]
-    pub fn open_with_sfx_progress_and_limits(
+    pub(crate) fn open_with_sfx_progress_and_limits(
         path: impl AsRef<Path>,
         progress: Option<crate::options::SfxStagingProgress>,
         limits: &ExtractionLimits,
@@ -1307,112 +1165,13 @@ impl Archive {
         )
     }
 
-    /// Open an archive from a specific byte offset.
-    ///
-    /// Opens an archive that doesn't start at byte 0 of the file — primarily
-    /// SFX payloads, where the archive data is embedded after an executable
-    /// stub.
-    ///
-    /// `offset == 0` is equivalent to [`Archive::open`].
-    /// Offsets greater than or equal to the file's length return an error.
-    ///
-    /// # In place, or staged (ticket `1ddc37ec`)
-    ///
-    /// Two ways to reach the embedded archive, and
-    /// [`Archive::payload_access`] tells you which one you got:
-    ///
-    /// * **In place** — the backend opens `path` and starts reading at
-    ///   `offset`. Nothing is copied and no ceiling applies. Requires
-    ///   an SFX-shaped `path` (executable extension) and a ZIP, RAR or
-    ///   7z payload whose signature is found at `offset`. ZIP
-    ///   additionally requires `offset` to agree with where the ZIP's
-    ///   own end-of-central-directory record says the archive starts;
-    ///   RAR relocates itself by scanning for its signature; 7z is
-    ///   handed a window that makes `offset` look like byte 0. Each arm
-    ///   declines to staging rather than failing if its constructor
-    ///   does not accept the payload (DCR-015).
-    /// * **Staged** — otherwise, `file_len - offset` bytes are copied
-    ///   into a temporary file that is removed when the returned
-    ///   [`Archive`] is dropped, and the AD 0040 ceiling bounds that
-    ///   copy. This is the path for the libarchive-backed formats (TAR
-    ///   family, ISO) and for any input the in-place gates decline.
-    ///
-    /// The observable archive is the same either way — the same
-    /// entries, the same [`Archive::path`], the same
-    /// [`Archive::format`], the same extraction results — and so is the
-    /// ratio denominator, which excludes the stub on both paths. What
-    /// differs is the disk cost, the ceiling, and one exposure:
-    ///
-    /// # Snapshot exposure
-    ///
-    /// A staged handle reads a private copy taken at open time, so a
-    /// later rewrite of `path` cannot change what it sees. An in-place
-    /// handle keeps reading `path` itself, so between this call and the
-    /// first operation that parses the archive (AD 0065 freezes the
-    /// listing at *first observation*, not at open) a concurrent
-    /// rewrite of that file is visible — exactly as it is for an
-    /// ordinary [`Archive::open`] of any archive. The
-    /// detection→open inode revalidation still applies, so a
-    /// same-pathname *replacement* up to the open is refused; what is
-    /// no longer copied out of harm's way is the payload itself. Read
-    /// the archive promptly, or accept the same exposure every
-    /// non-SFX open already has.
-    ///
-    /// # Arguments
-    /// * `path` - Path to the file containing the archive
-    /// * `offset` - Byte offset where the archive data begins
-    ///
-    /// # Example
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// // Open archive embedded at offset 65536
-    /// let archive = Archive::open_at_offset("file.bin", 65536)?;
-    /// let entries = archive.list_files()?;
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    ///
-    /// # Staging ceiling
-    ///
-    /// When the payload is staged, the `file_len - offset` bytes copied
-    /// are capped at [`ExtractionLimits::default`]'s
-    /// [`max_sfx_payload_size`](ExtractionLimits::max_sfx_payload_size)
-    /// (AD 0040). Use [`Archive::open_at_offset_with_limits`] to
-    /// tighten (or lift) that ceiling. An in-place open copies nothing,
-    /// so the ceiling cannot bind on it.
     #[cfg(feature = "sfx")]
-    pub fn open_at_offset(path: impl AsRef<Path>, offset: u64) -> Result<Self> {
+    pub(crate) fn open_at_offset(path: impl AsRef<Path>, offset: u64) -> Result<Self> {
         Self::open_at_offset_with_format_hint(path.as_ref(), offset, DEFAULT_SFX_PAYLOAD_CAP, None)
     }
 
-    /// [`Archive::open_at_offset`] with a caller-supplied staging
-    /// ceiling.
-    ///
-    /// Only [`ExtractionLimits::max_sfx_payload_size`] participates:
-    /// the offset payload is staged before any listing exists, so the
-    /// entry-count, size and ratio gates have nothing to run against
-    /// yet — they apply to the extraction calls made against the
-    /// returned handle.
-    ///
-    /// `offset == 0` short-circuits to [`Archive::open`] and copies
-    /// nothing, so the ceiling is not consulted there. Neither is it
-    /// consulted on an in-place open — see
-    /// [`Archive::open_at_offset`], and [`Archive::payload_access`] to
-    /// find out which path a handle took.
-    ///
-    /// ```no_run
-    /// use unified_archive::{Archive, Cap, ExtractionLimits};
-    ///
-    /// let limits = ExtractionLimits::builder()
-    ///     .max_sfx_payload_size(Cap::Limited(64 * 1024 * 1024))
-    ///     .build();
-    /// // Fails with `ArchiveError::Format` when the payload after the
-    /// // offset is larger than 64 MiB, instead of staging it.
-    /// let archive = Archive::open_at_offset_with_limits("file.bin", 65536, &limits)?;
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
     #[cfg(feature = "sfx")]
-    pub fn open_at_offset_with_limits(
+    pub(crate) fn open_at_offset_with_limits(
         path: impl AsRef<Path>,
         offset: u64,
         limits: &ExtractionLimits,
@@ -2027,30 +1786,8 @@ impl Archive {
         Ok(Some(archive))
     }
 
-    /// Extract the executable stub from an SFX archive
-    ///
-    /// Phase 7: Extracts the executable portion of an SFX archive for security analysis.
-    /// The stub is the executable code that runs before extracting the embedded archive.
-    ///
-    /// # Security Note
-    /// The extracted stub is executable code and should be analyzed in a sandbox
-    /// environment. Never execute untrusted stubs directly.
-    ///
-    /// # Example
-    /// ```no_run
-    /// use unified_archive::Archive;
-    /// use std::path::PathBuf;
-    ///
-    /// let detection = Archive::detect_sfx("installer.exe")?;
-    /// if detection.is_sfx() {
-    ///     // Extract stub for security analysis
-    ///     let stub_data = Archive::extract_stub("installer.exe", &detection)?;
-    ///     std::fs::write("stub.exe", stub_data)?;
-    /// }
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
     #[cfg(feature = "sfx")]
-    pub fn extract_stub(
+    pub(crate) fn extract_stub(
         path: impl AsRef<Path>,
         detection: &crate::sfx::SfxDetectionResult,
     ) -> Result<Vec<u8>> {
@@ -2176,75 +1913,15 @@ impl Archive {
         Ok(stub)
     }
 
-    /// Get the actually-detected archive format. Determined by
-    /// magic-byte inspection during [`Archive::open`] (with the SFX
-    /// fallback for executable extensions); the file's filename
-    /// extension is **not** consulted unless magic-byte detection
-    /// failed. Compare against [`Archive::extension_format`] to
-    /// detect cases where the extension lies about content.
-    pub fn format(&self) -> ArchiveFormat {
+    pub(crate) fn format(&self) -> ArchiveFormat {
         self.format
     }
 
-    /// Pure extension-derived format guess for the path this archive
-    /// was opened from. Returns `Some(format)` when the extension
-    /// cleanly maps to a single supported format, `None` otherwise
-    /// (no extension, ambiguous like `.bin`, or unsupported).
-    ///
-    /// Callers compare this against [`Archive::format`] to detect
-    /// extension/content mismatches:
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    /// let archive = Archive::open("download.zip")?;
-    /// if let Some(claimed) = archive.extension_format() {
-    ///     if claimed != archive.format() {
-    ///         eprintln!(
-    ///             "warning: extension says {:?} but content is {:?}",
-    ///             claimed, archive.format()
-    ///         );
-    ///     }
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    ///
-    /// **SFX caveat.** For an archive opened via
-    /// [`Archive::open_sfx`] / [`Archive::open_at_offset`],
-    /// [`Archive::format`] returns the *payload* format
-    /// (`Zip` / `Rar5` / `SevenZip` / `TarGzip` / …) while
-    /// `extension_format` looks at the **outer** SFX path's extension
-    /// — typically `.exe`/`.com`/`.scr`/etc., none of which map
-    /// cleanly to a single archive format. A genuine SFX therefore
-    /// usually returns `None` here. Treat that combination
-    /// (`format` = a real archive, `extension_format` = `None`,
-    /// caller-facing path has an executable extension) as "outer
-    /// claims executable, payload is an archive" — not as a
-    /// content/extension mismatch.
-    pub fn extension_format(&self) -> Option<ArchiveFormat> {
+    pub(crate) fn extension_format(&self) -> Option<ArchiveFormat> {
         crate::format::format_from_extension(&self.path)
     }
 
-    /// Best-effort check that the archive contains at least one encrypted
-    /// entry.
-    ///
-    /// Walks the archive's metadata-only listing and returns `true` if any
-    /// entry's `is_encrypted` flag is set. This is **not** a guaranteed
-    /// "password required?" probe:
-    ///
-    /// - **Header-encrypted archives** (e.g. 7z with `-mhe`, RAR with `-hp`)
-    ///   refuse to surface a listing without the password. Calling
-    ///   `is_encrypted` on such a handle will fail when listing fails — the
-    ///   error bubbles up rather than producing `false`.
-    /// - **Mixed archives** (some entries encrypted, some not) return
-    ///   `true`. A `false` result therefore means "no encrypted entries
-    ///   were observed in metadata", not "extraction will succeed without a
-    ///   password".
-    ///
-    /// For a guaranteed answer, use [`Archive::open_encrypted`] with the
-    /// candidate password and treat
-    /// [`ArchiveError::Password`] as
-    /// "wrong password / encryption confirmed".
-    pub fn is_encrypted(&self) -> Result<bool> {
+    pub(crate) fn is_encrypted(&self) -> Result<bool> {
         // The cached listing answers this — both listings surface the
         // same metadata snapshot, and the uncached
         // `list_files_for_limits` walk forced a full backend re-listing
@@ -2252,30 +1929,8 @@ impl Archive {
         Ok(self.list_files()?.iter().any(|e| e.is_encrypted))
     }
 
-    /// Check if archive has recovery records
-    ///
-    /// Recovery records (also called parity data) allow repairing corrupted archives.
-    /// Returns true if recovery records are present, false otherwise.
-    ///
-    /// **Format Support**:
-    /// - RAR/RAR5: ✅ Supported (via ROADF_RECOVERY flag)
-    /// - 7z: ❌ Not supported (no recovery records)
-    /// - ZIP: ❌ Not supported (no recovery records)
-    /// - TAR: ❌ Not supported (no recovery records)
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open("data.rar")?;
-    /// if archive.has_recovery_record()? {
-    ///     println!("Archive has recovery records for repair");
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
     #[cfg(feature = "integrity")]
-    pub fn has_recovery_record(&self) -> Result<bool> {
+    pub(crate) fn has_recovery_record(&self) -> Result<bool> {
         // R0071-0012: read-side capability queries reject write-mode
         // handles instead of silently answering `false` for an
         // in-progress writer. Modify mode still answers truthfully
@@ -2304,44 +1959,7 @@ impl Archive {
         }
     }
 
-    /// Take the advisories the backend produced while reading this
-    /// archive, emptying the buffer.
-    ///
-    /// A backend can hit a condition it *recovers* from — libarchive
-    /// returns `ARCHIVE_WARN` for a header field it had to repair or a
-    /// format quirk it worked around, and hands back a usable entry. This
-    /// crate accepts those, because refusing a read the library completed
-    /// would make it stricter than the library it wraps. Accepting them
-    /// must not mean hiding them, so the message is kept and reaches you
-    /// here as [`ArchiveWarning::BackendAdvisory`](crate::error::ArchiveWarning::BackendAdvisory).
-    ///
-    /// [`extract_all`](Self::extract_all) already returns a warning list
-    /// and appends these to it, so that path needs no extra call. Every
-    /// other read — [`list_files`](Self::list_files),
-    /// [`extract_file`](Self::extract_file),
-    /// [`extract_to_memory`](Self::extract_to_memory),
-    /// [`validate_integrity`](Self::validate_integrity) — returns through a
-    /// signature with no warning channel. Call this after one of those to
-    /// see whether the backend had anything to say.
-    ///
-    /// Returns an empty vector when there was nothing to report, which is
-    /// the overwhelmingly common case, and always for backends other than
-    /// libarchive: the ZIP, 7z and UnRAR readers have no equivalent
-    /// recoverable-status channel.
-    ///
-    /// ```no_run
-    /// # use unified_archive::Archive;
-    /// # fn main() -> unified_archive::Result<()> {
-    /// let archive = Archive::open("backup.tar.gz")?;
-    /// let entries = archive.list_files()?;
-    /// for advisory in archive.take_backend_warnings() {
-    ///     eprintln!("{advisory}");
-    /// }
-    /// # let _ = entries;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn take_backend_warnings(&self) -> Vec<crate::error::ArchiveWarning> {
+    pub(crate) fn take_backend_warnings(&self) -> Vec<crate::error::ArchiveWarning> {
         match &self.backend {
             #[cfg(feature = "libarchive")]
             ArchiveBackend::Read(ReadArchiveBackend::Libarchive(backend))
@@ -2359,55 +1977,8 @@ impl Archive {
         }
     }
 
-    /// Get recovery record percentage
-    ///
-    /// Returns the percentage of archive data allocated for recovery records.
-    /// Common values are 2%, 3%, 5%, 10%, etc. Higher percentages allow recovery
-    /// from more severe corruption but increase archive size.
-    ///
-    /// **Format Support**:
-    /// - RAR/RAR5: ✅ Supported (parses recovery record blocks)
-    /// - 7z: ❌ Not supported (no recovery records)
-    /// - ZIP: ❌ Not supported (no recovery records)
-    /// - TAR: ❌ Not supported (no recovery records)
-    ///
-    /// # Range
-    /// `1..=1000` for RAR5. The percentage is stored as a vint since RAR
-    /// 6.10, which raised the maximum recovery record from 99% to 1000%, so
-    /// `rar -rr1000p` produces an ordinary readable archive whose percentage
-    /// does not fit a byte. This returned `Option<u8>` until 0.5.0 and
-    /// answered `None` for every such archive; widening it to `Option<u16>`
-    /// (ticgit 7ca208) is a breaking change taken inside the 0.5.0 window
-    /// rather than a major bump of its own.
-    ///
-    /// A RAR4 archive still cannot report more than 100: that format stores
-    /// no percentage field, so the value is derived from the recovery/total
-    /// block counts and capped. On the RAR4 path the wider type is
-    /// representational only.
-    ///
-    /// # Returns
-    /// - `Ok(Some(percentage))` - Recovery records present with known percentage
-    /// - `Ok(None)` - No recovery records present, *or* the record is present
-    ///   but its size is not readable here — which is the answer for a
-    ///   header-encrypted (`rar -hp`) archive, whose percentage lives in a
-    ///   block this password-less byte walk is not permitted to decrypt
-    ///   (ticgit 3f8790). `has_recovery_record()` still reports `true` for it.
-    /// - `Err(...)` - I/O error or parse error
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open("data.rar")?;
-    /// match archive.recovery_percentage()? {
-    ///     Some(pct) => println!("Archive has {}% recovery records", pct),
-    ///     None => println!("No recovery records"),
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
     #[cfg(feature = "integrity")]
-    pub fn recovery_percentage(&self) -> Result<Option<u16>> {
+    pub(crate) fn recovery_percentage(&self) -> Result<Option<u16>> {
         // R0071-0012: same write-mode rejection as
         // `has_recovery_record` so a write handle never silently
         // answers `None`.
@@ -2430,34 +2001,7 @@ impl Archive {
         }
     }
 
-    /// Check if archive uses solid compression
-    ///
-    /// Solid compression compresses all files together as a single stream,
-    /// providing better compression ratios but slower random access.
-    ///
-    /// **Format Support**:
-    /// - RAR/RAR5: ✅ Full support (via archive header flags)
-    /// - 7z: ✅ Supported (via block structure)
-    /// - ZIP: ❌ Not applicable (always non-solid)
-    /// - TAR: ❌ Not applicable (uncompressed container)
-    ///
-    /// Modify-mode handles answer for the on-disk source archive;
-    /// pending (uncommitted) operations are not reflected. After
-    /// [`Archive::commit_changes`] the file is rewritten and the
-    /// source's solid layout is not necessarily preserved.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open("data.rar")?;
-    /// if archive.is_solid()? {
-    ///     println!("Archive uses solid compression");
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    pub fn is_solid(&self) -> Result<bool> {
+    pub(crate) fn is_solid(&self) -> Result<bool> {
         // R0071-0012: write-mode handles can't answer for an archive
         // that doesn't exist yet — reject explicitly instead of
         // silently returning `false` for a `ZipWriter`.
@@ -2517,72 +2061,7 @@ impl Archive {
         }
     }
 
-    /// Check that this handle actually points at a usable archive.
-    ///
-    /// [`Archive::open`] does not parse the archive — it detects the
-    /// format and builds a handle. `open` returning `Ok` therefore does
-    /// **not** mean the file is a valid archive; parsing happens on the
-    /// first call that needs the contents, so a corrupt ZIP opens
-    /// successfully and fails at [`Archive::list_files`]. That
-    /// first-operation timing is the documented contract (AD 0052). Two
-    /// backends check a little more at open-time and so fail earlier:
-    /// libarchive-backed formats probe the first entry header inside
-    /// `open`, and RAR reads the archive's main header. Neither looks
-    /// past that point, so damage further in still surfaces here.
-    ///
-    /// `validate` is the explicit way to ask the question `open` leaves
-    /// open. It forces that first parse now and reports its outcome:
-    /// `Ok(())` means the directory / TOC / header stream parsed and the
-    /// archive is readable; an `Err` is the same error the next real
-    /// operation would have returned.
-    ///
-    /// # `validate` vs [`Archive::validate_integrity`]
-    ///
-    /// Two similar names, two very different costs — pick deliberately:
-    ///
-    /// - **`validate`** reads *metadata only*: one central-directory /
-    ///   TOC / header-stream parse, `O(entries)`. No payload byte is
-    ///   decoded. Answers **"can this archive be read at all?"**
-    /// - **[`Archive::validate_integrity`]** decodes and checksums
-    ///   **every entry's payload**, `O(uncompressed bytes)`, and returns
-    ///   a per-entry [`crate::ValidationReport`]. Answers **"is every
-    ///   stored byte intact?"**
-    ///
-    /// The gap between them is orders of magnitude on any real archive.
-    /// Reaching for `validate_integrity` to answer a well-formedness
-    /// question pays a full decompression pass for it.
-    ///
-    /// # Cost is paid once, not twice
-    ///
-    /// The parse `validate` forces is the very parse
-    /// [`Archive::list_files`] would have forced, and it is memoised for
-    /// the lifetime of the handle (AD 0065 frozen listing cache), so a
-    /// later `list_files` is served from that cache rather than parsing
-    /// again. Calling `validate` before working with an archive costs
-    /// nothing beyond what the first operation was going to cost anyway.
-    ///
-    /// # Errors
-    ///
-    /// - the format error the first parse produces for a corrupt,
-    ///   truncated, misdetected, or missing input;
-    /// - [`ArchiveError::WriteModeOnly`] for a write-mode handle — there
-    ///   is no archive to validate until [`Archive::finish`] has run.
-    ///   Modify-mode handles validate normally.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use unified_archive::Archive;
-    ///
-    /// let archive = Archive::open("maybe-corrupt.zip")?;
-    /// // `open` succeeded, which says nothing about the contents:
-    /// match archive.validate() {
-    ///     Ok(()) => println!("readable; listing is already parsed and cached"),
-    ///     Err(e) => println!("not a usable archive: {e}"),
-    /// }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         // The probe is supplied by the backend
         // ([`crate::backend::ReadBackend::validate`]) so the per-backend
         // timing differences live in one place, and it goes through the
@@ -2598,8 +2077,7 @@ impl Archive {
         crate::backend::dispatch_read_archive(self, crate::error::ops::LIST_FILES, |b| b.validate())
     }
 
-    /// Get the archive file path
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
@@ -2661,37 +2139,7 @@ impl Archive {
         }
     }
 
-    /// Whether this handle's bytes were copied to a tempfile before the
-    /// backend saw them, or are read straight out of the file
-    /// [`Archive::path`] names.
-    ///
-    /// The answer is [`PayloadAccess::InPlace`] for every ordinary
-    /// archive (nothing to copy) and for an SFX/offset open that a
-    /// backend could serve from the original file;
-    /// [`PayloadAccess::Staged`] when the embedded payload was copied
-    /// out under the AD 0040 ceiling
-    /// ([`crate::ExtractionLimits::max_sfx_payload_size`]).
-    ///
-    /// Why it is public: the ceiling bounds a copy, so it binds on one
-    /// of these and cannot bind on the other. Without a way to ask,
-    /// "did my `max_sfx_payload_size` have any effect on this handle?"
-    /// is unanswerable — and the answer decides whether a multi-GB SFX
-    /// needs temp-volume headroom.
-    ///
-    /// ```no_run
-    /// use unified_archive::{Archive, archive::PayloadAccess};
-    ///
-    /// # #[cfg(feature = "sfx")]
-    /// # {
-    /// let archive = Archive::open_sfx("installer.exe")?;
-    /// match archive.payload_access() {
-    ///     PayloadAccess::InPlace => println!("read in place; no temp space used"),
-    ///     PayloadAccess::Staged => println!("payload copied to a tempfile"),
-    /// }
-    /// # }
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    pub fn payload_access(&self) -> PayloadAccess {
+    pub(crate) fn payload_access(&self) -> PayloadAccess {
         match &self._backing_tempfile {
             Some(PayloadSource::Staged(_)) => PayloadAccess::Staged,
             Some(PayloadSource::InPlace { .. }) | None => PayloadAccess::InPlace,
@@ -2818,21 +2266,7 @@ impl Archive {
         }
     }
 
-    /// Finish and close archive (for Write mode)
-    ///
-    /// This method finalizes the archive and writes all pending data.
-    /// It must be called for archives in Write mode to ensure data is flushed.
-    ///
-    /// For Read mode archives this is a no-op. For Modify mode archives
-    /// with pending operations it returns
-    /// [`ArchiveError::OperationBlocked`]
-    /// rather than silently dropping queued additions / removals
-    /// (R0070-0005). Modify-mode handles with no pending operations are
-    /// closed silently — they are equivalent to a `Drop` in that case.
-    /// Call [`Archive::commit_changes`] to apply queued operations or
-    /// [`Archive::clear_operations`] to discard them before `finish` /
-    /// `close`.
-    pub fn finish(mut self) -> Result<()> {
+    pub(crate) fn finish(mut self) -> Result<()> {
         if self.write_poisoned {
             return Err(ArchiveError::operation_blocked(
                 crate::error::ops::FINISH,
@@ -2876,11 +2310,7 @@ impl Archive {
         Ok(())
     }
 
-    /// Close the archive (called automatically on drop).
-    ///
-    /// Same contract as [`Archive::finish`] including the
-    /// pending-modify-operations rejection.
-    pub fn close(self) -> Result<()> {
+    pub(crate) fn close(self) -> Result<()> {
         self.finish()
     }
 }
@@ -2915,7 +2345,7 @@ fn finalize_write_backend(backend: &mut ArchiveBackend) -> Result<()> {
 }
 
 #[cfg(feature = "v2-api")]
-impl Archive {
+impl ArchiveState {
     /// Finalize an unfinished Write-mode handle on behalf of the typed
     /// [`crate::v2::WriteArchive`]'s `Drop` (R0076-0088).
     ///
@@ -2947,7 +2377,7 @@ impl Archive {
     }
 }
 
-impl Drop for Archive {
+impl Drop for ArchiveState {
     fn drop(&mut self) {
         // R0075-0005: Drop is best-effort and CANNOT propagate
         // errors. The contract documented on `Archive::finish` (and
@@ -2976,7 +2406,7 @@ impl Drop for Archive {
             } else if let Err(e) = finalize_write_backend(&mut self.backend) {
                 eprintln!(
                     "unified-archive: silent finalize during Drop for `{}` failed: {}. \
-                     Call Archive::finish() / Archive::close() to surface this error explicitly.",
+                     Call ArchiveState::finish() / ArchiveState::close() to surface this error explicitly.",
                     self.path.display(),
                     e
                 );
@@ -3011,7 +2441,7 @@ mod sfx_payload_cap_tests;
 mod read_identity_tests {
     #[cfg(feature = "sfx")]
     use super::DEFAULT_SFX_PAYLOAD_CAP;
-    use super::{Archive, capture_read_identity, revalidate_read_identity};
+    use super::{ArchiveState, capture_read_identity, revalidate_read_identity};
     use crate::error::ArchiveError;
     use crate::format::ArchiveFormat;
     use crate::test_utils::fixture;
@@ -3088,7 +2518,7 @@ mod read_identity_tests {
         sfx.extend(vec![0u8; 200]);
         write_file(&path, &sfx);
 
-        let detection = Archive::detect_sfx(&path).expect("detect");
+        let detection = ArchiveState::detect_sfx(&path).expect("detect");
         assert!(detection.is_sfx(), "fixture must screen as a probable SFX");
         let detected_id = detection
             .source_identity()
@@ -3110,7 +2540,7 @@ mod read_identity_tests {
         let offset = detection.data_offset().expect("detected payload offset");
         // `Archive` does not implement `Debug`, so `expect_err` is unavailable —
         // match instead of unwrapping.
-        let err = match Archive::open_at_offset_with_format_hint_and_progress(
+        let err = match ArchiveState::open_at_offset_with_format_hint_and_progress(
             &path,
             offset,
             DEFAULT_SFX_PAYLOAD_CAP,
@@ -3141,7 +2571,7 @@ mod read_identity_tests {
         let path = dir.path().join("copy.zip");
         std::fs::copy(fixture("test.zip"), &path).unwrap();
 
-        let archive = Archive::open(&path).expect("stable archive must open");
+        let archive = ArchiveState::open(&path).expect("stable archive must open");
         assert_eq!(archive.format(), ArchiveFormat::Zip);
     }
 }

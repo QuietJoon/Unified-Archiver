@@ -3,7 +3,7 @@
 //! This module provides methods for extracting files from archives, including
 //! full extraction, single file extraction, streaming extraction, and filtered extraction.
 
-use crate::archive::{Archive, ArchiveBackend, ReadArchiveBackend, WriteArchiveBackend};
+use crate::archive::{ArchiveBackend, ArchiveState, ReadArchiveBackend, WriteArchiveBackend};
 use crate::entry::ArchiveEntry;
 use crate::error::ops;
 use crate::error::{ArchiveError, ArchiveWarning, Result, ResultWithWarnings};
@@ -34,7 +34,7 @@ fn ensure_destination(path: &Path) -> Result<()> {
 /// silently ignored. Now it returns `ArchiveError::Unsupported` so
 /// callers must opt out consciously when working with these formats.
 fn assert_verify_crc32_supported(
-    archive: &Archive,
+    archive: &ArchiveState,
     verify_crc32: bool,
     op: &'static str,
 ) -> Result<()> {
@@ -382,9 +382,9 @@ fn check_overwrite_conflicts<E: std::borrow::Borrow<ArchiveEntry>>(
 /// rather than `&self.path` so password-aware reopens target the
 /// embedded payload, not the outer executable (R0071-0001).
 fn reopen_with_password_if_set(
-    handle: &Archive,
+    handle: &ArchiveState,
     options_password: &Option<Password>,
-) -> Result<Option<Archive>> {
+) -> Result<Option<ArchiveState>> {
     let Some(pw) = options_password.as_ref() else {
         return Ok(None);
     };
@@ -401,7 +401,7 @@ fn reopen_with_password_if_set(
     // did unconditionally before, so no input that worked stops working.
     if let Some(offset) = handle.in_place_payload_offset()
         && let Some(reopened) =
-            Archive::try_reopen_in_place_with_password(handle.path(), offset, pw.as_str())?
+            ArchiveState::try_reopen_in_place_with_password(handle.path(), offset, pw.as_str())?
     {
         return Ok(Some(reopened));
     }
@@ -412,7 +412,7 @@ fn reopen_with_password_if_set(
     )?))
 }
 
-fn open_archive_for_extraction(path: &Path, password: Option<&str>) -> Result<Archive> {
+fn open_archive_for_extraction(path: &Path, password: Option<&str>) -> Result<ArchiveState> {
     if let Some(password) = password {
         // R0072-0002: when the caller explicitly supplied a password
         // through `ExtractionOptions`, surface `Archive::open_encrypted`'s
@@ -421,9 +421,9 @@ fn open_archive_for_extraction(path: &Path, password: Option<&str>) -> Result<Ar
         // plaintext extraction for tar/iso/gz/bz2/xz despite a meaningful
         // password being supplied, which masked option mistakes and weakened
         // the `open_encrypted` contract.
-        Archive::open_encrypted(path, password)
+        ArchiveState::open_encrypted(path, password)
     } else {
-        Archive::open(path)
+        ArchiveState::open(path)
     }
 }
 
@@ -443,7 +443,7 @@ fn open_archive_for_extraction(path: &Path, password: Option<&str>) -> Result<Ar
 /// defer `mkdir` past it too — that refactor is the remaining surface
 /// of R0071-0005 and is tracked alongside R0070-0028.
 fn extract_selected(
-    archive: &Archive,
+    archive: &ArchiveState,
     selected: Vec<&ArchiveEntry>,
     archive_entry_count: usize,
     options: &mut ExtractionOptions,
@@ -490,7 +490,7 @@ fn extract_selected(
 /// order) is in the set". Indexing preserves identity across duplicate
 /// paths so selective extraction and selective modification stay distinct.
 fn dispatch_extract_core(
-    archive: &Archive,
+    archive: &ArchiveState,
     options: &mut ExtractionOptions,
     selection: Option<&HashSet<usize>>,
 ) -> Result<Vec<ArchiveWarning>> {
@@ -529,53 +529,11 @@ fn dispatch_extract_core(
     })
 }
 
-impl Archive {
-    /// Extract all files from archive (FR-019: Multi-part, FR-022: Symlink warnings)
-    ///
-    /// Extracts all files to the destination directory, preserving directory structure.
-    ///
-    /// **Symlinks and Hard Links (FR-022)**: Symbolic links and hard links are **skipped**
-    /// during extraction with warnings on all backends. Libarchive reads link types from
-    /// archive metadata; ZipReader uses
-    /// `is_symlink()`; SevenZ inspects `windows_attributes`; UnRAR uses `redir_type`.
-    /// Use [`Archive::check_symlinks()`] to scan for links before extraction.
-    ///
-    /// # Multi-Part Archives
-    ///
-    /// End-to-end split-volume extraction is currently supported for RAR/RAR5
-    /// archives only. ZIP split volumes (`.z01`, `.z02`, ...) and 7z numeric
-    /// split volumes (`.001`, `.002`, ...) are not supported.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use unified_archive::{Archive, ExtractionOptions};
-    ///
-    /// // Check for symlinks before extraction
-    /// let archive = Archive::open("data.tar.gz")?;
-    /// let warnings = archive.check_symlinks()?;
-    /// if !warnings.is_empty() {
-    ///     eprintln!("Note: {} symlinks will be skipped", warnings.len());
-    /// }
-    ///
-    /// // Extract (symlinks automatically skipped)
-    /// let options = ExtractionOptions::new("output");
-    /// let result = archive.extract_all(options)?;
-    /// for warning in result.warnings() {
-    ///     eprintln!("warning: {warning}");
-    /// }
-    ///
-    /// // Multi-part archive (RAR/RAR5 only; open the first part)
-    /// let archive = Archive::open("backup.part1.rar")?;
-    /// let (is_multipart, parts) = archive.detect_multipart()?;
-    /// if is_multipart {
-    ///     println!("Extracting {} parts...", parts.len());
-    /// }
-    /// let options = ExtractionOptions::new("output");
-    /// let _ = archive.extract_all(options)?;
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    pub fn extract_all(&self, mut options: ExtractionOptions) -> Result<ResultWithWarnings<()>> {
+impl ArchiveState {
+    pub(crate) fn extract_all(
+        &self,
+        mut options: ExtractionOptions,
+    ) -> Result<ResultWithWarnings<()>> {
         // When the caller supplied `options.filter`, `extract_all` becomes a
         // selective extraction driven by that predicate — matching the public
         // docs for `ExtractionOptions::filter`.
@@ -632,37 +590,11 @@ impl Archive {
         Ok(ResultWithWarnings::with_warnings((), warnings))
     }
 
-    /// Extract a single file from archive
-    ///
-    /// Rejects directory and link entries — `extract_file` only
-    /// materialises regular file payloads (R0070-0027). Use
-    /// [`Archive::extract_some`] / [`Archive::extract_files`] /
-    /// [`Archive::extract_all`] for archives whose selection includes
-    /// directories.
-    ///
-    /// # Progress and cancellation
-    ///
-    /// [`ExtractionOptions::progress`] is honoured, at **entry
-    /// granularity**: the callback is invoked once at `0` before the
-    /// payload is written and once at the entry's declared size after
-    /// it is, both against a total of that same declared size (`0` when
-    /// the format declares none — the same denominator convention the
-    /// bulk paths use, where an undeclared size contributes nothing).
-    /// A [`ControlFlow::Break`](std::ops::ControlFlow::Break) vote
-    /// surfaces [`ArchiveError::Cancelled`] with
-    /// `operation == "extract_file"`; from the first sample that aborts
-    /// before anything is written, from the second it reports a
-    /// completed write the same way `extract_all`'s 100% notification
-    /// does.
-    ///
-    /// Mid-payload samples are what this path does *not* give you: the
-    /// per-backend single-entry writers take no chunk hook, so a
-    /// multi-GiB single entry reports twice and not per chunk. Use
-    /// [`Archive::extract_by_ids`] with the entry's id (or
-    /// [`Archive::extract_files`] with its path) when a byte-granular
-    /// bar over one entry matters — those route through the bulk core,
-    /// which polls inside the copy loop.
-    pub fn extract_file(&self, file_path: &str, mut options: ExtractionOptions) -> Result<()> {
+    pub(crate) fn extract_file(
+        &self,
+        file_path: &str,
+        mut options: ExtractionOptions,
+    ) -> Result<()> {
         assert_verify_crc32_supported(self, options.verify_crc32, ops::EXTRACT_FILE)?;
         let extraction_archive = reopen_with_password_if_set(self, &options.password)?;
         let archive = extraction_archive.as_ref().unwrap_or(self);
@@ -687,7 +619,7 @@ impl Archive {
                 operation: ops::EXTRACT_FILE.to_string(),
                 reason: format!(
                     "Archive contains multiple entries with path '{}'; extract_file cannot disambiguate. \
-                     Use Archive::extract_by_ids() with the desired entry ID from list_files() instead.",
+                     Use ArchiveState::extract_by_ids() with the desired entry ID from list_files() instead.",
                     file_path
                 ),
             });
@@ -846,32 +778,7 @@ impl Archive {
     }
 
     #[cfg_attr(not(feature = "read"), allow(dead_code))]
-    /// Extract a single file to memory.
-    ///
-    /// Returns the file contents as a `Vec<u8>` without writing to disk.
-    ///
-    /// # Limits and DOS surface
-    ///
-    /// This function applies [`ExtractionLimits::default`] before dispatching
-    /// to the backend: the entry-count budget bounds the preflight listing,
-    /// the metadata gate rejects an over-limit declared size, and the
-    /// backend receives `min(max_file_size, max_total_size)` as a decoded-byte
-    /// ceiling so an over-producing decoder is stopped too (R0001-0004 /
-    /// R0001-0005). For caller-supplied limits, use
-    /// [`Archive::extract_to_memory_with_options`].
-    ///
-    /// The compression-ratio guard is applied **per entry**, so an archive with
-    /// many moderately-bloating entries can still exhaust caller memory if the
-    /// entries are fetched serially without a running total on the caller side.
-    ///
-    /// # Ambiguous names
-    ///
-    /// `file_path` is a `&str`, so entries sharing a name — including two
-    /// non-UTF-8 names that lossy-decode to the same string — cannot be told
-    /// apart here. This refuses rather than picking one, and directs the
-    /// caller to [`Archive::extract_by_ids`]. There is no by-ID form of this
-    /// method today: resolving such a collision means extracting to disk.
-    pub fn extract_to_memory(&self, file_path: &str) -> Result<Vec<u8>> {
+    pub(crate) fn extract_to_memory(&self, file_path: &str) -> Result<Vec<u8>> {
         let limits = ExtractionLimits::default();
         // R0070-0001 precedent: gate on the handle's *mode*, not on a
         // specific writer backend variant — a Write-mode libarchive
@@ -903,27 +810,7 @@ impl Archive {
             .extract_to_memory_with_limit(file_path, effective_entry_cap(&limits))
     }
 
-    /// Extract a single file to memory with caller-supplied options.
-    ///
-    /// Same as [`Archive::extract_to_memory`] but honors:
-    /// - `options.limits` — applied to the per-entry safety pre-check.
-    /// - `options.password` — when `Some`, the archive is reopened via
-    ///   [`Archive::open_encrypted`] before the read, mirroring the
-    ///   password-aware behavior of [`Archive::extract_all`] /
-    ///   [`Archive::extract_file`]. Formats that do not support encryption
-    ///   return the same `Unsupported` error as [`Archive::open_encrypted`]
-    ///   (R0072-0002); use [`Archive::open`] when extracting from
-    ///   non-encryptable formats.
-    /// - `options.verify_crc32` — gated up front. Setting `true` for a
-    ///   backend that cannot verify CRC32 in-memory (libarchive-backed
-    ///   TAR family, ISO, standalone Gzip/Bzip2/Xz/Zst/Lz4/Lzma) returns
-    ///   [`ArchiveError::Unsupported`] before any I/O runs.
-    ///
-    /// Other fields (`destination`, `overwrite`, `preserve_*`, `filter`,
-    /// `progress`) describe disk-write semantics or selective traversal
-    /// and have no effect on a single in-memory read; they are ignored by
-    /// this entry point.
-    pub fn extract_to_memory_with_options(
+    pub(crate) fn extract_to_memory_with_options(
         &self,
         file_path: &str,
         options: &ExtractionOptions,
@@ -971,143 +858,7 @@ impl Archive {
         ValidatedSource { archive: self }
     }
 
-    /// Extract a single file to a bounded (or explicitly unbounded)
-    /// stream.
-    ///
-    /// Returns a [`StreamingExtractor`](crate::streaming::StreamingExtractor) that
-    /// implements [`Read`](std::io::Read). Only libarchive-backed formats (TAR,
-    /// TAR.GZ, TAR.BZ2, TAR.XZ) truly stream — ZipReader, SevenZ,
-    /// and UnRAR backends currently materialize the entry into memory before
-    /// wrapping it in a [`Cursor`](std::io::Cursor) (tracked by DEF-004 and
-    /// OI-0057-007). For bounded memory use on those backends, check entry size
-    /// via [`find_entry`](Self::find_entry) before extraction.
-    ///
-    /// # Limits and DOS surface
-    ///
-    /// Applies [`ExtractionLimits::default`] to the entry metadata in the
-    /// safety pre-check, then shapes the output cap on the returned
-    /// reader according to `bound` (I2 / AD 0062 A.2):
-    ///
-    /// - [`StreamBound::DeclaredSize`](crate::streaming::StreamBound::DeclaredSize)
-    ///   — hold the stream to **exactly** the entry's declared
-    ///   uncompressed size, degrading to a ceiling-only cap at the
-    ///   effective entry limit when the entry declares no size. This is
-    ///   the safe default.
-    /// - [`StreamBound::Cap`](crate::streaming::StreamBound::Cap)`(n)` —
-    ///   ceiling-only cap at `n` bytes: a budget, not an assertion about
-    ///   the entry's size.
-    /// - [`StreamBound::Unbounded`](crate::streaming::StreamBound::Unbounded)
-    ///   — no caller-chosen output cap (see the variant's trust caveat).
-    ///
-    /// R0001-0007 / R0001-0011: under every bound the backend's
-    /// materialization step receives
-    /// `min(bound-derived cap, max_file_size, max_total_size)`, so a
-    /// staging backend (ZIP/7z/RAR buffer or stage the entry before
-    /// returning the reader) cannot decode an entry larger than the
-    /// caller actually asked for. With `Cap(n)` on a bigger entry that
-    /// means the extract call itself fails on those backends, where the
-    /// incremental libarchive path instead serves a prefix up to `n`.
-    /// R0001-0008: the `DeclaredSize` size comes from the entry listing,
-    /// not from the materialized buffer length.
-    ///
-    /// Under a hard cap, an archive that emits more bytes than its header
-    /// promised does **not** reach a silent EOF at the cap:
-    /// [`Read::read`](std::io::Read::read) surfaces an
-    /// [`InvalidData`](std::io::ErrorKind::InvalidData) error so callers
-    /// can tell a complete entry from one cut off at the limit
-    /// (AD 0062 A.2 / R0080-0007 / DCR-006). Under `DeclaredSize` with a
-    /// known declared size the converse also holds: a stream that ends
-    /// *before* the declaration surfaces an
-    /// [`UnexpectedEof`](std::io::ErrorKind::UnexpectedEof) error rather
-    /// than a short read (R0001-0011 / OI-0001-001). Both read verdicts
-    /// are sticky — a retry replays the error rather than falling through
-    /// to `Ok(0)` (R3 / ti-4ba1ff1a).
-    ///
-    /// # Where a violation surfaces (DCR-006 Amendments 4 and 5)
-    ///
-    /// **Under [`StreamBound::DeclaredSize`](crate::StreamBound::DeclaredSize)**
-    /// every bound violation surfaces **no later than the read that
-    /// observes it, and never as silent success**. A backend that observes
-    /// it while materializing reports it earlier, as a typed
-    /// [`ArchiveError`] from this call — there, an earlier delivery of the
-    /// same verdict. Budget-exceeded pairs
-    /// [`ArchiveError::OperationBlocked`] with
-    /// [`InvalidData`](std::io::ErrorKind::InvalidData); truncation and
-    /// over-production under the declaration pair
-    /// [`ArchiveError::Corruption`] with
-    /// [`UnexpectedEof`](std::io::ErrorKind::UnexpectedEof) and
-    /// [`InvalidData`](std::io::ErrorKind::InvalidData) respectively. The
-    /// full table is on [`StreamBound`](crate::StreamBound).
-    ///
-    /// **Under `Cap(n)` and `Unbounded` only the budget row is uniform.**
-    /// Those bounds do not ask about the declaration, so declaration
-    /// integrity is enforced incidentally by the staging backends (ZIP, 7z
-    /// and RAR) and not at all by libarchive, where a truncated entry
-    /// reads to a clean short EOF. That is a different verdict, not an
-    /// earlier one — choose `DeclaredSize` when you need the check on
-    /// every backend, and `DeclaredSize` + [`Read::take`](std::io::Read::take)
-    /// when you need a window as well.
-    ///
-    /// Under `DeclaredSize`, one handler covers both arrival points:
-    ///
-    /// ```no_run
-    /// use unified_archive::{Archive, ArchiveError, StreamBound};
-    /// use std::io::{ErrorKind, Read};
-    ///
-    /// # fn damaged(_: &str) {}
-    /// let archive = Archive::open("input.tar")?;
-    /// let mut stream = match archive.extract_to_stream("payload.bin", StreamBound::DeclaredSize) {
-    ///     Ok(s) => s,
-    ///     // Arrival point 1: a staging backend saw it while materializing.
-    ///     Err(e @ (ArchiveError::Corruption { .. } | ArchiveError::OperationBlocked { .. })) => {
-    ///         damaged(&e.to_string());
-    ///         return Ok(());
-    ///     }
-    ///     Err(e) => return Err(e.into()),
-    /// };
-    ///
-    /// let mut buf = [0u8; 8192];
-    /// loop {
-    ///     match stream.read(&mut buf) {
-    ///         Ok(0) => break,
-    ///         Ok(_n) => { /* consume the chunk */ }
-    ///         // Arrival point 2: the incremental path saw it on a read.
-    ///         Err(e) if matches!(e.kind(), ErrorKind::UnexpectedEof | ErrorKind::InvalidData) => {
-    ///             damaged(&e.to_string());
-    ///             break;
-    ///         }
-    ///         Err(e) => return Err(e.into()),
-    ///     }
-    /// }
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    ///
-    /// For caller-supplied limits, password, or CRC verification, use
-    /// [`Archive::extract_to_stream_with_options`].
-    ///
-    /// # Example
-    /// ```no_run
-    /// use unified_archive::{Archive, StreamBound};
-    /// use std::io::Read;
-    ///
-    /// let archive = Archive::open("big.tar")?;
-    /// let mut stream = archive.extract_to_stream("big_file.bin", StreamBound::DeclaredSize)?;
-    ///
-    /// let mut buffer = [0u8; 8192];
-    /// loop {
-    ///     // Surface read errors (cap overrun, corruption, I/O) as
-    ///     // errors instead of mistaking them for EOF; a hostile
-    ///     // archive can over-produce past its declared size
-    ///     // (AD 0062 A.2 / R0080-0007).
-    ///     let n = stream.read(&mut buffer)?;
-    ///     if n == 0 { break; }
-    ///     // Chunked read. NOTE: only libarchive-backed formats
-    ///     // (TAR, ISO, …) stream without first buffering the entry;
-    ///     // ZIP/7z/RAR materialize the entry before this loop starts.
-    /// }
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn extract_to_stream(
+    pub(crate) fn extract_to_stream(
         &self,
         file_path: &str,
         bound: crate::streaming::StreamBound,
@@ -1115,43 +866,7 @@ impl Archive {
         self.extract_to_stream_impl(file_path, &ExtractionOptions::default(), bound)
     }
 
-    /// Extract a single file to a stream with caller-supplied options and
-    /// an explicit [`StreamBound`](crate::streaming::StreamBound).
-    ///
-    /// Same as [`Archive::extract_to_stream`] but honors:
-    /// - `options.limits` — applied to the per-entry safety pre-check, as
-    ///   the hard ceiling on the backend materialization budget
-    ///   (`min(max_file_size, max_total_size)`, R0001-0011), and (for
-    ///   [`StreamBound::DeclaredSize`](crate::streaming::StreamBound::DeclaredSize))
-    ///   as the unknown-size hard-cap fallback.
-    /// - `options.password` — when `Some`, the archive is reopened via
-    ///   [`Archive::open_encrypted`] before the read, mirroring the
-    ///   password-aware behavior of the disk extraction paths.
-    /// - `options.verify_crc32` — gated up front. Backends that cannot
-    ///   verify CRC32 on a streaming read return
-    ///   [`ArchiveError::Unsupported`] before any I/O runs.
-    ///
-    /// Other fields (`destination`, `overwrite`, `preserve_*`, `filter`,
-    /// `progress`) describe disk-write or selective traversal semantics
-    /// and have no effect on a single stream read.
-    ///
-    /// `bound` shapes the backend budget and the output cap exactly as
-    /// documented on [`Archive::extract_to_stream`];
-    /// [`StreamBound::DeclaredSize`](crate::streaming::StreamBound::DeclaredSize)
-    /// uses the effective entry ceiling —
-    /// `min(options.limits.max_file_size, options.limits.max_total_size)`
-    /// — as the unknown-size fallback (R0001-0011).
-    ///
-    /// Violation classification is identical to
-    /// [`Archive::extract_to_stream`]'s: a bound violation arrives either
-    /// as a typed [`ArchiveError`] from this call (staging backends) or as
-    /// an [`io::Error`](std::io::Error) from a later read (the incremental
-    /// libarchive path). Under
-    /// [`StreamBound::DeclaredSize`](crate::StreamBound::DeclaredSize) the
-    /// two pair; under `Cap(n)` and `Unbounded` only the budget row is
-    /// uniform across backends — see the table on
-    /// [`StreamBound`](crate::StreamBound) (DCR-006 Amendments 4 and 5).
-    pub fn extract_to_stream_with_options(
+    pub(crate) fn extract_to_stream_with_options(
         &self,
         file_path: &str,
         options: &ExtractionOptions,
@@ -1268,27 +983,7 @@ impl Archive {
         })
     }
 
-    /// Core selective extraction primitive (AD 0029).
-    ///
-    /// Traverses the archive once with a shared handle, materializing only
-    /// entries for which `predicate` returns true. Link entries in the
-    /// selection are surfaced as `SkippedSymlink`/`SkippedHardLink` warnings
-    /// per FR-022 — they do not produce errors.
-    ///
-    /// # Bomb-detection caveat for selective extraction
-    ///
-    /// The archive-level compression-ratio guard
-    /// (`ExtractionLimits::max_compression_ratio`) uses the archive's full
-    /// on-disk size as the denominator and the **selected** uncompressed
-    /// size as the numerator. For very small selections from CRC-less
-    /// compressed formats (TAR.GZ, TAR.BZ2, TAR.XZ — which lack per-entry
-    /// compressed sizes) this is more permissive than a true per-entry
-    /// ratio would be: a hostile archive could pack a single huge entry
-    /// and rely on the small selection to pull the computed ratio below
-    /// the threshold. When extracting subsets from untrusted archives in
-    /// those formats, tighten `ExtractionLimits::max_total_size` and
-    /// `max_file_size` rather than relying on the ratio alone.
-    pub fn extract_some<F>(
+    pub(crate) fn extract_some<F>(
         &self,
         mut predicate: F,
         mut options: ExtractionOptions,
@@ -1324,11 +1019,7 @@ impl Archive {
         )
     }
 
-    /// Extract files matching a predicate.
-    ///
-    /// Thin wrapper over [`Archive::extract_some`] — single-pass through the
-    /// archive with warning-aware return (FR-022).
-    pub fn extract_filtered<F>(
+    pub(crate) fn extract_filtered<F>(
         &self,
         predicate: F,
         options: ExtractionOptions,
@@ -1339,30 +1030,7 @@ impl Archive {
         self.extract_some(predicate, options)
     }
 
-    /// Extract multiple files by their paths.
-    ///
-    /// Validates every path exists in the archive, then delegates to
-    /// [`Archive::extract_some`] — the archive is traversed once per
-    /// AD 0029 regardless of how many paths are selected.
-    ///
-    /// # Arguments
-    ///
-    /// * `paths` - Array of file paths within the archive to extract
-    /// * `options` - Extraction options including destination directory
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use unified_archive::{Archive, ExtractionOptions};
-    ///
-    /// let archive = Archive::open("backup.zip")?;
-    /// archive.extract_files(
-    ///     &["readme.txt", "src/main.rs", "config.json"],
-    ///     ExtractionOptions::new("./output"),
-    /// )?;
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    pub fn extract_files(
+    pub(crate) fn extract_files(
         &self,
         paths: &[&str],
         mut options: ExtractionOptions,
@@ -1426,7 +1094,7 @@ impl Archive {
                 operation: ops::EXTRACT_FILES.to_string(),
                 reason: format!(
                     "Archive contains {} entries with path '{}'; extract_files cannot disambiguate. \
-                     Use Archive::extract_by_ids() with the desired entry IDs from list_files() instead.",
+                     Use ArchiveState::extract_by_ids() with the desired entry IDs from list_files() instead.",
                     count, dup_path
                 ),
             });
@@ -1449,75 +1117,7 @@ impl Archive {
         )
     }
 
-    /// Extract files by their IDs.
-    ///
-    /// Extracts files using their sequential indices (0-based) from the
-    /// archive's file list. The ID is consistent across all archive formats
-    /// and represents the position returned by `list_files()`.
-    ///
-    /// Validates every ID, then delegates to [`Archive::extract_some`] — the
-    /// archive is traversed once per AD 0029 regardless of how many IDs are
-    /// selected.
-    ///
-    /// # Reaching an entry whose name is not valid UTF-8
-    ///
-    /// This is the supported route, and it is why no by-raw-bytes selector
-    /// exists (AD 0064, amended 2026-09-03). Selection here is positional:
-    /// an ID indexes the listing and no name string participates, so an
-    /// entry is reachable even when its archived name cannot be spelled as
-    /// a `&str`. Pair it with [`ArchiveEntry::raw_path`](crate::ArchiveEntry::raw_path),
-    /// which carries the exact stored bytes — find by bytes, act by ID:
-    ///
-    /// ```no_run
-    /// # use unified_archive::{Archive, ExtractionOptions};
-    /// # let archive = Archive::open("names.tar")?;
-    /// let entries = archive.list_files()?;
-    /// let wanted = entries
-    ///     .iter()
-    ///     .find(|e| e.raw_path() == Some(&b"caf\xFF.txt"[..]))
-    ///     .expect("the entry is listed");
-    /// archive.extract_by_ids(&[wanted.id()], ExtractionOptions::new("./out"))?;
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    ///
-    /// The `&str`-keyed routes cannot always do this: two distinct raw
-    /// names can lossy-decode to the same string, and those routes refuse
-    /// the ambiguity rather than guess — pointing here. An ID is unique by
-    /// construction, so a raw-bytes key would be no less ambiguous than the
-    /// lossy one it replaced, only less often.
-    ///
-    /// **What this does not promise: a byte-faithful destination name.**
-    /// The right entry is selected and its exact bytes are written, but the
-    /// file lands under the lossy name, because the destination hand-off is
-    /// still lossy (OI-0076-001 Required Actions 2 and 4). Two entries whose
-    /// names collide therefore also collide on disk.
-    ///
-    /// # Arguments
-    ///
-    /// * `ids` - Array of file IDs (indices) to extract
-    /// * `options` - Extraction options including destination directory
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use unified_archive::{Archive, ExtractionOptions};
-    ///
-    /// let archive = Archive::open("backup.rar")?;
-    /// let entries = archive.list_files()?;
-    ///
-    /// // Print files with IDs
-    /// for entry in entries.iter() {
-    ///     println!("[{}] {}", entry.id(), entry.path());
-    /// }
-    ///
-    /// // Extract files with IDs 0 and 2
-    /// archive.extract_by_ids(
-    ///     &[0, 2],
-    ///     ExtractionOptions::new("./output"),
-    /// )?;
-    /// # Ok::<(), unified_archive::ArchiveError>(())
-    /// ```
-    pub fn extract_by_ids(
+    pub(crate) fn extract_by_ids(
         &self,
         ids: &[usize],
         mut options: ExtractionOptions,
@@ -1582,19 +1182,11 @@ impl Archive {
 /// lands, the wrap becomes `&ReadArchive` so the token cannot
 /// accidentally be obtained from a write/modify-mode handle.
 pub(crate) struct ValidatedSource<'a> {
-    archive: &'a Archive,
+    archive: &'a ArchiveState,
 }
 
 impl ValidatedSource<'_> {
     #[cfg_attr(not(feature = "integrity"), allow(dead_code))]
-    /// Decode `file_path` against the already-validated archive, skipping the
-    /// per-call entry-list rebuild and safety pre-check the public extraction
-    /// APIs perform.
-    ///
-    /// The by-NAME route, and the fallback for a backend with no id-based
-    /// stream. Prefer [`Self::extract_to_stream_by_id`]: this one still runs
-    /// `validate_single_entry`, which refuses a duplicate path, so it cannot
-    /// address one of two records that share a name (R0002-0029).
     pub(crate) fn extract_to_stream(
         &self,
         file_path: &str,
@@ -1708,7 +1300,7 @@ mod tests;
 /// and both cancellation points.
 #[cfg(test)]
 mod extract_file_progress_tests {
-    use super::{Archive, ArchiveError, ExtractionOptions};
+    use super::{ArchiveError, ArchiveState, ExtractionOptions};
     use crate::error::ops;
     use crate::test_utils::fixture;
     use std::ops::ControlFlow;
@@ -1728,7 +1320,7 @@ mod extract_file_progress_tests {
         std::path::PathBuf,
     ) {
         let temp = tempfile::tempdir().unwrap();
-        let archive = Archive::open(fixture("test.zip")).unwrap();
+        let archive = ArchiveState::open(fixture("test.zip")).unwrap();
         let entries = archive.list_files().unwrap();
         let entry = entries
             .iter()

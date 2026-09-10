@@ -94,7 +94,7 @@
 //! 0053. Use that as the umbrella reference.
 
 use crate::archive::{
-    Archive, ArchiveBackend, ArchiveMode, ReadArchiveBackend, WriteArchiveBackend,
+    ArchiveBackend, ArchiveMode, ArchiveState, ReadArchiveBackend, WriteArchiveBackend,
 };
 use crate::entry::ArchiveEntry;
 use crate::error::{ArchiveError, ArchiveWarning, Result};
@@ -1018,7 +1018,7 @@ pub(crate) fn dispatch_read_backend<T>(
 /// through — modification needs the read view to enumerate retained
 /// entries during `commit_changes`.
 pub(crate) fn dispatch_read_archive<T>(
-    archive: &Archive,
+    archive: &ArchiveState,
     op: &'static str,
     f: impl FnOnce(&dyn ReadBackend) -> Result<T>,
 ) -> Result<T> {
@@ -1028,7 +1028,7 @@ pub(crate) fn dispatch_read_archive<T>(
     dispatch_read_backend(&archive.backend, op, f)
 }
 
-impl Archive {
+impl ArchiveState {
     /// Centralized listing dispatch shared by the cached `Archive::list_files`
     /// and the uncached `Archive::list_files_for_limits` paths. Lives here
     /// alongside [`dispatch_read_archive`] so every per-backend match

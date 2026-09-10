@@ -1,4 +1,5 @@
 use super::*;
+use crate::Archive;
 use crate::options::WritableFormat;
 use crate::test_utils::fixture;
 
@@ -694,7 +695,8 @@ fn test_validate_pending_commit_rejects_format_override_mismatch() {
     archive.add_entry("added.txt", b"added").unwrap();
 
     let err = archive
-        .validate_pending_commit(archive.modifications.as_ref().unwrap())
+        .state()
+        .validate_pending_commit(archive.state().modifications.as_ref().unwrap())
         .unwrap_err();
     assert!(matches!(err, ArchiveError::OperationBlocked { .. }));
     assert!(
@@ -722,7 +724,8 @@ fn test_validate_pending_commit_rejects_password_in_options() {
     archive.add_entry("added.txt", b"added").unwrap();
 
     let err = archive
-        .validate_pending_commit(archive.modifications.as_ref().unwrap())
+        .state()
+        .validate_pending_commit(archive.state().modifications.as_ref().unwrap())
         .unwrap_err();
     assert!(
         err.to_string().contains("password"),
@@ -757,7 +760,8 @@ fn test_validate_pending_commit_rejects_wild_retained_directory_path() {
     // The non-consuming gate (the `try_commit_changes` path) fires
     // before any temp file exists, labeled with the commit gate…
     let gate_err = archive
-        .validate_pending_commit(archive.modifications.as_ref().unwrap())
+        .state()
+        .validate_pending_commit(archive.state().modifications.as_ref().unwrap())
         .unwrap_err();
     assert!(matches!(gate_err, ArchiveError::OperationBlocked { .. }));
     let gate_msg = gate_err.to_string();
@@ -814,7 +818,8 @@ fn test_commit_changes_allows_add_at_dropped_symlink_path() {
         .add_entry("link_path", b"now a regular file")
         .unwrap();
     archive
-        .validate_pending_commit(archive.modifications.as_ref().unwrap())
+        .state()
+        .validate_pending_commit(archive.state().modifications.as_ref().unwrap())
         .unwrap();
     archive.commit_changes().unwrap();
 
@@ -1060,13 +1065,14 @@ fn commit_plan_rejects_a_backup_suffix_that_would_escape_the_directory() {
 
     for bad in ["/../evil", "..\\evil", "", "sub/dir"] {
         let mut modify = modify_handle_with_pending_change(temp.path(), "esc.zip");
-        modify.mod_options = Some(ModificationOptions {
+        modify.state_mut().mod_options = Some(ModificationOptions {
             create_backup: true,
             backup_suffix: bad.to_string(),
             ..Default::default()
         });
 
         let plan = modify
+            .state_mut()
             .commit_plan()
             .expect("planning must succeed")
             .expect("a pending change means a plan");
@@ -1088,13 +1094,13 @@ fn commit_plan_rejects_a_backup_suffix_that_would_escape_the_directory() {
 fn commit_plan_keeps_a_backup_suffix_that_is_merely_unusual() {
     let temp = tempfile::tempdir().unwrap();
     let mut modify = modify_handle_with_pending_change(temp.path(), "keep.zip");
-    modify.mod_options = Some(ModificationOptions {
+    modify.state_mut().mod_options = Some(ModificationOptions {
         create_backup: true,
         backup_suffix: ".backup-2026".to_string(),
         ..Default::default()
     });
 
-    let plan = modify.commit_plan().unwrap().unwrap();
+    let plan = modify.state_mut().commit_plan().unwrap().unwrap();
     assert_eq!(plan.mod_options.backup_suffix, ".backup-2026");
 }
 
@@ -1112,7 +1118,7 @@ fn commit_plan_stages_beside_the_original_and_keeps_its_extension() {
     let mut modify = modify_handle_with_pending_change(temp.path(), "beside.zip");
     let archive_path = temp.path().join("beside.zip");
 
-    let plan = modify.commit_plan().unwrap().unwrap();
+    let plan = modify.state_mut().commit_plan().unwrap().unwrap();
 
     assert_eq!(
         plan.temp_path.parent(),
@@ -1156,9 +1162,9 @@ fn commit_plan_stages_beside_the_original_and_keeps_its_extension() {
 fn commit_plan_staging_names_are_unique_within_one_process() {
     let temp = tempfile::tempdir().unwrap();
     let mut h1 = modify_handle_with_pending_change(temp.path(), "u1.zip");
-    let a = h1.commit_plan().unwrap().unwrap();
+    let a = h1.state_mut().commit_plan().unwrap().unwrap();
     let mut h2 = modify_handle_with_pending_change(temp.path(), "u2.zip");
-    let b = h2.commit_plan().unwrap().unwrap();
+    let b = h2.state_mut().commit_plan().unwrap().unwrap();
     assert_ne!(
         a.temp_path, b.temp_path,
         "two commits in one process must not share a staging path"
@@ -1180,13 +1186,13 @@ fn commit_plan_returns_none_for_an_empty_tracker_and_creates_nothing() {
     archive.finish().unwrap();
 
     let mut modify = Archive::modify(&path).unwrap();
-    modify.mod_options = Some(ModificationOptions {
+    modify.state_mut().mod_options = Some(ModificationOptions {
         create_backup: true,
         ..Default::default()
     });
 
     assert!(
-        modify.commit_plan().unwrap().is_none(),
+        modify.state_mut().commit_plan().unwrap().is_none(),
         "an empty tracker must plan nothing"
     );
 
@@ -1218,7 +1224,7 @@ fn commit_plan_refuses_a_handle_that_is_not_in_modify_mode() {
     let mut reader = Archive::open(&path).unwrap();
     // Matched rather than `expect_err`: `CommitPlan` cannot be `Debug`,
     // because `EntrySource::Reader` holds a `Box<dyn Read>`.
-    let err = match reader.commit_plan() {
+    let err = match reader.state_mut().commit_plan() {
         Err(e) => e,
         Ok(_) => panic!("a Read-mode handle must be refused"),
     };

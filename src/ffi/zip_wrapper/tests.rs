@@ -33,7 +33,7 @@ fn validate_then_list_files_serves_the_cached_listing() {
     // reason to drop the guard that keeps the assertion honest in profiles
     // where it is refutable (AD 0058).
     #[allow(irrefutable_let_patterns)]
-    let ArchiveBackend::Read(ReadArchiveBackend::ZipReader(zip)) = &archive.backend else {
+    let ArchiveBackend::Read(ReadArchiveBackend::ZipReader(zip)) = &archive.state().backend else {
         panic!("a .zip must open on the ZipReader backend");
     };
 
@@ -45,7 +45,7 @@ fn validate_then_list_files_serves_the_cached_listing() {
         "Archive::open must not parse the central directory (AD 0052 first-operation validation)"
     );
     assert!(
-        archive.entry_cache.get().is_none(),
+        archive.state().entry_cache.get().is_none(),
         "Archive::open must not populate the facade listing cache"
     );
 
@@ -70,7 +70,13 @@ fn validate_then_list_files_serves_the_cached_listing() {
     // Same `Arc` allocation ⇒ not even a fresh Arc was wrapped around a
     // fresh Vec; the facade cache is a clone of the backend's.
     assert_eq!(
-        Arc::as_ptr(archive.entry_cache.get().expect("facade cache populated")),
+        Arc::as_ptr(
+            archive
+                .state()
+                .entry_cache
+                .get()
+                .expect("facade cache populated")
+        ),
         parsed_arc,
         "the facade listing cache must share the backend's Arc, not a second snapshot"
     );

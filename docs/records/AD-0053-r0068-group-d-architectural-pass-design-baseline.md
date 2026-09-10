@@ -461,3 +461,52 @@ survive into the tagged 0.4.0.
 **Correction to an inline-test claim.** For the record, `src/archive.rs` today contains **no** inline
 `#[cfg(test)]` blocks at all — the four `#[cfg(test)]` sites are `mod` declarations pointing at
 child files (`tests`, `in_place_payload_tests`, `sfx_fallback_error_tests`, `sfx_payload_cap_tests`).
+
+## Amendment (2026-09-10, ticgit `9448d8` — D2's reshape landed, and it needed a second half D2 did not name)
+
+The 2026-08-04 reconciliation recorded D2 as shipped "additively behind `v2-api`, not as the reshape
+planned here". The reshape has now landed, and this amendment records both what D2 specified and the
+part it did not.
+
+**D2's backend split is built as specified.** `ReadArchiveBackend` holds `Unrar`, `SevenZ`,
+`ZipReader` and `Libarchive`; `WriteArchiveBackend` holds `ZipWriter` and `Libarchive`;
+`ArchiveBackend` is the two-variant sum of them. The asymmetry is load-bearing and could not be
+stated by the flat enum it replaces: there is no `Unrar` write arm because RAR creation is an
+external-CLI feature and never a backend of this crate's own, and no `SevenZ` write arm because 7z
+*creation* routes through libarchive while `sevenz-rust2` is read-only here. `Libarchive` appears in
+both halves because `LibarchiveArchive` is one type with two constructors.
+
+Splitting it surfaced two arms that the flat enum had collapsed and that were answering the wrong
+way. `extract_file` matched `Libarchive` once and served both modes through the reader, so a
+libarchive handle open for *writing* reached the reader and failed inside it; it now returns
+`write_mode_only`, like the ZIP writer beside it. `bound_identity` likewise answered a write
+handle's question from its reader; a libarchive write handle now returns `None`, on the same footing
+as the ZIP writer — nothing is on disk yet to bind to.
+
+**What D2 did not name, and why the split alone was not enough.** D2 framed the god-object problem
+as the backend enum. It is not, or not only: the typed handles were built by *wrapping an
+`Archive`*, and an `Archive` is thirteen fields and seventy public methods, of which the backend is
+one. Splitting the enum leaves the handles still holding the god object, so "remove the legacy
+facade" — migration step 4 — would still have deleted the thing the replacement is made of.
+
+So the state moved rather than the backend alone. `ArchiveState` is crate-private and carries the
+thirteen fields, the `Drop` impl, and the implementations of all seventy public methods. `Archive`
+is now `pub struct Archive { state: ArchiveState }` in `src/archive/facade.rs`, seventy one-line
+forwarders, and the v2 handles hold an `ArchiveState` directly. `ReadArchive`'s field is
+`state: ArchiveState`; the ticket's acceptance grep for `inner: Archive` finds nothing, and it finds
+nothing because the dependency is gone rather than because the name changed.
+
+**This is a divergence from D2's letter and the record says so rather than diverging silently**,
+which is what criterion 2 of `9448d8` asks for. D2 called for the backend split; what shipped is the
+backend split *plus* a state extraction D2 did not specify. Nothing D2 asked for was dropped.
+
+**Documentation lives on the forwarders, not on `ArchiveState`.** Rustdoc renders only public items,
+so docs on a crate-private method reach nobody; and the forwarders are one line each, so nothing
+sits between a contract and the code it describes. The 1,900 doc lines moved rather than being
+copied, so there is one copy to maintain.
+
+**What remains of the migration.** Step 4 is now *possible* and is deliberately not taken here:
+`Archive` carries no `#[deprecated]` yet, and the ticket is explicit that the deprecation and the
+removal must not ride one release. `tests/v2_api_test.rs` passed unchanged through the whole
+re-implementation, which is the ticket's own stated signal that the public surface did not move.
+

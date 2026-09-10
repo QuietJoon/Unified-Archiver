@@ -28,7 +28,7 @@
 
 #![cfg(feature = "v2-api")]
 
-use crate::archive::{Archive, ArchiveMode};
+use crate::archive::{ArchiveMode, ArchiveState};
 use crate::entry::ArchiveEntry;
 use crate::error::{ArchiveWarning, Result, ResultWithWarnings};
 use crate::format::ArchiveFormat;
@@ -56,75 +56,75 @@ use std::path::{Path, PathBuf};
 /// internally so every read path benefits from the same backend
 /// implementations and option plumbing.
 pub struct ReadArchive {
-    inner: Archive,
+    state: ArchiveState,
 }
 
 impl ReadArchive {
     /// Open an existing archive for reading (mirrors
     /// [`Archive::open`]).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let inner = Archive::open(path)?;
-        debug_assert_eq!(inner.mode, ArchiveMode::Read);
-        Ok(Self { inner })
+        let state = ArchiveState::open(path)?;
+        debug_assert_eq!(state.mode, ArchiveMode::Read);
+        Ok(Self { state })
     }
 
     /// Open an encrypted archive with the supplied password
     /// (mirrors [`Archive::open_encrypted`]).
     pub fn open_encrypted(path: impl AsRef<Path>, password: impl AsRef<str>) -> Result<Self> {
-        let inner = Archive::open_encrypted(path, password)?;
+        let state = ArchiveState::open_encrypted(path, password)?;
         // R0076-0084: assert read-mode in every typed constructor so a
         // future drift in the legacy facade can't slip through unnoticed.
-        debug_assert_eq!(inner.mode, ArchiveMode::Read);
-        Ok(Self { inner })
+        debug_assert_eq!(state.mode, ArchiveMode::Read);
+        Ok(Self { state })
     }
 
     /// Open an archive that begins at a non-zero byte offset
     /// (mirrors [`Archive::open_at_offset`]).
     #[cfg(feature = "sfx")]
     pub fn open_at_offset(path: impl AsRef<Path>, offset: u64) -> Result<Self> {
-        let inner = Archive::open_at_offset(path, offset)?;
-        debug_assert_eq!(inner.mode, ArchiveMode::Read);
-        Ok(Self { inner })
+        let state = ArchiveState::open_at_offset(path, offset)?;
+        debug_assert_eq!(state.mode, ArchiveMode::Read);
+        Ok(Self { state })
     }
 
     /// Open a self-extracting archive (mirrors
     /// [`Archive::open_sfx`]).
     #[cfg(feature = "sfx")]
     pub fn open_sfx(path: impl AsRef<Path>) -> Result<Self> {
-        let inner = Archive::open_sfx(path)?;
-        debug_assert_eq!(inner.mode, ArchiveMode::Read);
-        Ok(Self { inner })
+        let state = ArchiveState::open_sfx(path)?;
+        debug_assert_eq!(state.mode, ArchiveMode::Read);
+        Ok(Self { state })
     }
 
     /// On-disk path the archive was opened from.
     pub fn path(&self) -> &Path {
-        self.inner.path()
+        self.state.path()
     }
 
     /// Detected archive format.
     pub fn format(&self) -> ArchiveFormat {
-        self.inner.format()
+        self.state.format()
     }
 
     /// List every entry's metadata.
     pub fn list_files(&self) -> Result<&[ArchiveEntry]> {
-        self.inner.list_files()
+        self.state.list_files()
     }
 
     /// Extract every file to `options.destination`.
     pub fn extract_all(&self, options: ExtractionOptions) -> Result<ResultWithWarnings<()>> {
-        self.inner.extract_all(options)
+        self.state.extract_all(options)
     }
 
     /// Take the advisories the backend produced while reading this archive.
     /// See [`Archive::take_backend_warnings`].
     pub fn take_backend_warnings(&self) -> Vec<crate::error::ArchiveWarning> {
-        self.inner.take_backend_warnings()
+        self.state.take_backend_warnings()
     }
 
     /// Extract `file_path` into memory.
     pub fn extract_to_memory(&self, file_path: &str) -> Result<Vec<u8>> {
-        self.inner.extract_to_memory(file_path)
+        self.state.extract_to_memory(file_path)
     }
 
     /// Extract `file_path` as a streaming reader under an explicit
@@ -134,7 +134,7 @@ impl ReadArchive {
         file_path: &str,
         bound: StreamBound,
     ) -> Result<StreamingExtractor> {
-        self.inner.extract_to_stream(file_path, bound)
+        self.state.extract_to_stream(file_path, bound)
     }
 
     /// Cheap probe: parse the archive's directory / TOC and report
@@ -156,7 +156,7 @@ impl ReadArchive {
     /// [`ReadArchive::list_files`] is served from the cache instead of
     /// parsing a second time.
     pub fn validate(&self) -> Result<()> {
-        self.inner.validate()
+        self.state.validate()
     }
 
     /// Walk every file entry and report integrity failures.
@@ -164,13 +164,13 @@ impl ReadArchive {
     /// Decodes **every payload** — see [`ReadArchive::validate`] for the
     /// cheap metadata-only well-formedness probe.
     pub fn validate_integrity(&self) -> Result<ValidationReport> {
-        self.inner.validate_integrity()
+        self.state.validate_integrity()
     }
 
     /// Detect the archive's multipart layout (typed return per
     /// R0075-0083).
     pub fn multipart_layout(&self) -> Result<MultipartLayout> {
-        self.inner.multipart_layout()
+        self.state.multipart_layout()
     }
 
     /// The typed volume-set report, including what is *wrong* with the set
@@ -180,17 +180,17 @@ impl ReadArchive {
     /// files, and what is missing or duplicated among them". Reach for it when
     /// a shorter-than-expected part list needs explaining.
     pub fn volume_set_report(&self) -> Result<crate::format::multipart::VolumeSetReport> {
-        self.inner.volume_set_report()
+        self.state.volume_set_report()
     }
 
     /// Compute the archive's content-multiset digest.
     pub fn calculate_manifest_digest(&self) -> Result<String> {
-        self.inner.calculate_manifest_digest()
+        self.state.calculate_manifest_digest()
     }
 
     /// Probe whether the archive uses encryption (best-effort).
     pub fn is_encrypted(&self) -> Result<bool> {
-        self.inner.is_encrypted()
+        self.state.is_encrypted()
     }
 
     /// Detect whether `path` is a self-extracting archive (mirrors
@@ -198,7 +198,7 @@ impl ReadArchive {
     /// API symmetry with the typed handle).
     #[cfg(feature = "sfx")]
     pub fn detect_sfx(path: impl AsRef<Path>) -> Result<SfxDetectionResult> {
-        Archive::detect_sfx(path)
+        ArchiveState::detect_sfx(path)
     }
 
     // ── Parity additions (R0076-0085): full read surface ────────────
@@ -211,35 +211,35 @@ impl ReadArchive {
         path: impl AsRef<Path>,
         progress: Option<SfxStagingProgress>,
     ) -> Result<Self> {
-        let inner = Archive::open_with_sfx_progress(path, progress)?;
-        debug_assert_eq!(inner.mode, ArchiveMode::Read);
-        Ok(Self { inner })
+        let state = ArchiveState::open_with_sfx_progress(path, progress)?;
+        debug_assert_eq!(state.mode, ArchiveMode::Read);
+        Ok(Self { state })
     }
 
     /// Extract the executable stub from an SFX archive for analysis
     /// (mirrors the static [`Archive::extract_stub`]).
     #[cfg(feature = "sfx")]
     pub fn extract_stub(path: impl AsRef<Path>, detection: &SfxDetectionResult) -> Result<Vec<u8>> {
-        Archive::extract_stub(path, detection)
+        ArchiveState::extract_stub(path, detection)
     }
 
     /// Pure extension-derived format guess (mirrors
     /// [`Archive::extension_format`]). Compare against
     /// [`ReadArchive::format`] to detect extension/content mismatches.
     pub fn extension_format(&self) -> Option<ArchiveFormat> {
-        self.inner.extension_format()
+        self.state.extension_format()
     }
 
     /// Whether the archive uses solid compression (mirrors
     /// [`Archive::is_solid`]).
     pub fn is_solid(&self) -> Result<bool> {
-        self.inner.is_solid()
+        self.state.is_solid()
     }
 
     /// Whether the archive carries a recovery record — RAR/RAR5 only
     /// (mirrors [`Archive::has_recovery_record`]).
     pub fn has_recovery_record(&self) -> Result<bool> {
-        self.inner.has_recovery_record()
+        self.state.has_recovery_record()
     }
 
     /// Recovery-record percentage when present — RAR/RAR5 only
@@ -251,37 +251,37 @@ impl ReadArchive {
     /// — for a number sitting in plain sight in the header. See
     /// [`Archive::recovery_percentage`] for the range and the RAR4 caveat.
     pub fn recovery_percentage(&self) -> Result<Option<u16>> {
-        self.inner.recovery_percentage()
+        self.state.recovery_percentage()
     }
 
     /// Count of entries in the archive (mirrors
     /// [`Archive::entry_count`]).
     pub fn entry_count(&self) -> Result<usize> {
-        self.inner.entry_count()
+        self.state.entry_count()
     }
 
     /// Find the first entry matching `path` (mirrors
     /// [`Archive::find_entry`]).
     pub fn find_entry(&self, path: &str) -> Result<Option<ArchiveEntry>> {
-        self.inner.find_entry(path)
+        self.state.find_entry(path)
     }
 
     /// Find every entry matching `path` (mirrors
     /// [`Archive::find_entries`]).
     pub fn find_entries(&self, path: &str) -> Result<Vec<ArchiveEntry>> {
-        self.inner.find_entries(path)
+        self.state.find_entries(path)
     }
 
     /// Owned, uncached listing for safety-limit pre-checks (mirrors
     /// [`Archive::list_files_for_limits`]).
     pub fn list_files_for_limits(&self) -> Result<Vec<ArchiveEntry>> {
-        self.inner.list_files_for_limits()
+        self.state.list_files_for_limits()
     }
 
     /// Archive-level CRC32 summary (mirrors
     /// [`Archive::calculate_archive_crc`]).
     pub fn calculate_archive_crc(&self) -> Result<u32> {
-        self.inner.calculate_archive_crc()
+        self.state.calculate_archive_crc()
     }
 
     /// Content-multiset digest plus total uncompressed size (mirrors
@@ -296,7 +296,7 @@ impl ReadArchive {
     pub fn calculate_content_multiset_digest_and_size(
         &self,
     ) -> Result<(String, SizedContentTotal)> {
-        self.inner.calculate_content_multiset_digest_and_size()
+        self.state.calculate_content_multiset_digest_and_size()
     }
 
     /// Legacy manifest-summary shim (mirrors
@@ -304,26 +304,26 @@ impl ReadArchive {
     /// to [`SizedContentTotal`] — see that method for why the shim did
     /// not keep its `u64` for source-compat).
     pub fn calculate_manifest_summary(&self) -> Result<(String, SizedContentTotal)> {
-        self.inner.calculate_manifest_summary()
+        self.state.calculate_manifest_summary()
     }
 
     /// Untyped multipart detection (mirrors
     /// [`Archive::detect_multipart`]). Prefer
     /// [`ReadArchive::multipart_layout`] for new code.
     pub fn detect_multipart(&self) -> Result<(bool, Vec<PathBuf>)> {
-        self.inner.detect_multipart()
+        self.state.detect_multipart()
     }
 
     /// Surface symlink/hardlink warnings without extracting (mirrors
     /// [`Archive::check_symlinks`]).
     pub fn check_symlinks(&self) -> Result<Vec<ArchiveWarning>> {
-        self.inner.check_symlinks()
+        self.state.check_symlinks()
     }
 
     /// Extract a single file to `options.destination` (mirrors
     /// [`Archive::extract_file`]).
     pub fn extract_file(&self, file_path: &str, options: ExtractionOptions) -> Result<()> {
-        self.inner.extract_file(file_path, options)
+        self.state.extract_file(file_path, options)
     }
 
     /// Extract a name-selected subset to disk (mirrors
@@ -333,7 +333,7 @@ impl ReadArchive {
         paths: &[&str],
         options: ExtractionOptions,
     ) -> Result<ResultWithWarnings<()>> {
-        self.inner.extract_files(paths, options)
+        self.state.extract_files(paths, options)
     }
 
     /// Extract an id-selected subset to disk, preserving entry
@@ -348,7 +348,7 @@ impl ReadArchive {
         ids: &[usize],
         options: ExtractionOptions,
     ) -> Result<ResultWithWarnings<()>> {
-        self.inner.extract_by_ids(ids, options)
+        self.state.extract_by_ids(ids, options)
     }
 
     /// Extract entries matching `predicate` in a single pass (mirrors
@@ -361,7 +361,7 @@ impl ReadArchive {
     where
         F: FnMut(&ArchiveEntry) -> bool,
     {
-        self.inner.extract_some(predicate, options)
+        self.state.extract_some(predicate, options)
     }
 
     /// Alias for [`ReadArchive::extract_some`] (mirrors
@@ -374,7 +374,7 @@ impl ReadArchive {
     where
         F: FnMut(&ArchiveEntry) -> bool,
     {
-        self.inner.extract_filtered(predicate, options)
+        self.state.extract_filtered(predicate, options)
     }
 
     /// Extract a single file into memory honoring `options` (mirrors
@@ -384,7 +384,7 @@ impl ReadArchive {
         file_path: &str,
         options: &ExtractionOptions,
     ) -> Result<Vec<u8>> {
-        self.inner
+        self.state
             .extract_to_memory_with_options(file_path, options)
     }
 
@@ -397,7 +397,7 @@ impl ReadArchive {
         options: &ExtractionOptions,
         bound: StreamBound,
     ) -> Result<StreamingExtractor> {
-        self.inner
+        self.state
             .extract_to_stream_with_options(file_path, options, bound)
     }
 }
@@ -422,20 +422,20 @@ impl ReadArchive {
 /// finalization owner: the inner [`Archive`]'s legacy `Drop`-finalize
 /// is suppressed so finalization, and its warning, happen exactly once.
 pub struct WriteArchive {
-    inner: Option<Archive>,
+    state: Option<ArchiveState>,
 }
 
 impl WriteArchive {
     /// Create a new archive with the supplied options.
     pub fn create(path: impl AsRef<Path>, options: CompressionOptions) -> Result<Self> {
-        let inner = Archive::create(path, options)?;
-        Ok(Self { inner: Some(inner) })
+        let state = ArchiveState::create(path, options)?;
+        Ok(Self { state: Some(state) })
     }
 
     /// Create a ZIP archive (mirrors [`Archive::create_zip`]).
     pub fn create_zip(path: impl AsRef<Path>, opts: ZipCompressionOptions) -> Result<Self> {
-        let inner = Archive::create_zip(path, opts)?;
-        Ok(Self { inner: Some(inner) })
+        let state = ArchiveState::create_zip(path, opts)?;
+        Ok(Self { state: Some(state) })
     }
 
     /// Create a 7-Zip archive (mirrors
@@ -444,8 +444,8 @@ impl WriteArchive {
         path: impl AsRef<Path>,
         opts: SevenZCompressionOptions,
     ) -> Result<Self> {
-        let inner = Archive::create_seven_zip(path, opts)?;
-        Ok(Self { inner: Some(inner) })
+        let state = ArchiveState::create_seven_zip(path, opts)?;
+        Ok(Self { state: Some(state) })
     }
 
     /// Create a libarchive-backed archive (mirrors
@@ -454,40 +454,40 @@ impl WriteArchive {
         path: impl AsRef<Path>,
         opts: LibarchiveCompressionOptions,
     ) -> Result<Self> {
-        let inner = Archive::create_libarchive(path, opts)?;
-        Ok(Self { inner: Some(inner) })
+        let state = ArchiveState::create_libarchive(path, opts)?;
+        Ok(Self { state: Some(state) })
     }
 
-    fn inner_mut(&mut self) -> &mut Archive {
-        self.inner
+    fn state_mut(&mut self) -> &mut ArchiveState {
+        self.state
             .as_mut()
             .expect("WriteArchive has been finished; this is a logic bug")
     }
 
-    fn inner_ref(&self) -> &Archive {
-        self.inner
+    fn state_ref(&self) -> &ArchiveState {
+        self.state
             .as_ref()
             .expect("WriteArchive has been finished; this is a logic bug")
     }
 
     /// On-disk path of the output archive.
     pub fn path(&self) -> &Path {
-        self.inner_ref().path()
+        self.state_ref().path()
     }
 
     /// Output archive format.
     pub fn format(&self) -> ArchiveFormat {
-        self.inner_ref().format()
+        self.state_ref().format()
     }
 
     /// Add a file to the archive from in-memory bytes.
     pub fn add_file_from_data(&mut self, archive_path: &str, data: &[u8]) -> Result<()> {
-        self.inner_mut().add_file_from_data(archive_path, data)
+        self.state_mut().add_file_from_data(archive_path, data)
     }
 
     /// Add a file to the archive from a filesystem path.
     pub fn add_file_from_path(&mut self, fs_path: impl AsRef<Path>) -> Result<()> {
-        self.inner_mut().add_file_from_path(fs_path)
+        self.state_mut().add_file_from_path(fs_path)
     }
 
     /// Add a file to the archive from a filesystem path with a
@@ -497,37 +497,37 @@ impl WriteArchive {
         fs_path: impl AsRef<Path>,
         archive_path: &str,
     ) -> Result<()> {
-        self.inner_mut()
+        self.state_mut()
             .add_file_from_path_as(fs_path, archive_path)
     }
 
     /// Add a directory entry to the archive.
     pub fn add_directory(&mut self, archive_path: &str) -> Result<()> {
-        self.inner_mut().add_directory(archive_path)
+        self.state_mut().add_directory(archive_path)
     }
 
     /// Add a directory and all its contents recursively (mirrors
     /// [`Archive::add_directory_recursive`]). R0076-0086.
     pub fn add_directory_recursive(&mut self, fs_path: impl AsRef<Path>) -> Result<()> {
-        self.inner_mut().add_directory_recursive(fs_path)
+        self.state_mut().add_directory_recursive(fs_path)
     }
 
     /// Number of entries the writer has emitted so far (write-progress
     /// count; mirrors [`Archive::entry_count`] in Write mode).
     pub fn entry_count(&self) -> Result<usize> {
-        self.inner_ref().entry_count()
+        self.state_ref().entry_count()
     }
 
     /// Finalise the archive and return its on-disk path. This
     /// consumes the handle — calling any method on it afterwards is
     /// a compile error.
     pub fn finish(mut self) -> Result<PathBuf> {
-        let inner = self
-            .inner
+        let state = self
+            .state
             .take()
             .expect("WriteArchive has already been finished");
-        let path = inner.path().to_path_buf();
-        inner.finish()?;
+        let path = state.path().to_path_buf();
+        state.finish()?;
         Ok(path)
     }
 
@@ -548,9 +548,9 @@ impl Drop for WriteArchive {
         // warning, and (via `finalize_write_on_drop` marking the inner
         // handle finalized) suppresses the inner `Archive`'s own
         // `Drop`-finalize so finalization never happens twice.
-        if let Some(inner) = self.inner.as_mut() {
-            let path = inner.path().to_path_buf();
-            match inner.finalize_write_on_drop() {
+        if let Some(state) = self.state.as_mut() {
+            let path = state.path().to_path_buf();
+            match state.finalize_write_on_drop() {
                 Ok(()) => eprintln!(
                     "unified-archive: WriteArchive for `{}` dropped without finish() — a \
                      best-effort finalize ran, but commit errors are not surfaced this way. \
@@ -587,54 +587,54 @@ impl Drop for WriteArchive {
 /// the same dup-path namespace check + ZIP source-extras
 /// cross-check that `commit_changes` performs at its pre-write gate.
 pub struct ModifyArchive {
-    inner: Option<Archive>,
+    state: Option<ArchiveState>,
 }
 
 impl ModifyArchive {
     /// Open `path` for modification with default options.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let inner = Archive::modify(path)?;
-        Ok(Self { inner: Some(inner) })
+        let state = ArchiveState::modify(path)?;
+        Ok(Self { state: Some(state) })
     }
 
     /// Open `path` for modification with the supplied options
     /// (compression overrides, backup policy, metadata-preservation
     /// flags).
     pub fn open_with_options(path: impl AsRef<Path>, opts: ModificationOptions) -> Result<Self> {
-        let inner = Archive::modify_with_options(path, opts)?;
-        Ok(Self { inner: Some(inner) })
+        let state = ArchiveState::modify_with_options(path, opts)?;
+        Ok(Self { state: Some(state) })
     }
 
-    fn inner_mut(&mut self) -> &mut Archive {
-        self.inner
+    fn state_mut(&mut self) -> &mut ArchiveState {
+        self.state
             .as_mut()
             .expect("ModifyArchive has been committed; this is a logic bug")
     }
 
-    fn inner_ref(&self) -> &Archive {
-        self.inner
+    fn state_ref(&self) -> &ArchiveState {
+        self.state
             .as_ref()
             .expect("ModifyArchive has been committed; this is a logic bug")
     }
 
     /// On-disk path of the archive being modified.
     pub fn path(&self) -> &Path {
-        self.inner_ref().path()
+        self.state_ref().path()
     }
 
     /// Format of the archive being modified.
     pub fn format(&self) -> ArchiveFormat {
-        self.inner_ref().format()
+        self.state_ref().format()
     }
 
     /// Queue an entry addition from in-memory bytes.
     pub fn add_entry(&mut self, archive_path: &str, data: &[u8]) -> Result<()> {
-        self.inner_mut().add_entry(archive_path, data)
+        self.state_mut().add_entry(archive_path, data)
     }
 
     /// Queue an entry addition by reading from a filesystem path.
     pub fn add_entry_from_path(&mut self, archive_path: &str, fs_path: &Path) -> Result<()> {
-        self.inner_mut().add_entry_from_path(archive_path, fs_path)
+        self.state_mut().add_entry_from_path(archive_path, fs_path)
     }
 
     /// Queue an entry addition from an arbitrary reader (mirrors
@@ -650,26 +650,26 @@ impl ModifyArchive {
     where
         R: std::io::Read + Send + 'static,
     {
-        self.inner_mut()
+        self.state_mut()
             .add_entry_from_reader(archive_path, reader, size)
     }
 
     /// Queue a directory-entry addition.
     pub fn add_directory_entry(&mut self, archive_path: &str) -> Result<()> {
-        self.inner_mut().add_directory_entry(archive_path)
+        self.state_mut().add_directory_entry(archive_path)
     }
 
     /// Queue an entry replacement from in-memory bytes (mirrors
     /// [`Archive::replace_entry`]). A path with no match silently adds.
     /// R0076-0087.
     pub fn replace_entry(&mut self, archive_path: &str, data: &[u8]) -> Result<()> {
-        self.inner_mut().replace_entry(archive_path, data)
+        self.state_mut().replace_entry(archive_path, data)
     }
 
     /// Queue an entry replacement from a filesystem path (mirrors
     /// [`Archive::replace_entry_from_path`]). R0076-0087.
     pub fn replace_entry_from_path(&mut self, archive_path: &str, fs_path: &Path) -> Result<()> {
-        self.inner_mut()
+        self.state_mut()
             .replace_entry_from_path(archive_path, fs_path)
     }
 
@@ -685,7 +685,7 @@ impl ModifyArchive {
     where
         R: std::io::Read + Send + 'static,
     {
-        self.inner_mut()
+        self.state_mut()
             .replace_entry_from_reader(archive_path, reader, size)
     }
 
@@ -694,48 +694,48 @@ impl ModifyArchive {
     /// [`ArchiveEntry::id`]s that [`ModifyArchive::remove_entry_by_id`]
     /// consumes.
     pub fn list_files(&self) -> Result<&[ArchiveEntry]> {
-        self.inner_ref().list_files()
+        self.state_ref().list_files()
     }
 
     /// Count entries in the source archive (mirrors
     /// [`Archive::entry_count`]).
     pub fn entry_count(&self) -> Result<usize> {
-        self.inner_ref().entry_count()
+        self.state_ref().entry_count()
     }
 
     /// Find the first source entry matching `path` (mirrors
     /// [`Archive::find_entry`]).
     pub fn find_entry(&self, path: &str) -> Result<Option<ArchiveEntry>> {
-        self.inner_ref().find_entry(path)
+        self.state_ref().find_entry(path)
     }
 
     /// Find every source entry matching `path` (mirrors
     /// [`Archive::find_entries`]); pair the returned ids with
     /// [`ModifyArchive::remove_entry_by_id`] to target one occurrence.
     pub fn find_entries(&self, path: &str) -> Result<Vec<ArchiveEntry>> {
-        self.inner_ref().find_entries(path)
+        self.state_ref().find_entries(path)
     }
 
     /// Queue an entry removal by archive-internal path. Returns the
     /// number of entries marked for removal (1 for unique paths,
     /// possibly more for archives with duplicate-named entries).
     pub fn remove_entry(&mut self, archive_path: &str) -> Result<usize> {
-        self.inner_mut().remove_entry(archive_path)
+        self.state_mut().remove_entry(archive_path)
     }
 
     /// Queue an entry removal by stable per-listing entry id.
     pub fn remove_entry_by_id(&mut self, id: usize) -> Result<()> {
-        self.inner_mut().remove_entry_by_id(id)
+        self.state_mut().remove_entry_by_id(id)
     }
 
     /// Drop every queued operation without touching the archive.
     pub fn clear_operations(&mut self) -> Result<()> {
-        self.inner_mut().clear_operations()
+        self.state_mut().clear_operations()
     }
 
     /// Number of operations currently queued.
     pub fn pending_operations(&self) -> Result<usize> {
-        self.inner_ref().pending_operations()
+        self.state_ref().pending_operations()
     }
 
     /// **R0075-0039**: dry-run validation — confirm the queued
@@ -753,14 +753,14 @@ impl ModifyArchive {
     /// handle replacement that the legacy consuming `commit_changes`
     /// requires on rejection.
     pub fn try_commit_changes(&mut self) -> Result<()> {
-        let inner = self.inner_ref();
-        let modifications = inner.modifications.as_ref().ok_or_else(|| {
+        let state = self.state_ref();
+        let modifications = state.modifications.as_ref().ok_or_else(|| {
             crate::ArchiveError::operation_blocked(
                 crate::error::ops::COMMIT_CHANGES,
                 "No modification tracker — handle is not in modify mode",
             )
         })?;
-        inner.validate_pending_commit(modifications).map(|_| ())
+        state.validate_pending_commit(modifications).map(|_| ())
     }
 
     /// Apply every queued operation. **Consumes** the handle and the
@@ -769,11 +769,11 @@ impl ModifyArchive {
     /// the handle is gone — call [`ModifyArchive::open`] again to
     /// retry.
     pub fn commit_changes(mut self) -> Result<()> {
-        let inner = self
-            .inner
+        let state = self
+            .state
             .take()
             .expect("ModifyArchive has already been committed");
-        inner.commit_changes()
+        state.commit_changes()
     }
 }
 

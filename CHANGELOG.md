@@ -830,6 +830,32 @@ reinterpreted as response files).
 
 ### Changed
 
+- **`Archive` is now a thin facade; the implementation moved to a crate-private type** (ticgit
+  `9448d8`, AD-0053 D2). No public signature changes and no behavioural change — this is recorded
+  because it is what makes the v2 migration's last step possible, and because one collapsed
+  dispatch arm was fixed on the way.
+
+  `Archive` used to *be* the implementation: thirteen fields, seventy public methods, and the typed
+  v2 handles were built by wrapping one. "Remove the legacy facade" would therefore have deleted the
+  thing the replacement was made of. The state now lives on a crate-private `ArchiveState`;
+  `Archive` owns one and forwards to it, and so do
+  [`ReadArchive`](crate::v2::ReadArchive)/`WriteArchive`/`ModifyArchive`. `tests/v2_api_test.rs`
+  passed unchanged through the whole re-implementation, which is the check that the public surface
+  did not move.
+
+  `ArchiveBackend` also split into `ReadArchiveBackend` and `WriteArchiveBackend` as AD-0053 D2
+  prescribed. Both are crate-private, so this is invisible from outside — except that it surfaced
+  two arms the flat enum had collapsed. **A libarchive handle open for writing now returns
+  `OperationBlocked`/write-mode-only from `extract_file`** instead of reaching the reader and
+  failing inside it, and **`Archive::bound_read_identity` returns `None` for a libarchive write
+  handle** instead of answering from its reader — the same answer the ZIP writer already gave, since
+  nothing is on disk yet to bind to. Both were unreachable-in-practice paths returning the wrong
+  error.
+
+  `Archive` is **not** deprecated yet. That is deliberate: the deprecation and the removal must not
+  ride one release.
+
+
 - **SC-010 is now measured for 7z and TAR as well as ZIP, and one of the two suspected causes of
   the gap is eliminated** (ticgit `19bf87`, MADR-0033 amendment). `benches/extraction_ratio.rs`
   gains a family axis: `single_large` and `ten_mib` repeated for LZMA2 7z and for stored TAR, both

@@ -4,7 +4,7 @@
 //! or replacing entries using a copy-on-write strategy.
 
 use crate::archive::{
-    Archive, ArchiveBackend, ArchiveMode, ReadArchiveBackend, WriteArchiveBackend,
+    ArchiveBackend, ArchiveMode, ArchiveState, ReadArchiveBackend, WriteArchiveBackend,
 };
 use crate::entry::ArchiveEntry;
 use crate::error::ops;
@@ -337,7 +337,7 @@ pub(crate) fn revalidate_locked_identity(
     Ok(())
 }
 
-impl Archive {
+impl ArchiveState {
     /// Open an archive for modification
     ///
     /// Opens an existing archive in Modify mode. Modifications are tracked in memory
@@ -386,7 +386,7 @@ impl Archive {
     // the intended shape (AD-0071 / AD-0058 decision 1), not an oversight.
     #[cfg(feature = "modify")]
     #[cfg_attr(not(feature = "libarchive"), allow(unreachable_code, unused_variables))]
-    pub fn modify(path: impl AsRef<Path>) -> Result<Self> {
+    pub(crate) fn modify(path: impl AsRef<Path>) -> Result<Self> {
         let path_buf = path.as_ref().to_path_buf();
 
         // Acquire the advisory exclusive lock *before* format detection,
@@ -455,7 +455,7 @@ impl Archive {
         // R0080-0041: the encryption probe reopens the pathname; make sure
         // it still names the locked inode before probing.
         revalidate_locked_identity(ops::MODIFY, &path_buf, locked_identity)?;
-        match Archive::open_as_format(&path_buf, format) {
+        match ArchiveState::open_as_format(&path_buf, format) {
             Ok(check) => match check.is_encrypted() {
                 Ok(true) => return Err(encrypted_modify_blocked()),
                 Ok(false) => {}
@@ -536,28 +536,7 @@ impl Archive {
         })
     }
 
-    /// Open an archive for modification with explicit [`ModificationOptions`].
-    ///
-    /// Behaves identically to [`Archive::modify`] except the supplied
-    /// `options` are honored at `commit_changes()` time. When `None` is
-    /// desired (i.e. defaults), call `modify(path)` instead.
-    ///
-    /// Honored fields:
-    /// - `create_backup` + `backup_suffix`: original archive is copied to
-    ///   `<path>.<backup_suffix>` immediately before the temp file is renamed
-    ///   into place.
-    /// - `preserve_metadata`: when true, `commit_changes()` preserves
-    ///   modification time, access time, creation/birth time, and Unix
-    ///   permissions via metadata-aware add helpers on both ZipWriter
-    ///   and libarchive backends. The ZIP writer attaches a 0x5455
-    ///   ("Universal Time") extra-field block; the libarchive writer
-    ///   uses `archive_entry_set_atime` / `archive_entry_set_birthtime`.
-    ///   `Archive::open(...).list_files()` surfaces these timestamps
-    ///   back through `accessed` and `created` for ZIP archives: the
-    ///   sole `zip`-crate backend reads the 0x5455 extended-timestamp
-    ///   extra field from each central-directory record (OI-0065-002).
-    /// - `compression`: overrides compression settings during archive recreation.
-    pub fn modify_with_options(
+    pub(crate) fn modify_with_options(
         path: impl AsRef<Path>,
         options: ModificationOptions,
     ) -> Result<Self> {
@@ -583,21 +562,7 @@ impl Archive {
             .ok_or_else(|| ArchiveError::operation_blocked(op, "Archive not in Modify mode"))
     }
 
-    /// Add an entry to archive (for Modify mode) — snapshot semantic.
-    ///
-    /// The byte slice is captured into an owned `Vec<u8>` at call
-    /// time, so the caller can mutate or drop the source slice
-    /// immediately and the data is safe inside the tracker. Commit
-    /// is retryable indefinitely because the bytes are owned.
-    /// Changes are applied when `commit_changes()` is called.
-    /// In Write mode, use `add_file_from_data()` instead.
-    ///
-    /// For a 5 GB add that would blow RAM through the snapshot path,
-    /// prefer [`Archive::add_entry_from_path`] (live filesystem
-    /// path) or [`Archive::add_entry_from_reader`] (owned reader);
-    /// both stream the payload at commit time without buffering the
-    /// entire entry.
-    pub fn add_entry(&mut self, path: &str, data: &[u8]) -> Result<()> {
+    pub(crate) fn add_entry(&mut self, path: &str, data: &[u8]) -> Result<()> {
         // R0001-0071: mode gate first, then operation inputs, so a
         // read/write handle reports the mode error instead of
         // `InvalidPath` — the precedence `remove_entry` already uses.
@@ -609,26 +574,7 @@ impl Archive {
         Ok(())
     }
 
-    /// Add an entry from a filesystem path (for Modify mode) — live
-    /// path captured at call time and streamed at commit time
-    /// (AD 0062 A.4).
-    ///
-    /// Routes through the writer's `add_file_from_path` helper so
-    /// when `preserve_metadata = true` on the active
-    /// [`ModificationOptions`], source mtime / atime / btime / Unix
-    /// permissions flow into the new archive entry automatically.
-    /// Only the path is captured here — commit reopens it and
-    /// archives its contents then (the live-path design, AD 0062
-    /// A.4). A same-path replacement written before `commit_changes()`
-    /// is picked up silently: the current contents are archived. The
-    /// commit returns the underlying I/O error only when the source is
-    /// deleted or rendered unreadable by commit time; other queued
-    /// entries are unaffected.
-    ///
-    /// This is the recommended path for large file adds — the
-    /// payload never buffers in RAM and the writer's per-backend
-    /// fast path handles compression directly from the file.
-    pub fn add_entry_from_path(&mut self, archive_path: &str, fs_path: &Path) -> Result<()> {
+    pub(crate) fn add_entry_from_path(&mut self, archive_path: &str, fs_path: &Path) -> Result<()> {
         // R0001-0071: mode gate before input validation (see `add_entry`).
         let modifications = self.require_modify_tracker(ops::ADD_ENTRY)?;
         crate::security::validate_archive_internal_path(archive_path)?;
@@ -639,32 +585,7 @@ impl Archive {
         Ok(())
     }
 
-    /// Add an entry from an owned reader (for Modify mode) — live
-    /// stream captured at call time and consumed at commit time
-    /// (AD 0062 A.4).
-    ///
-    /// `size`:
-    /// - `Some(n)` is trusted as the libarchive-header value.
-    ///   Length mismatches between the declared `n` and the actual
-    ///   stream length surface as
-    ///   [`ArchiveError::Corruption`](crate::ArchiveError) at
-    ///   commit time.
-    /// - `None` triggers tempfile staging via
-    ///   `stage_unknown_size_entry` (also used for retained-entry
-    ///   streaming) so the reader is drained chunk-by-chunk into a
-    ///   tempfile to learn the actual length before the libarchive
-    ///   header is written. RAM stays bounded by the streaming
-    ///   chunk size regardless of entry size.
-    ///
-    /// **Reader is consumed; retry requires a fresh `modify()` handle.**
-    /// [`Archive::commit_changes`] takes `self` by
-    /// value, so a commit failure consumes both the partially-drained
-    /// reader and the modify handle. Use
-    /// [`Archive::clear_operations`] *before* calling
-    /// `commit_changes` if you need to swap out a reader-source entry;
-    /// after a failed commit, open a fresh `Archive::modify()` and
-    /// requeue.
-    pub fn add_entry_from_reader<R>(
+    pub(crate) fn add_entry_from_reader<R>(
         &mut self,
         archive_path: &str,
         reader: R,
@@ -686,11 +607,7 @@ impl Archive {
         Ok(())
     }
 
-    /// Add a directory entry to archive (for Modify mode)
-    ///
-    /// In Modify mode, this tracks the directory addition. Changes are applied
-    /// when `commit_changes()` is called.
-    pub fn add_directory_entry(&mut self, path: &str) -> Result<()> {
+    pub(crate) fn add_directory_entry(&mut self, path: &str) -> Result<()> {
         // R0001-0071: mode gate before input validation (see `add_entry`).
         let modifications = self.require_modify_tracker(ops::ADD_DIRECTORY_ENTRY)?;
         crate::security::validate_archive_internal_path(path)?;
@@ -698,18 +615,7 @@ impl Archive {
         Ok(())
     }
 
-    /// Remove an entry from archive (for Modify mode) by path.
-    ///
-    /// Marks **every** source entry carrying this path for removal. Archives
-    /// that legitimately contain duplicate paths (ZIP/7z) have each record
-    /// removed — use [`Archive::remove_entry_by_id`] to target a single
-    /// record.
-    ///
-    /// Returns the number of source entries that matched and were queued for
-    /// removal. Zero means the path did not appear in the source listing —
-    /// callers who need strict removal semantics should check the return
-    /// value. Changes are applied when `commit_changes()` is called.
-    pub fn remove_entry(&mut self, path: &str) -> Result<usize> {
+    pub(crate) fn remove_entry(&mut self, path: &str) -> Result<usize> {
         if self.mode != ArchiveMode::Modify {
             return Err(ArchiveError::operation_blocked(
                 ops::REMOVE_ENTRY,
@@ -752,12 +658,7 @@ impl Archive {
         Ok(removed_count)
     }
 
-    /// Remove a single entry from archive (for Modify mode) by its ID.
-    ///
-    /// Targets the exact entry at positional index `id` within `list_files()`
-    /// order — the precise removal API for archives containing duplicate
-    /// paths.
-    pub fn remove_entry_by_id(&mut self, id: usize) -> Result<()> {
+    pub(crate) fn remove_entry_by_id(&mut self, id: usize) -> Result<()> {
         if self.mode != ArchiveMode::Modify {
             return Err(ArchiveError::operation_blocked(
                 ops::REMOVE_ENTRY,
@@ -778,47 +679,20 @@ impl Archive {
         Ok(())
     }
 
-    /// Replace an entry in archive (for Modify mode).
-    ///
-    /// Convenience method that removes **every** entry with the given path
-    /// and adds a single new one. For archives with duplicate paths use
-    /// [`Archive::remove_entry_by_id`] + [`Archive::add_entry`] explicitly.
-    ///
-    /// **No-match note:** if `path` does not exist in the source listing,
-    /// the underlying [`remove_entry`](Self::remove_entry) silently
-    /// returns zero matches and the new entry is added regardless,
-    /// leaving the archive shape equivalent to a plain `add_entry(path,
-    /// data)`. Callers that need strict replace-or-fail semantics
-    /// should call `remove_entry(path)?` themselves and check its
-    /// return value before adding. The intentional silent-add shape
-    /// mirrors `tar --update` and matches the contract documented on
-    /// `remove_entry`.
-    pub fn replace_entry(&mut self, path: &str, data: &[u8]) -> Result<()> {
+    pub(crate) fn replace_entry(&mut self, path: &str, data: &[u8]) -> Result<()> {
         // Zero-match remove is intentionally silent — see method doc.
         let _ = self.remove_entry(path)?;
         self.add_entry(path, data)?;
         Ok(())
     }
 
-    /// Replace an entry from a filesystem path (AD 0062 A.4).
-    ///
-    /// Symmetric `_from_path` companion to [`Self::replace_entry`].
-    /// Equivalent to `remove_entry(path)` followed by
-    /// `add_entry_from_path(path, fs_path)`. The same zero-match-is-
-    /// silent semantic applies — if the path does not exist in the
-    /// source listing, the new entry is added regardless.
-    pub fn replace_entry_from_path(&mut self, path: &str, fs_path: &Path) -> Result<()> {
+    pub(crate) fn replace_entry_from_path(&mut self, path: &str, fs_path: &Path) -> Result<()> {
         let _ = self.remove_entry(path)?;
         self.add_entry_from_path(path, fs_path)?;
         Ok(())
     }
 
-    /// Replace an entry from an owned reader (AD 0062 A.4).
-    ///
-    /// Symmetric `_from_reader` companion to [`Self::replace_entry`].
-    /// `size` follows the same `Some` / `None` contract as
-    /// [`Self::add_entry_from_reader`].
-    pub fn replace_entry_from_reader<R>(
+    pub(crate) fn replace_entry_from_reader<R>(
         &mut self,
         path: &str,
         reader: R,
@@ -833,13 +707,7 @@ impl Archive {
     }
 
     #[cfg(feature = "modify")]
-    /// Get pending operations count.
-    ///
-    /// Returns the total queued additions, removals, and directory entries,
-    /// or `OperationBlocked` if the archive is not in Modify mode (rather
-    /// than silently returning zero, which hid misuse from read/write
-    /// handles).
-    pub fn pending_operations(&self) -> Result<usize> {
+    pub(crate) fn pending_operations(&self) -> Result<usize> {
         let modifications = self.modifications.as_ref().ok_or_else(|| {
             ArchiveError::operation_blocked(
                 ops::PENDING_OPERATIONS,
@@ -852,11 +720,7 @@ impl Archive {
     }
 
     #[cfg(feature = "modify")]
-    /// Clear pending operations.
-    ///
-    /// Returns `OperationBlocked` if the archive is not in Modify mode
-    /// rather than silently no-oping.
-    pub fn clear_operations(&mut self) -> Result<()> {
+    pub(crate) fn clear_operations(&mut self) -> Result<()> {
         let modifications = self.modifications.as_mut().ok_or_else(|| {
             ArchiveError::operation_blocked(
                 ops::CLEAR_OPERATIONS,
@@ -1031,107 +895,7 @@ impl Archive {
         Ok(None)
     }
 
-    /// Commit changes to archive (for Modify mode).
-    ///
-    /// Applies all tracked modifications (additions, removals, replacements) to the archive.
-    /// This creates a new archive with the modifications and replaces the original.
-    ///
-    /// # Process
-    /// 1. Validate the pending commit (namespace conflicts, retained-path
-    ///    shape, statically-knowable option gates).
-    /// 2. Create a temporary archive in the same format.
-    /// 3. Copy retained entries from the original — except symlinks,
-    ///    hard links and other non-regular entries, which the rewrite
-    ///    **drops with a warning** (see below).
-    /// 4. Materialise queued sources (buffered / path / reader) and write them.
-    /// 5. Atomically rename the temp file over the original (with optional
-    ///    backup), carrying the original file's own permissions across the
-    ///    replace (R0079-0021).
-    ///
-    /// # Dropped link / special entries (FR-022)
-    ///
-    /// The rewrite can only re-emit regular files and directories, so a
-    /// retained symlink, hard link, or other non-regular entry
-    /// (FIFO, socket, device node) is **dropped** — the committed
-    /// archive does not contain it. This is lossy and it is not
-    /// silent: one
-    /// [`ArchiveWarning::SkippedUnsupportedEntry`](crate::error::ArchiveWarning)
-    /// carrying the entry path and kind is emitted per dropped entry.
-    /// The operation is **not** refused and the entry is **not**
-    /// re-emitted in some substitute form.
-    ///
-    /// This method discards those warnings to keep its `Result<()>`
-    /// signature. Call
-    /// [`Archive::commit_changes_with_warnings`] instead to receive
-    /// them; that is the only way to learn which entries the round-trip
-    /// lost.
-    ///
-    /// # Crash safety and temporary files
-    ///
-    /// The rewrite is copy-on-write: every byte lands in a sibling
-    /// staging file named `<archive>.tmp.<pid>.<nanos>.<counter>` and
-    /// the original is only replaced by a single atomic rename at the
-    /// very end. There is deliberately **no journal** (DEF-005): a
-    /// crash, kill, or power loss mid-rewrite therefore leaves the
-    /// original archive byte-for-byte intact — either the rename
-    /// happened and the new archive is installed, or it did not and
-    /// nothing was touched.
-    ///
-    /// The accepted cost is an orphaned staging file: a process that
-    /// dies mid-rewrite cannot clean up after itself. Every *error*
-    /// path removes its own staging file (and a partially written
-    /// backup, and a backup orphaned by a failed rename), so a
-    /// returned `Err` never leaks one; only an abnormal process exit
-    /// does. Such orphans are inert, are never read back, and are
-    /// recognizable by the `.tmp.<pid>.<nanos>.<counter>` suffix
-    /// appended after the original extension.
-    ///
-    /// # Metadata preservation on the replaced archive
-    ///
-    /// The atomic rename installs a **new inode** in place of the
-    /// original, so only metadata this method explicitly re-applies
-    /// survives. The contract is **mode bits only**: the original
-    /// archive's Unix permission bits are copied onto the replacement
-    /// before the rename (R0079-0021) so the swap cannot silently
-    /// widen access (e.g. a `0600` archive resurfacing as `0644`).
-    /// That is a security guarantee (anti-widening), not a general
-    /// metadata-faithfulness guarantee.
-    ///
-    /// Everything else tied to the original inode is **lost**:
-    /// ownership (uid/gid), POSIX ACLs, extended attributes / security
-    /// labels (SELinux, xattrs), and the file's own timestamps (the
-    /// replacement carries the rewrite's wall-clock times). Callers
-    /// that depend on any of these must re-apply them after commit.
-    /// See `Limitations.md` (modification section) for the
-    /// user-facing statement of this behavior.
-    ///
-    /// # Consume-on-error contract
-    ///
-    /// `commit_changes` takes `self` by value. The handle is consumed
-    /// regardless of whether the commit succeeds or fails — including
-    /// for **recoverable** failures like duplicate planned outputs,
-    /// invalid backup suffixes, or mid-rewrite I/O errors. Callers
-    /// who need preflight validation should:
-    ///
-    /// - Use [`Archive::pending_operations`] to inspect the queue before
-    ///   committing.
-    /// - Call [`Archive::clear_operations`] to discard queued reader
-    ///   sources without materialising them (helpful when a reader
-    ///   has gone bad).
-    /// - For the consumed handle path: open a fresh
-    ///   [`Archive::modify`] handle after a failed commit and
-    ///   re-queue. The advisory lock from the previous handle is
-    ///   released on drop, so the new `modify()` call can re-acquire
-    ///   it.
-    ///
-    /// A non-consuming `try_commit_changes(&mut self)` is exposed via
-    /// [`crate::v2::ModifyArchive`] (behind the `v2-api` feature) for
-    /// callers that want to validate their queued operations without
-    /// throwing the handle away on rejection (R0075-0039).
-    ///
-    /// # Errors
-    /// Returns error if not in Modify mode or if I/O operations fail.
-    pub fn commit_changes(self) -> Result<()> {
+    pub(crate) fn commit_changes(self) -> Result<()> {
         self.commit_changes_with_warnings()
             .map(|result| result.value)
     }
@@ -1925,7 +1689,7 @@ impl Archive {
         }
     }
 
-    pub fn commit_changes_with_warnings(mut self) -> Result<ResultWithWarnings<()>> {
+    pub(crate) fn commit_changes_with_warnings(mut self) -> Result<ResultWithWarnings<()>> {
         let Some(plan) = self.commit_plan()? else {
             // Empty tracker: nothing was written, nothing to roll back, and
             // deliberately no backup — see `commit_plan`.
@@ -2152,7 +1916,7 @@ fn stage_unknown_size_entry(
 ) -> Result<(std::fs::File, u64)> {
     // R0002-0029: by stable id, like every other retained-entry read.
     let entry_path = entry.path.as_str();
-    let stream = Archive::retained_stream(src, entry)?;
+    let stream = ArchiveState::retained_stream(src, entry)?;
     // R0081-0037: bound the staging of an unknown-size retained entry
     // at the standard unknown-size fallback ceiling so a
     // streaming-only source cannot fill the disk during the rewrite.
@@ -2181,7 +1945,7 @@ fn stage_unknown_size_entry(
 /// classification the streaming routes use (DCR-011) — so this
 /// fallback is not a third spelling of the same violation.
 fn buffered_ingest_reader<R: Read>(
-    new_archive: &mut Archive,
+    new_archive: &mut ArchiveState,
     path: &str,
     reader: R,
     size: u64,
@@ -2477,7 +2241,7 @@ mod tests;
 /// pin down.
 #[cfg(test)]
 mod commit_warning_and_cleanup_tests {
-    use super::{Archive, ArchiveError, buffered_ingest_reader};
+    use super::{ArchiveError, ArchiveState, buffered_ingest_reader};
     #[cfg_attr(not(feature = "libarchive"), allow(unused_imports))]
     use crate::error::{ArchiveWarning, EntrySkipReason, UnsupportedEntryKind};
     use crate::options::WritableFormat;
@@ -2506,7 +2270,7 @@ mod commit_warning_and_cleanup_tests {
         let archive_path = temp.path().join("warn_symlink.zip");
         zip_with_symlink(&archive_path);
 
-        let mut archive = Archive::modify(&archive_path).unwrap();
+        let mut archive = ArchiveState::modify(&archive_path).unwrap();
         archive.add_entry("added.txt", b"added").unwrap();
         let committed = archive.commit_changes_with_warnings().unwrap();
 
@@ -2526,7 +2290,7 @@ mod commit_warning_and_cleanup_tests {
         }
         // The warning describes a *committed* archive: the drop really
         // happened, and the operation was not refused.
-        let reopened = Archive::open(&archive_path).unwrap();
+        let reopened = ArchiveState::open(&archive_path).unwrap();
         let entries = reopened.list_files().unwrap();
         assert!(
             entries.iter().any(|e| e.path == "added.txt"),
@@ -2566,7 +2330,7 @@ mod commit_warning_and_cleanup_tests {
             writer.finish().unwrap();
         }
 
-        let mut archive = Archive::modify(&archive_path).unwrap();
+        let mut archive = ArchiveState::modify(&archive_path).unwrap();
         archive.add_entry("added.txt", b"added").unwrap();
         let committed = archive.commit_changes_with_warnings().unwrap();
         assert!(
@@ -2586,11 +2350,11 @@ mod commit_warning_and_cleanup_tests {
         let archive_path = temp.path().join("plain_commit.zip");
         zip_with_symlink(&archive_path);
 
-        let mut archive = Archive::modify(&archive_path).unwrap();
+        let mut archive = ArchiveState::modify(&archive_path).unwrap();
         archive.add_entry("added.txt", b"added").unwrap();
         archive.commit_changes().unwrap();
 
-        let reopened = Archive::open(&archive_path).unwrap();
+        let reopened = ArchiveState::open(&archive_path).unwrap();
         assert_eq!(reopened.list_files().unwrap().len(), 2);
     }
 
@@ -2613,7 +2377,7 @@ mod commit_warning_and_cleanup_tests {
         }
         let original = std::fs::read(&archive_path).unwrap();
 
-        let mut archive = Archive::modify(&archive_path).unwrap();
+        let mut archive = ArchiveState::modify(&archive_path).unwrap();
         // Passes every pre-write gate (valid archive-internal path) and
         // fails only once the replay loop opens the source — i.e. after
         // `Self::create` has already materialised the staging file.
@@ -2650,7 +2414,7 @@ mod commit_warning_and_cleanup_tests {
     fn buffered_fallback_length_mismatch_is_corruption() {
         let temp = tempfile::tempdir().unwrap();
         let out = temp.path().join("buffered.zip");
-        let mut archive = Archive::create(
+        let mut archive = ArchiveState::create(
             &out,
             crate::options::CompressionOptions::for_writable(WritableFormat::ZIP),
         )
@@ -2709,7 +2473,7 @@ mod commit_warning_and_cleanup_tests {
             writer.finish().unwrap();
         }
 
-        let mut archive = Archive::modify(&archive_path).unwrap();
+        let mut archive = ArchiveState::modify(&archive_path).unwrap();
         archive
             .add_entry_from_reader("liar.txt", std::io::Cursor::new(b"abc".to_vec()), Some(99))
             .unwrap();
@@ -2755,7 +2519,7 @@ mod commit_warning_and_cleanup_tests {
 /// the `record_dir` helper and the `add_*` gate they pin down.
 #[cfg(test)]
 mod namespace_and_mode_gate_tests {
-    use super::{Archive, ArchiveError, NamespaceTracker, ops};
+    use super::{ArchiveError, ArchiveState, NamespaceTracker, ops};
     use crate::test_utils::fixture;
 
     /// File `a` recorded first: the directory's ancestor sweep must
@@ -2809,7 +2573,7 @@ mod namespace_and_mode_gate_tests {
     /// `remove_entry` already had (R0001-0071).
     #[test]
     fn add_variants_report_mode_error_before_path_validation() {
-        let mut archive = Archive::open(fixture("test.zip")).unwrap();
+        let mut archive = ArchiveState::open(fixture("test.zip")).unwrap();
         let from_data = archive.add_entry("../escape.txt", b"x").unwrap_err();
         let from_path = archive
             .add_entry_from_path("../escape.txt", std::path::Path::new("/nonexistent"))
@@ -2834,7 +2598,7 @@ mod namespace_and_mode_gate_tests {
 
 #[cfg(test)]
 mod staging_ownership_tests {
-    use super::Archive;
+    use super::ArchiveState;
     use crate::error::ArchiveError;
 
     fn io_error(kind: std::io::ErrorKind) -> ArchiveError {
@@ -2860,7 +2624,9 @@ mod staging_ownership_tests {
     #[test]
     fn an_occupied_pathname_is_never_ours_to_delete() {
         assert!(
-            !Archive::staging_creation_took_ownership(&io_error(std::io::ErrorKind::AlreadyExists)),
+            !ArchiveState::staging_creation_took_ownership(&io_error(
+                std::io::ErrorKind::AlreadyExists
+            )),
             "exclusive creation refused the path, so the file there belongs to \
              someone else and must survive our cleanup"
         );
@@ -2881,7 +2647,7 @@ mod staging_ownership_tests {
             std::io::ErrorKind::Other,
         ] {
             assert!(
-                Archive::staging_creation_took_ownership(&io_error(kind)),
+                ArchiveState::staging_creation_took_ownership(&io_error(kind)),
                 "{kind:?} does not rule out our own half-written staging file"
             );
         }
@@ -2891,7 +2657,7 @@ mod staging_ownership_tests {
     /// also not an `AlreadyExists`, so it must not suppress cleanup either.
     #[test]
     fn a_non_io_failure_still_permits_cleanup() {
-        assert!(Archive::staging_creation_took_ownership(
+        assert!(ArchiveState::staging_creation_took_ownership(
             &ArchiveError::operation_blocked("create", "synthetic policy refusal")
         ));
     }

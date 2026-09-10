@@ -1,4 +1,5 @@
 use super::*;
+use crate::Archive;
 use crate::test_utils::fixture;
 
 // ── ValidationReport tests ──
@@ -126,7 +127,7 @@ fn test_list_files_for_limits_does_not_cache() {
     // Call list_files_for_limits first (should NOT populate cache)
     let _entries = archive.list_files_for_limits().unwrap();
     // Cache should still be empty since list_files_for_limits doesn't cache
-    assert!(archive.entry_cache.get().is_none());
+    assert!(archive.state().entry_cache.get().is_none());
 }
 
 // ── entry_count tests ──
@@ -339,7 +340,7 @@ fn test_resolve_crc32_single_pass_covers_every_crc_less_entry() {
         "test.tar must carry CRC-less file entries or this proves nothing"
     );
 
-    let resolved = archive.resolve_crc32_single_pass(entries).unwrap();
+    let resolved = archive.state().resolve_crc32_single_pass(entries).unwrap();
     assert_eq!(
         resolved.len(),
         crc_less.len(),
@@ -366,7 +367,7 @@ fn test_resolve_crc32_single_pass_covers_every_crc_less_entry() {
 fn test_single_pass_and_per_entry_crc32_agree() {
     let archive = Archive::open(fixture("test.tar")).unwrap();
     let entries = archive.list_files().unwrap();
-    let resolved = archive.resolve_crc32_single_pass(entries).unwrap();
+    let resolved = archive.state().resolve_crc32_single_pass(entries).unwrap();
 
     for entry in entries
         .iter()
@@ -376,7 +377,7 @@ fn test_single_pass_and_per_entry_crc32_agree() {
             .get(&entry.id)
             .copied()
             .expect("every CRC-less entry is covered");
-        let per_entry = archive.entry_crc32_for_digest(entry).unwrap();
+        let per_entry = archive.state().entry_crc32_for_digest(entry).unwrap();
         assert_eq!(
             one_pass, per_entry,
             "single-pass and per-entry resolution disagree for '{}'",
@@ -403,6 +404,7 @@ fn test_resolve_crc32_single_pass_is_empty_when_listings_carry_crc32() {
     );
     assert!(
         archive
+            .state()
             .resolve_crc32_single_pass(entries)
             .unwrap()
             .is_empty()

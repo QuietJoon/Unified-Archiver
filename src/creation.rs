@@ -4,7 +4,7 @@
 
 mod manifest;
 
-use crate::archive::{Archive, ArchiveBackend, ArchiveMode, WriteArchiveBackend};
+use crate::archive::{ArchiveBackend, ArchiveMode, ArchiveState, WriteArchiveBackend};
 use crate::error::{ArchiveError, Result};
 #[cfg(feature = "libarchive")]
 use crate::ffi::libarchive_wrapper::LibarchiveArchive;
@@ -28,7 +28,7 @@ pub(crate) enum WriteBackend<'a> {
     Libarchive(&'a mut LibarchiveArchive),
 }
 
-impl Archive {
+impl ArchiveState {
     /// Borrow the backend as a [`WriteBackend`] only when the archive is
     /// actually open in `ArchiveMode::Write`. Read- and modify-mode
     /// handles surface `ReadOnlyBackend` up-front instead of falling
@@ -142,17 +142,8 @@ pub(crate) fn validate_directory_path(path: &Path, op: &'static str) -> Result<(
     Ok(())
 }
 
-impl Archive {
-    /// Create a new archive
-    ///
-    /// # Arguments
-    /// * `path` - Output archive path
-    /// * `options` - Compression settings
-    ///
-    /// # Returns
-    /// * `Ok(Archive)` - Archive handle in Write mode
-    /// * `Err` - If creation fails
-    pub fn create(
+impl ArchiveState {
+    pub(crate) fn create(
         path: impl AsRef<Path>,
         options: crate::options::CompressionOptions,
     ) -> Result<Self> {
@@ -264,47 +255,21 @@ impl Archive {
         })
     }
 
-    /// Create a new ZIP archive (R0075-0081).
-    ///
-    /// Type-checked entrypoint that pairs with
-    /// [`crate::ZipCompressionOptions`]. Fields that ZIP creation
-    /// does not honour (`password`, `split_size`) are absent from
-    /// the builder, so misconfigurations rejected at runtime by
-    /// the legacy [`Self::create`] are caught at compile time.
-    ///
-    /// Functionally equivalent to
-    /// `Self::create(path, opts.into())` — the lowering goes
-    /// through the same writer construction path so any landed
-    /// behavioural fix applies to both surfaces.
-    pub fn create_zip(
+    pub(crate) fn create_zip(
         path: impl AsRef<Path>,
         opts: crate::options::ZipCompressionOptions,
     ) -> Result<Self> {
         Self::create(path, opts.into())
     }
 
-    /// Create a new 7-Zip archive (R0075-0081).
-    ///
-    /// Type-checked entrypoint that pairs with
-    /// [`crate::SevenZCompressionOptions`]. Encrypted 7-Zip creation is
-    /// deferred behind an explicit opt-in that has not shipped
-    /// (MADR-0027), so the builder exposes no password setter
-    /// (R0081-0005) — there is no encrypted-creation state to reject here.
-    pub fn create_seven_zip(
+    pub(crate) fn create_seven_zip(
         path: impl AsRef<Path>,
         opts: crate::options::SevenZCompressionOptions,
     ) -> Result<Self> {
         Self::create(path, opts.into())
     }
 
-    /// Create a new libarchive-backed archive (R0075-0081).
-    ///
-    /// Type-checked entrypoint that pairs with
-    /// [`crate::LibarchiveCompressionOptions`]. The format is
-    /// validated against [`ArchiveFormat::can_create`] inside
-    /// `Self::create`; passing a non-libarchive-creatable format
-    /// surfaces the same `OperationBlocked` as the legacy path.
-    pub fn create_libarchive(
+    pub(crate) fn create_libarchive(
         path: impl AsRef<Path>,
         opts: crate::options::LibarchiveCompressionOptions,
     ) -> Result<Self> {
@@ -317,16 +282,7 @@ impl Archive {
         Self::create(path, opts.into())
     }
 
-    /// Add a file to archive from byte data
-    ///
-    /// # Arguments
-    /// * `path` - Path within archive
-    /// * `data` - File content bytes
-    ///
-    /// # Returns
-    /// * `Ok(())` - File added successfully
-    /// * `Err` - If archive not in Write mode or add fails
-    pub fn add_file_from_data(&mut self, path: &str, data: &[u8]) -> Result<()> {
+    pub(crate) fn add_file_from_data(&mut self, path: &str, data: &[u8]) -> Result<()> {
         const OP: &str = crate::error::ops::ADD_FILE_FROM_DATA;
         self.require_write_mode(OP)?;
         crate::security::validate_archive_internal_path(path)?;
@@ -342,16 +298,7 @@ impl Archive {
         )
     }
 
-    /// Add a file to archive from filesystem path
-    ///
-    /// The file will be stored with its original filename. Per AD 0064
-    /// (non-UTF-8 path policy — Option A), the source file name must
-    /// be valid UTF-8: silent lossy substitution at this boundary is
-    /// rejected so a non-UTF-8 source filename does not get truncated
-    /// to a different archive entry name. Callers with non-UTF-8
-    /// filenames should pass an explicit archive path via
-    /// [`Self::add_file_from_path_as`].
-    pub fn add_file_from_path(&mut self, path: impl AsRef<Path>) -> Result<()> {
+    pub(crate) fn add_file_from_path(&mut self, path: impl AsRef<Path>) -> Result<()> {
         // R0001-0070: gate the handle's mode before deriving/validating the
         // source filename, so a read- or modify-mode handle reports the mode
         // failure regardless of how the caller spelled the path. The label
@@ -372,12 +319,7 @@ impl Archive {
         self.add_file_from_path_as(fs_path, &archive_path)
     }
 
-    /// Add a file to archive from filesystem path with custom archive path
-    ///
-    /// # Arguments
-    /// * `fs_path` - Path on filesystem to read from
-    /// * `archive_path` - Path to store as within archive
-    pub fn add_file_from_path_as(
+    pub(crate) fn add_file_from_path_as(
         &mut self,
         fs_path: impl AsRef<Path>,
         archive_path: &str,
@@ -416,13 +358,7 @@ impl Archive {
         )
     }
 
-    /// Add a directory entry to archive (without contents)
-    ///
-    /// A directory path is emitted at most once (R0081-0038): if an
-    /// earlier add already staged this normalized path as a directory,
-    /// the call is a no-op success rather than a duplicate
-    /// central-directory record.
-    pub fn add_directory(&mut self, path: &str) -> Result<()> {
+    pub(crate) fn add_directory(&mut self, path: &str) -> Result<()> {
         const OP: &str = crate::error::ops::ADD_DIRECTORY;
         self.require_write_mode(OP)?;
         crate::security::validate_archive_internal_path(path)?;
@@ -460,66 +396,7 @@ impl Archive {
         )
     }
 
-    /// Add a directory recursively to archive
-    ///
-    /// All files within the directory tree are added to the archive.
-    ///
-    /// Per AD 0064 (non-UTF-8 path policy — Option A), every source path
-    /// component must be valid UTF-8, matching
-    /// [`Self::add_file_from_path`]. A tree holding one badly named file
-    /// fails as a whole rather than archiving that file under a lossy
-    /// `U+FFFD` rendering of its name: a recursive add has no per-entry
-    /// rename hook, so there is nowhere to supply a corrected name.
-    /// Rename or exclude the file, or add it individually with
-    /// [`Self::add_file_from_path_as`].
-    ///
-    /// # One observation of the source tree (OI-0080-005)
-    ///
-    /// The tree is walked **once**. That single walk builds a
-    /// `SourceManifest` (a crate-internal type, so this name is not a
-    /// link) — every entry with its path, kind, size,
-    /// mtime, unix mode and (on Unix) inode identity — reserves each
-    /// archive path in the facade's `write_namespace` tracker as it
-    /// goes, and rejects symlinks / special files (R0080-0033) and the
-    /// writer's own output archive found inside the tree (R0080-0036)
-    /// before any byte is written. The write phase then emits *exactly*
-    /// what the manifest holds, in walk order.
-    ///
-    /// Previously the facade pre-walked for path reservations and each
-    /// backend walked the tree again to do the I/O, so the archived set
-    /// came from the *second* observation: a file removed in between
-    /// disappeared from the archive with no diagnostic, and a file
-    /// created in between was written without ever being reserved.
-    ///
-    /// Each source is re-checked against its recorded observation
-    /// immediately before it is handed to the backend, and the drift
-    /// classes are reported separately so a caller restoring a backup
-    /// can tell them apart:
-    ///
-    /// * gone — `Io` error with [`std::io::ErrorKind::NotFound`];
-    /// * different size — `Corruption`, naming both byte counts and
-    ///   whether the source grew or shrank;
-    /// * different object at the path (kind or inode changed) —
-    ///   `OperationBlocked` "was replaced";
-    /// * rewritten in place at the same size — `OperationBlocked`
-    ///   "was modified in place".
-    ///
-    /// A file that *appears* after the walk is excluded by design: the
-    /// manifest is the pinned snapshot, and noticing an addition would
-    /// need the second walk this design removes.
-    ///
-    /// # Failure atomicity
-    ///
-    /// R0075-0006 / R0080-0032 / R0001-0042: the reservations live in a
-    /// namespace transaction, so a rejection during the walk (namespace
-    /// conflict with an earlier `add_file_*` / `add_directory*` entry, a
-    /// tree holding both a file at `a` and a directory at `a/`, a
-    /// symlink, or the output archive) leaves the live tracker exactly
-    /// as the previous adds left it. A failure *during* the write phase
-    /// likewise releases the reservations, but entries already emitted
-    /// stay in the output stream — as before, a partway recursive add
-    /// leaves a partial archive that the caller should discard.
-    pub fn add_directory_recursive(&mut self, path: impl AsRef<Path>) -> Result<()> {
+    pub(crate) fn add_directory_recursive(&mut self, path: impl AsRef<Path>) -> Result<()> {
         const OP: &str = crate::error::ops::ADD_DIRECTORY_RECURSIVE;
         self.require_write_mode(OP)?;
         let dir_path = path.as_ref();
@@ -910,7 +787,7 @@ mod tests {
     /// implicit parent directory record for a nested path, which is not
     /// what these tests pin down.
     fn assert_archive_files(path: &Path, expected: &[(&str, &[u8])]) {
-        let reader = Archive::open(path).unwrap();
+        let reader = ArchiveState::open(path).unwrap();
         let entries = reader.list_files().unwrap();
         let mut got: Vec<(&str, EntryType)> = entries
             .iter()
@@ -958,7 +835,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_create.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let archive = Archive::create(&path, options).unwrap();
+        let archive = ArchiveState::create(&path, options).unwrap();
         assert_eq!(archive.format(), ArchiveFormat::Zip);
         assert_eq!(archive.mode, ArchiveMode::Write);
         #[cfg(feature = "modify")]
@@ -971,7 +848,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_create.tar");
         let options = CompressionOptions::for_writable(WritableFormat::TAR);
-        let archive = Archive::create(&path, options).unwrap();
+        let archive = ArchiveState::create(&path, options).unwrap();
         assert_eq!(archive.format(), ArchiveFormat::Tar);
         assert_eq!(archive.mode, ArchiveMode::Write);
     }
@@ -982,7 +859,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_create.tar.gz");
         let options = CompressionOptions::for_writable(WritableFormat::TAR_GZIP);
-        let archive = Archive::create(&path, options).unwrap();
+        let archive = ArchiveState::create(&path, options).unwrap();
         assert_eq!(archive.format(), ArchiveFormat::TarGzip);
     }
 
@@ -992,7 +869,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_create.tar.bz2");
         let options = CompressionOptions::for_writable(WritableFormat::TAR_BZIP2);
-        let archive = Archive::create(&path, options).unwrap();
+        let archive = ArchiveState::create(&path, options).unwrap();
         assert_eq!(archive.format(), ArchiveFormat::TarBzip2);
     }
 
@@ -1002,7 +879,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_create.tar.xz");
         let options = CompressionOptions::for_writable(WritableFormat::TAR_XZ);
-        let archive = Archive::create(&path, options).unwrap();
+        let archive = ArchiveState::create(&path, options).unwrap();
         assert_eq!(archive.format(), ArchiveFormat::TarXz);
     }
 
@@ -1013,7 +890,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_add.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive
             .add_file_from_data("hello.txt", b"Hello, World!")
             .unwrap();
@@ -1027,7 +904,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_add.tar");
         let options = CompressionOptions::for_writable(WritableFormat::TAR);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive
             .add_file_from_data("hello.txt", b"Hello, World!")
             .unwrap();
@@ -1040,7 +917,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_empty.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_file_from_data("empty.txt", b"").unwrap();
         archive.finish().unwrap();
         assert_archive_files(&path, &[("empty.txt", b"".as_slice())]);
@@ -1051,7 +928,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_multi.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive
             .add_file_from_data("file1.txt", b"Content 1")
             .unwrap();
@@ -1085,7 +962,7 @@ mod tests {
 
         let archive_path = temp.path().join("test_from_path.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         archive.add_file_from_path(&source).unwrap();
         archive.finish().unwrap();
         // The entry keeps the source file's own name and bytes.
@@ -1106,11 +983,11 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let archive_path = temp.path().join("read_mode.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut writer = Archive::create(&archive_path, options).unwrap();
+        let mut writer = ArchiveState::create(&archive_path, options).unwrap();
         writer.add_file_from_data("a.txt", b"a").unwrap();
         writer.finish().unwrap();
 
-        let mut reader = Archive::open(&archive_path).unwrap();
+        let mut reader = ArchiveState::open(&archive_path).unwrap();
         let bad_name = std::ffi::OsStr::from_bytes(b"bad\xFFname.txt");
         let err = reader
             .add_file_from_path(temp.path().join(bad_name))
@@ -1138,7 +1015,7 @@ mod tests {
 
         let archive_path = temp.path().join("test_custom_path.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         archive
             .add_file_from_path_as(&source, "custom/path.txt")
             .unwrap();
@@ -1158,7 +1035,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_dir.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_directory("mydir").unwrap();
         archive
             .add_file_from_data("mydir/file.txt", b"content")
@@ -1166,7 +1043,7 @@ mod tests {
         archive.finish().unwrap();
 
         // Verify by re-opening
-        let reader = Archive::open(&path).unwrap();
+        let reader = ArchiveState::open(&path).unwrap();
         let entries = reader.list_files().unwrap();
         // Should have directory entry + file
         assert!(
@@ -1183,14 +1060,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_dir.tar");
         let options = CompressionOptions::for_writable(WritableFormat::TAR);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_directory("mydir").unwrap();
         archive
             .add_file_from_data("mydir/file.txt", b"content")
             .unwrap();
         archive.finish().unwrap();
 
-        let reader = Archive::open(&path).unwrap();
+        let reader = ArchiveState::open(&path).unwrap();
         let entries = reader.list_files().unwrap();
         assert!(
             entries.len() >= 2,
@@ -1207,13 +1084,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("dedup_dir.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_directory("dup").unwrap();
         archive.add_directory("dup").unwrap();
         archive.add_directory("dup/").unwrap();
         archive.finish().unwrap();
 
-        let reader = Archive::open(&path).unwrap();
+        let reader = ArchiveState::open(&path).unwrap();
         let entries = reader.list_files().unwrap();
         let dup_count = entries
             .iter()
@@ -1239,14 +1116,14 @@ mod tests {
 
         let archive_path = temp.path().join("test_recursive.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         archive.add_directory_recursive(&src_dir).unwrap();
         archive.finish().unwrap();
 
         // Verify contents — entries should be rooted at the source
         // directory's own name (`src_dir/...`), matching libarchive's
         // recursive-create convention.
-        let reader = Archive::open(&archive_path).unwrap();
+        let reader = ArchiveState::open(&archive_path).unwrap();
         let entries = reader.list_files().unwrap();
         assert!(
             entries.len() >= 2,
@@ -1314,11 +1191,11 @@ mod tests {
         let archive_path = temp.path().join(format!("dir_metadata.{extension}"));
         let options =
             CompressionOptions::try_new(format).expect("both callers pass a creatable format");
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         archive.add_directory_recursive(&src_dir).unwrap();
         archive.finish().unwrap();
 
-        let reader = Archive::open(&archive_path).unwrap();
+        let reader = ArchiveState::open(&archive_path).unwrap();
         let entries = reader.list_files().unwrap();
         let dir_entry = entries
             .iter()
@@ -1374,7 +1251,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("test_finish.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive
             .add_file_from_data("test.txt", b"test data")
             .unwrap();
@@ -1392,12 +1269,12 @@ mod tests {
 
         // Create
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_file_from_data("greeting.txt", content).unwrap();
         archive.finish().unwrap();
 
         // Read back
-        let reader = Archive::open(&path).unwrap();
+        let reader = ArchiveState::open(&path).unwrap();
         let entries = reader.list_files().unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, "greeting.txt");
@@ -1415,11 +1292,11 @@ mod tests {
         let content = b"TAR roundtrip content";
 
         let options = CompressionOptions::for_writable(WritableFormat::TAR);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_file_from_data("data.txt", content).unwrap();
         archive.finish().unwrap();
 
-        let reader = Archive::open(&path).unwrap();
+        let reader = ArchiveState::open(&path).unwrap();
         let entries = reader.list_files().unwrap();
         assert_eq!(entries.len(), 1);
 
@@ -1434,7 +1311,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("dup_file.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_file_from_data("dup.txt", b"first").unwrap();
         let err = archive
             .add_file_from_data("dup.txt", b"second")
@@ -1451,7 +1328,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("dup_dir_file.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_directory("collide").unwrap();
         let err = archive
             .add_file_from_data("collide", b"shouldn't merge")
@@ -1468,7 +1345,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("file_under_file.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_file_from_data("a.txt", b"leaf").unwrap();
         let err = archive
             .add_file_from_data("a.txt/sub.txt", b"under leaf")
@@ -1485,14 +1362,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("ok_dir_with_file.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_directory("nested").unwrap();
         archive
             .add_file_from_data("nested/leaf.txt", b"under nested")
             .unwrap();
         archive.finish().unwrap();
 
-        let reader = Archive::open(&path).unwrap();
+        let reader = ArchiveState::open(&path).unwrap();
         let entries = reader.list_files().unwrap();
         assert!(entries.iter().any(|e| e.path == "nested/leaf.txt"));
     }
@@ -1509,7 +1386,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("undo_keeps_reservations.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_file_from_data("dir/dup.txt", b"first").unwrap();
 
         // Rejected duplicate — the reservation it collided with stays.
@@ -1558,7 +1435,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("undo_frees_own_keys.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&path, options).unwrap();
+        let mut archive = ArchiveState::create(&path, options).unwrap();
         archive.add_file_from_data("leaf", b"leaf").unwrap();
 
         let first = archive
@@ -1599,7 +1476,7 @@ mod tests {
 
         let archive_path = temp.path().join("recursive_undo.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         archive.add_directory_recursive(&src_dir).unwrap_err();
 
         // The staged directory key for 'tree' is gone: the path is free
@@ -1629,7 +1506,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let archive_path = temp.path().join("self.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
 
         // The output archive is a real regular file (created via O_EXCL),
         // so it passes the file-type checks and would otherwise be read
@@ -1651,7 +1528,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let archive_path = temp.path().join("self_as.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
 
         let err = archive
             .add_file_from_path_as(&archive_path, "renamed.bin")
@@ -1673,7 +1550,7 @@ mod tests {
         // so the recursive walk would otherwise ingest the growing output.
         let archive_path = src_dir.join("out.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         let err = archive.add_directory_recursive(&src_dir).unwrap_err();
         let msg = err.to_string();
         assert!(
@@ -1695,7 +1572,7 @@ mod tests {
 
         let archive_path = temp.path().join("out.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         let err = archive.add_directory_recursive(&src_dir).unwrap_err();
         assert!(
             err.to_string().contains("symlink"),
@@ -1711,7 +1588,7 @@ mod tests {
             .expect("writer must remain usable after a preflight rejection");
         archive.finish().unwrap();
 
-        let reader = Archive::open(&archive_path).unwrap();
+        let reader = ArchiveState::open(&archive_path).unwrap();
         let entries = reader.list_files().unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, "only.txt");
@@ -1749,7 +1626,7 @@ mod tests {
 
         let archive_path = temp.path().join("root.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         let err = archive.add_directory_recursive(&src_dir).unwrap_err();
         assert!(
             err.to_string().contains("not valid UTF-8"),
@@ -1763,7 +1640,7 @@ mod tests {
             .expect("writer must remain usable after the rejection");
         archive.finish().unwrap();
 
-        let reader = Archive::open(&archive_path).unwrap();
+        let reader = ArchiveState::open(&archive_path).unwrap();
         let entries = reader.list_files().unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, "only.txt");
@@ -1789,13 +1666,13 @@ mod tests {
 
         let archive_path = temp.path().join("utf8.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         archive
             .add_directory_recursive(&src_dir)
             .expect("valid UTF-8 names must still be accepted");
         archive.finish().unwrap();
 
-        let reader = Archive::open(&archive_path).unwrap();
+        let reader = ArchiveState::open(&archive_path).unwrap();
         let names: Vec<String> = reader
             .list_files()
             .unwrap()
@@ -1827,11 +1704,11 @@ mod tests {
 
         let archive_path = temp.path().join("nonleaf.zip");
         let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         archive.add_directory_recursive(&src_dir).unwrap();
         archive.finish().unwrap();
 
-        let reader = Archive::open(&archive_path).unwrap();
+        let reader = ArchiveState::open(&archive_path).unwrap();
         let entries = reader.list_files().unwrap();
         let dirs: Vec<&str> = entries
             .iter()
@@ -1870,7 +1747,7 @@ mod tests {
         }));
 
         let archive_path = temp.path().join("removed_mid_write.zip");
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         let err = archive.add_directory_recursive(&src_dir).unwrap_err();
 
         match &err {
@@ -1906,7 +1783,7 @@ mod tests {
         }));
 
         let archive_path = temp.path().join("grew_mid_write.zip");
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         let err = archive.add_directory_recursive(&src_dir).unwrap_err();
 
         match &err {
@@ -1937,7 +1814,7 @@ mod tests {
         }));
 
         let archive_path = temp.path().join("late_arrival.zip");
-        let mut archive = Archive::create(&archive_path, options).unwrap();
+        let mut archive = ArchiveState::create(&archive_path, options).unwrap();
         archive
             .add_directory_recursive(&src_dir)
             .expect("a source appearing after the walk must not fail the add");
@@ -1947,7 +1824,7 @@ mod tests {
             src_dir.join("zz_late.txt").exists(),
             "the test's own hook did not run — it proves nothing"
         );
-        let reader = Archive::open(&archive_path).unwrap();
+        let reader = ArchiveState::open(&archive_path).unwrap();
         let paths: Vec<String> = reader
             .list_files()
             .unwrap()

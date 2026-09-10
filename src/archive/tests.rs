@@ -1,4 +1,5 @@
 use super::*;
+use crate::Archive;
 #[cfg_attr(
     not(any(feature = "create", feature = "modify")),
     allow(unused_imports)
@@ -94,20 +95,20 @@ fn test_open_nonexistent_file() {
 #[test]
 fn test_open_sets_read_mode() {
     let archive = Archive::open(fixture("test.zip")).unwrap();
-    assert_eq!(archive.mode, ArchiveMode::Read);
+    assert_eq!(archive.state().mode, ArchiveMode::Read);
 }
 
 #[test]
 fn test_open_initializes_empty_cache() {
     let archive = Archive::open(fixture("test.zip")).unwrap();
-    assert!(archive.entry_cache.get().is_none());
+    assert!(archive.state().entry_cache.get().is_none());
 }
 
 #[cfg(feature = "modify")]
 #[test]
 fn test_open_has_no_modifications() {
     let archive = Archive::open(fixture("test.zip")).unwrap();
-    assert!(archive.modifications.is_none());
+    assert!(archive.state().modifications.is_none());
 }
 
 // ── Archive::open_encrypted tests ──
@@ -331,7 +332,7 @@ fn test_is_solid_7z_modify_mode_answers_truthfully() {
     );
 
     let archive = Archive::modify(&path).unwrap();
-    assert_eq!(archive.mode, ArchiveMode::Modify);
+    assert_eq!(archive.state().mode, ArchiveMode::Modify);
     assert!(
         archive.is_solid().unwrap(),
         "Modify-mode 7z handle must report the source archive's solid flag"
