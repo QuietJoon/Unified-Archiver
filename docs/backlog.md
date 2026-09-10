@@ -156,6 +156,27 @@ heading nor the body can be trusted without the tree.
 One verdict in this pass is **unconfirmed and marked as such**: OI-0058-001's promotion to Type 1
 came from the one run that was stopped before its verify stage could challenge it.
 
+**2026-09-10 filing pass — no scan, no re-verification: the sections were wrong about themselves.**
+The owner asked for the remaining Type 1 work. Reading the headings, there was none — the Type 1
+note said "Empty as of 2026-09-07". Reading the entries, there were four, each carrying a dated
+2026-09-05/06 owner ruling that promoted it to Type 1, and none of the four had been moved. Two had
+since recorded their own implementation (OI-0076-001's UTF-8 guard, OI-0080-007's
+`IntegrityScanAborted`) and were still filed under "needs decision"; both were re-checked against
+the tree here rather than taken from their own notes — `walk_directory_tree` carries the guard,
+`ArchiveError::IntegrityScanAborted` is in `src/error.rs`, AD-0073 is registered — and moved. Two
+more entries were finished and unfiled for the same reason: OI-0081-004 (decided NOT PURSUED,
+AD-0074) and OI-0058-001 (Stage 1 complete, its one remaining Required Action parked). What is left
+is one genuine Type 1 item, the `ArchiveEntry` builder work, and it is worked under ticgit
+`c1296744` rather than under its own closed ticket.
+
+Also corrected: a five-line "Ruling 6" bullet had been stranded directly under the `## Type 3`
+heading, where it read as a blocked item's preamble. It belongs to the `recovery_percentage()`
+entry, which moved to the closed section without it on 2026-09-04. It is rejoined to that entry.
+
+The header's standing rule earned a fourth restatement rather than a new one: appending a dated note
+to an entry is not filing it, and the cost is the same each time. Here it hid the only claimable
+item in the file behind a heading that said there was none.
+
 Classification:
 1. **Not blocked, no prior decision needed** — ready to implement.
 2. **Needs decision/discussion next** — a design/product/API choice must be made first.
@@ -165,17 +186,400 @@ Classification:
 
 ## Type 1 — ready to implement
 
-**Empty as of 2026-09-07.** The one entry this section held — the feature-first footprint split
-(OI-0058-001) — landed in five increments (`sevenzip`, `zip-crypto`, `libarchive`, `sfx`, then the
-five operation features with the ZIP split). AD-0058 Stage 1 is complete and Stage 2 (facade crates)
-is parked by the 2026-09-02 owner ruling, so nothing in it is claimable work.
+**One entry, and it is claimed.** The 2026-09-05/06 owner rulings promoted four items to Type 1;
+three of them were implemented and are in "Closed since the previous run" below. The fourth is the
+`ArchiveEntry` builder work, which the 2026-09-03 ruling folded into ticgit `c1296744` so that one
+breaking pass over `src/entry.rs`'s public surface covers both. That ticket is the live Type 1 item
+and its entry follows.
 
-Everything else that was here is discharged. Of the four entries this section held on 2026-09-05,
-the commit-path split was implemented, and three declared themselves Type 2 or Type 3 in their own
-metadata and were moved out — so an agent reading this section for work it could finish alone would
-have hit a decision wall on three of four.
+**Correction to the previous Type 1 note, which read "Empty as of 2026-09-07".** It was not empty;
+it was mis-filed, in the exact shape this file's own header names three times over. Four entries
+carried a dated ruling promoting them to Type 1 and none was moved, so all four stayed under
+headings that said "needs decision" or "blocked" while being neither. Two of them (OI-0076-001,
+OI-0080-007) had *also* recorded their own implementation and were still sitting in Type 2, so the
+live sections simultaneously hid the one available item and advertised two finished ones. Appending
+the note is not filing the entry; moving it is.
+
+### `ArchiveEntryBuilder` can violate entry-kind invariants (OI-0001-005)
+- **Type:** 3
+- **Verified:** yes — Review 0001 finding (R0001-0043), gate-accepted, user-routed track
+- **Blocked by:** the v0.4 breaking-change window — this is the same public surface as OI-0076-005
+  and OI-0081-002 (ticgit `165103b8`), and three separate passes over it would be three separate
+  breaking changes
+- **Blocker corrected 2026-09-02 — the line above is kept as written and is now false.** The v0.4
+  breaking-change window **closed**: 0.4.0 released 2026-08-17 (`CHANGELOG.md`). The **0.5.0 window
+  is open and in use** — `CHANGELOG.md`'s `[Unreleased]` opens "This will be 0.5.0, and the bump is
+  forced", `Cargo.toml` is still at 0.4.0, and five `!` commits landed into that window in the last
+  two days (`d952c59`, `804c005`, `8c2d982`, `246c131`, `5a0c035`). This entry was waiting for a
+  window that had closed while missing one that is open. The sequencing half of the blocker is dead
+  too, and by events rather than by re-reading: OI-0081-002 / `165103b8` closed 2026-08-21 and
+  OI-0076-005 / `479aa5b8` closed 2026-09-01, both without the builder, so "land all three together"
+  can no longer happen. Most of the work has meanwhile landed additively: `build_checked()` and
+  `entry_kind_violation` in `src/entry.rs` enforce empty-path, Directory-carries-no-size /
+  compressed_size / link_target, Symlink and HardLink must carry a link target, and File carries
+  none — the second branch of this entry's own acceptance criterion — and the kind-specific `file` /
+  `dir_at` / `symlink_at` / `hardlink_at` entry points plus their fallible `try_*` forms all exist,
+  with `[Unreleased]` already advertising `.build_checked()` as the migration. **Not covered:** the
+  CRC invariant this entry and Required Action 1 both name — `entry_kind_violation` never inspects
+  `crc32`, so `dir_at(..).crc32(x).build_checked()` still succeeds — and plain `build()` remains
+  deliberately unchecked behind roughly 101 call sites. So what survives is a scope question, not a
+  calendar one; ticket `deff990a`'s acceptance criteria still read "landed alongside OI-0076-005 and
+  OI-0081-002" and cannot be met as written. Re-filing this entry out of Type 3 is deliberately not
+  done here — that is the owner's call, and it is recorded so the next pass does not re-derive it.
+- **Sources:** docs/project/open-issues.md#OI-0001-005, reviews/reviewed/0001.md#R0001-0043, ticgit:deff990a
+- **First seen:** 2026-08-09
+- **Last seen:** 2026-08-17
+- **Description:** Every setter is available for every entry kind and `build` performs no
+  validation, so the advertised builder API returns a `Directory` carrying a payload size and CRC,
+  or a `File` carrying a link target. Wanted: kind-specific builders, or a fallible `build`.
+- **Background:** Medium severity. The builder (R0075-0078) enforces only the
+  `permissions & !0o7777 == 0` mask (R0075-0079). Downstream code that matches on `entry_type` and
+  trusts the kind-appropriate fields can be handed a contradiction by a caller who did nothing
+  unusual.
+
+- **Re-typed 2026-09-04 — Type 3 to Type 2.** The blocker named above is not what is holding this;
+  a decision is. Both remaining items are breaking changes to `src/entry.rs` and both are
+  scheduled to ride the same pass as ticgit `c1296744`'s field demotion, whose sequencing note
+  forbids moving the same construction sites twice. That is a coupling to be decided, not an
+  external prerequisite to wait on.
+
+---
+
+
+- **RULED 2026-09-05 by the owner — make it fallible. Now Type 1.** `ArchiveEntryBuilder::build()`
+  becomes `-> Result<ArchiveEntry>`, in the owner's words: "a large job, but worth doing." The
+  decision-free half rides along — `entry_kind_violation` is extended to reject a `crc32` on kinds
+  that cannot carry one, Directory at minimum. Consequences accepted with the ruling: roughly 104
+  `.build()` call sites must handle the `Result`, and
+  `build_stays_unchecked_so_existing_call_sites_keep_behaving` pins the old behaviour and has to
+  be rewritten rather than kept. The sequencing note on ticgit `c1296744` still governs — this
+  rides the same pass as the field demotion so the construction sites move once, not twice.
+
+- **Re-filed 2026-09-10 — Type 3 to Type 1, and the ticket to work is `c1296744`, not `deff990a`.**
+  The `- **Type:** 3` line above and the 2026-09-04 re-typing to Type 2 are both left as written and
+  are both superseded. Nothing here is blocked and nothing is undecided: the 2026-09-05 ruling
+  settled the one open question. The entry's own ticket `deff990a` is **closed as a duplicate** —
+  the 2026-09-03 owner ruling folded its remainder into `c1296744` rather than take a second
+  breaking pass over `src/entry.rs` in one release, so an agent that claims `deff990a` claims a
+  closed ticket and an agent that reads only this entry's `Sources:` line never reaches the open
+  one. Work it as `c1296744`, whose sequencing note governs the order: the entry-kind work lands in
+  the same pass as the field demotion, because the demotion already moves every construction site
+  and a separate fallible-`build()` commit would move many of them twice.
+
 
 ## Type 2 — needs decision
+
+**Empty as of 2026-09-10.** Both entries this section held are discharged and moved below:
+OI-0081-004 was decided NOT PURSUED on 2026-09-06 (AD-0074), and OI-0058-001's Stage 1 completed on
+2026-09-07 with its only remaining Required Action — the facade crates — parked by the 2026-09-02
+owner ruling and unsupported by RA 5's measurements. Neither had a decision left to take.
+
+## Type 3 — blocked
+### `src/external/rar.rs` is compiled by nothing on this host (ticgit `a5b31f`, residual)
+- **Type:** 3
+- **Verified:** yes — recorded first-hand in `a5b31f`'s closure comment 2026-08-29, re-read 2026-09-01
+- **Sources:** ticgit:a5b31f, ticgit:642488, src/external/rar.rs, tests/external_rar_cli_contract.rs
+- **First seen:** 2026-08-29
+- **Last seen:** 2026-09-01
+- **Description:** `src/external/rar.rs` is `cfg(target_os = "windows")`-gated *and* is not among the
+  modules `tests/external_rar_cli_contract.rs` pulls in by `#[path]`. The edits that `6f12f44` and
+  `d73f3ef` made to `RarCreator::request()` were therefore compiled by nothing on the macOS dev
+  host — not `cargo check`, not clippy, not either test stage. Both edits are mechanical
+  substitutions against a sibling `pub mod` in the same file, so the risk is low, but "low risk" is
+  not "verified" and the distinction is the whole point of this entry.
+- **The one command that would settle it:** `cargo check --target x86_64-pc-windows-msvc
+  --no-default-features --features read,zip-read,create,zip-write,external-rar-create` — it skips the vendored UnRAR C++ build, so
+  it needs no Windows toolchain beyond the target's std.
+- **Blocked by:** owner decision, 2026-09-01 — the Windows lane stays deferred, and the owner will
+  invoke this check explicitly rather than let it ride an unrelated change. This is not a capability
+  gap: the command is known, available and cheap. The hold is deliberate, and an agent must not
+  "just run it once to be sure".
+
+### ValidatedSource construction order (OI-0069-002 residual, R0069-0063)
+- **Type:** 3
+- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
+- **Sources:** docs/project/open-issues.md#OI-0069-002, ticgit:84b324d1
+- **First seen:** 2026-08-04
+- **Last seen:** 2026-08-21
+- **Description:** `ValidatedSource` is constructed before the fresh listing, so the type-level
+  invariant its name claims is not enforced; migrating the two internal callers
+  (`commit_changes`, `entry_crc32_for_digest`) to construct it from `&ReadArchive` is queued for
+  v0.4 (same root issue as R0070-0008; couples to the AD 0052/0055/0057 deferral-targets decision).
+- **Background:** 8 of 9 Group-B items landed; this is the one that remains. Corrected 2026-08-07:
+  this entry previously named R0069-0006 (SFX ratio denominator) as the residual, but OI-0069-002's
+  own ledger marks R0069-0006 **Landed 2026-04-30** — `Archive::payload_size_for_ratio()`
+  (`src/archive.rs`) returns the staged payload tempfile size for SFX-through-offset opens, closing
+  R0070-0011 with it. The same wrong claim in the retired
+  `2026-04-29-deferred-oi-closure.md` banner was corrected the same day.
+- **Blocked by:** the v0.4 `ReadArchive` threading through `ModifyArchive`'s commit path and the
+  manifest-digest helper (OI-0069-002's own sequencing: after AD 0053 D2).
+- **Bookkeeping closed 2026-08-21, the work is not.** The umbrella "Residual AD deferral targets"
+  entry that used to sit above this one is discharged, and its AD 0055 third was ruled bookkeeping
+  rather than a decision: AD 0055 now carries a dated amendment naming **this ticket** as where the
+  residual lives, so a reader of that record no longer files a duplicate, and
+  `docs/project/open-issues.md#OI-0069-002` carries the same pointer on its status line. Nothing
+  about the work or the blocker changed — `84b324d1` was re-verified `open` / `blocked` on
+  2026-08-21, and the convergence-versus-retirement choice for the token itself stays an open v0.4
+  design question rather than a queued task.
+
+### Cross-compilation support in build scripts (OI-0080-001)
+- **Type:** 3
+- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
+- **Sources:** docs/project/open-issues.md#OI-0080-001, ticgit:ffccd4e8
+- **First seen:** 2026-08-04
+- **Last seen:** 2026-08-17
+- **Description:** Fix host-`cfg` target selection in the libarchive discovery block and add a
+  cross-compile smoke job.
+- **Background:** Partially resolved 2026-07-22 — Innovation I4 fixed the vendored-UnRAR half
+  (R0080-0050) by driving `cc` from `CARGO_CFG_TARGET_OS`. The libarchive half (R0080-0049)
+  still branches on host `#[cfg(target_os = …)]`, and no smoke job exists.
+- **Blocked by:** owner decision — cross-compilation is explicitly out of scope pre-v2; native
+  Windows/macOS/Linux only. The libarchive axis is also shared with OI-0065-001.
+
+### External RAR creator design hardening (OI-0076-006)
+- **Type:** 2
+- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
+- **Sources:** docs/project/open-issues.md#OI-0076-006, ticgit:642488a0
+- **First seen:** 2026-08-04
+- **Last seen:** 2026-08-21
+- **Description:** Close two design holes in `RarCreator` (external WinRAR-CLI creation mode).
+- **Background:** Design-level fix routed in Review 0076; needs a design decision on the
+  corrected contract (including what v0.4 promises about cwd/flag handling) before
+  implementation.
+- **Narrowed 2026-08-21 — and this is a closed ticket whose entry does NOT discharge.**
+  `642488a0` is closed, and what it landed is real: `src/external/rar/` split into argv /
+  discovery / version / exit / runner / session / error; arguments assembled as a `Vec<OsString>`
+  with a `--` sentinel and leading-dash paths re-rooted, so there is no command string and no
+  quoting layer to get wrong; un-passable arguments (interior NUL, an empty password that would make
+  `rar` block on a prompt, CR/LF in a password, an empty entry list) refused up front; passwords
+  redacted in every diagnostic; exit codes mapped to typed variants with an unrecognised code
+  treated as failure; `BinaryNotFound` (carrying the searched paths) kept distinct from
+  unsupported-version and `UnsupportedPlatform`; and a stub-runner contract lane that needs no
+  proprietary binary. **Neither of the two design holes this entry exists for is closed.**
+  Verified by reading `src/external/rar/session.rs` and `argv.rs`: `create_archive` re-checks output
+  existence immediately before the spawn and its own comment says that "narrows the window rather
+  than closing it (staging to an exclusive tempfile is tracked separately in OI-0076-006)"; and
+  `CreateRequest` carries no cwd or base-path field, no `-ep`/`-ep1` switch is emitted, and grepping
+  `src/external/` for path-shaping language finds nothing — so R0076-0073's leak of host layout into
+  the archive is untouched, and `tests/integration/external_rar_layout.rs` does not exist. Still
+  needs the same design decision it always needed: what archive layout does v0.4 promise.
+
+- **Re-typed 2026-09-04 — Type 2 to Type 3, recorded 2026-09-05.** The 2026-09-04 pass reached
+  this verdict and then failed to act on it: the note was never written and the entry stayed under
+  the Type 2 header for a day. Both Required Actions are untouched, but neither is waiting on a
+  decision — they are held by the owner ruling of 2026-09-01, recorded on the sibling entry for
+  ticgit `642488`, that both remaining items stay deferred at unchanged priority because present
+  exposure is zero. The module is gated on `target_os = "windows"` **and** the non-default
+  `external-rar-create` feature, so nothing on this host compiles it. Cleared by the owner lifting
+  that ruling.
+
+### Encrypted-archive creation behind an explicit opt-in (OI-0081-006)
+- **Type:** 2
+- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
+- **Sources:** docs/project/open-issues.md#OI-0081-006, ticgit:2c54e53e
+- **First seen:** 2026-08-04
+- **Last seen:** 2026-08-17
+- **Description:** Ship password-protected ZIP (`zip` crate AES) and 7z (`sevenz-rust2` aes256)
+  creation behind an explicit, default-off opt-in.
+- **Background:** AD 0027's permanent rejection was reversed to a deferral by owner decision
+  (AD 0027 amendment, 2026-07-20) because the original premise — no backend owns creation
+  crypto — is false today. Needs the design decisions before code: the opt-in surface shape,
+  default algorithm (AES-256), AE-1 vs AE-2 exposure for ZIP, and the interop-caveat
+  documentation. The record chain is no longer an obstacle: the 2026-08-04 amendment batch
+  reconciled it end to end (MADR-0007 and MADR-0022 are now `superseded` by MADR-0027-as-amended,
+  and git archaeology established that MADR-0007's "Implemented" claim never shipped — so the
+  opt-in is greenfield work, not a regression repair).
+- **Hold recorded 2026-09-02.** The owner put this on hold on 2026-09-01 and the ruling lived only
+  in conversation. MADR-0027 now carries a dated amendment and ticket `2c54e5` carries a comment and
+  is state `blocked`. This matters beyond bookkeeping: three live items — OI-0081-002's Required
+  Action 2 (the 7z password setter), a `#[deprecated]` whose lift is "explicitly scheduled to lift
+  when OI-0081-006's opt-in ships", and DEF-005's encrypted-ZIP caveat — all read as waiting for
+  *scheduled* work when they are waiting for *paused* work. None was wrong about the dependency; all
+  three were wrong about its state.
+
+- **Re-typed 2026-09-04 — Type 2 to Type 3, recorded 2026-09-05.** Same omission as the entry
+  above: the verdict was reached and never written down. The design questions this entry lists
+  (the shape of the opt-in surface, AES-256 as the default algorithm, AE-1 versus AE-2 exposure
+  for ZIP) are real, but they are not live — they sit behind the owner hold placed 2026-09-01.
+  Verified in the tree: ticgit `2c54e53e` is state `blocked` carrying the 2026-09-02 hold comment,
+  and MADR-0027 carries a matching `## Amendment (2026-09-02 …) — the opt-in work is PAUSED`.
+  While the work is paused there is nothing to choose, which is what makes this 3 rather than 2.
+  Cleared by the owner lifting the hold.
+
+### OKF v0.2 documentation migration continuation
+- **Type:** 2
+- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
+- **Sources:** docs/project/open-issues.md, ticgit:2fe44544
+- **First seen:** 2026-08-04
+- **Last seen:** 2026-08-17
+- **Description:** Continue the staged OKF v0.2 migration beyond batches C1–C4.
+- **Background:** TicGit `2fe445` is in-progress: the read-only inventory found 143 in-scope
+  concepts, 7 missing frontmatter, 132 legacy timestamps, no `generated`/`verified`/`sources`
+  fields and 92 broken internal links (89 of which were repaired on 2026-08-04). Four records
+  (AD-0003, AD-0009, AD-0014, AD-0040) have been migrated to draft v0.2 frontmatter with
+  `unknown/unknown` legacy provenance; `docs/project/taxonomy.md` is itself `status: draft`. By
+  design each batch requires explicit owner approval before it is applied, so progress is
+  decision-gated, not merely unfinished. One concrete item is now queued for it: the 48 legacy
+  `DD-`/`IG-` record files still carry the v0.1 profile (`timestamp:` key, `status: active`)
+  while `index.yaml` records 47 of them as `archived` and `IG-020-003` as `superseded`. That
+  divergence is documented in `docs/records/README.md` ("The two `status` fields") so audits
+  stop re-raising it, but only the migration batch should rewrite those frontmatter blocks —
+  the trust-status reset and the lifecycle status collide in one field.
+
+- **Re-typed 2026-09-04 — Type 2 to Type 3 (external).** The per-batch approval gate this entry
+  cites as its decision was settled by the 2026-09-03 owner ruling on ticgit `2fe44544`, which
+  moved ownership of the whole migration to an external (codex) effort. So there is no decision
+  owed here and no work this repository can start: the blocker is ownership sitting outside it.
+  What remains in-repo is one line of bookkeeping — the entry is filed under "needs decision" with
+  no external-tracking label, which contradicts the ticket comment that says it already carries
+  one.
+
+---
+
+### Windows libarchive discovery (vcpkg) (OI-0065-001)
+- **Type:** 2
+- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
+- **Sources:** docs/project/open-issues.md#OI-0065-001, ticgit:1340e934
+- **First seen:** 2026-08-04
+- **Last seen:** 2026-08-17
+- **Description:** Implement Windows libarchive discovery in `build.rs`, and verify it on a
+  Windows host.
+- **Background:** libarchive-backed formats (TAR family, ISO) and the ZIP source-read side of
+  `commit_changes()` cannot link on Windows: the discovery block is a warning-only no-op there.
+  Needs an approach decision — vcpkg-root autodetect (`VCPKG_ROOT`) vs explicit
+  `LIBARCHIVE_LIB_DIR` / `_INCLUDE_DIR` env vars vs vendoring. High priority given the
+  first-class Windows directive (2026-07-17). The UnRAR half is done (Innovation I4).
+- **Restated 2026-09-03 (AD-0070).** This entry used to demand "a Windows CI job" and cite "the
+  repository still contains no CI configuration at all" as what kept the issue open. AD-0070
+  retires that framing: no hosted CI will ever exist here, so worded that way the item could never
+  close. Under AD-0070's four conditions the approach decision is host-independent and the
+  `cfg(windows)` arms compile here (owner-invoked only, per the 2026-09-01 hold) — what genuinely
+  needs a different machine is libarchive *linking* and the Windows tests *running*. **This is the
+  one blocker of the four that is really blocked**, and on a host, not a service. The owner's
+  Windows machine is that host; README's "present but not release-verified" wording stays accurate
+  until a record under `docs/verification/` says otherwise (AD 0046 amendment, 2026-08-04), and
+  OI-0081-005's Windows arm stays unverified for the same reason.
+
+
+- **RULED 2026-09-05 by the owner — Windows platform support is DEFERRED.** This entry kept a
+  Type 2 half on the reasoning that the discovery-mechanism choice (vcpkg autodetect versus
+  explicit `LIBARCHIVE_LIB_DIR` versus vendoring) is host-independent and therefore decidable on
+  macOS. The owner has deferred the platform, which defers the choice with it: there is nothing to
+  decide until Windows is back in scope. Moved to Type 3, blocked on that deferral rather than on
+  a missing machine. This does not change the product position recorded in AD-0046 — Windows
+  remains a first-class target — only the working priority.
+
+---
+
+### Readonly RAR members cannot be finalized on Windows (OI-0002-001)
+- **Type:** 3
+- **Verified:** yes — Review 0002 finding (R0002-0027), gate-accepted, user-routed track
+- **Blocked by:** platform. The defect is in `finalize_staged_file`'s `cfg(not(unix))` branch and
+  cannot be observed, fixed or tested on the macOS host this was found on. Held under the standing
+  instruction to defer non-macOS-dependent work until called for.
+- **Sources:** ticgit:dbe6adc0-51c1-4d0f-815d-3aeda9c341de, docs/project/open-issues.md (OI-0002-001), src/ffi/wrapper.rs, reviews/0002.md
+- **First seen:** 2026-09-09
+- **Last seen:** 2026-09-09
+- **Description:** The Unix branch forces `0o600` before reopening the RAR staging file read+write
+  and restores the archived mode only when preservation was requested. The non-Unix branch discards
+  `preserve_permissions` and opens read+write directly, but UnRAR may already have applied
+  `FILE_ATTRIBUTE_READONLY` from the archived attributes — and a readonly file cannot be opened for
+  writing on Windows, so the reopen fails after the decompression has already succeeded.
+  `preserve_permissions(false)` does not avoid it: the SDK set the attribute before this function
+  runs. The Unix counterpart (R0002-0026) was fixed 2026-09-09 in `c304e83`; this is the same
+  function and the same cause on the platform that could not be verified.
+- **Next step:** clear the readonly attribute before the reopen, restore it only under
+  `preserve_permissions`, and decide the ordering against the following `sync_all` (the Unix mode
+  is applied to the descriptor; the Windows attribute API is path-based). Required Actions and the
+  fixture problem are written out in OI-0002-001.
+
+## 2026-08-05 intake — triaged 2026-08-06
+
+Twenty-three tickets tagged `finding,manual` were filed by the manual-writing pass on 2026-08-05,
+after the scan that produced the classification above. All were triaged against the tree on
+2026-08-06; the ten text-only ones were fixed and closed the same day, and three items inside
+`aa37c6` landed too (see `docs/log.md`). The thirteen below stayed open at that point, each annotated
+on its ticket with what was confirmed, what was refuted, and what it is waiting on. Live list:
+`ti list --open` (plain `ti list` truncates to terminal rows — that truncation is why the first
+triage pass saw only twenty of the twenty-three).
+
+**Update 2026-08-21 — ten of the thirteen are now closed, so this list is kept as the intake
+record rather than as a live queue.** Closed and discharged (each has a bullet under "Closed since
+the previous run"): `9bdf2c`, `04ba48`, `627738`, `208978`, `11bf15`, `f5e918`, `0d98ed`, `1dfb92`,
+`98abe2`, `44d81e`. **Still open: three** — `d3cfce` (the UnRAR volume-change callback), `9909d4`
+(the unreachable-arms cluster, two of its members removed incidentally, the ruling still owed) and
+`aa37c6` (repository hygiene, one of its three remaining owner calls discharged). Each of those
+three keeps its own entry in the sections above, carrying a dated 2026-08-21 note. The two items
+the batch surfaced rather than decided are closed as well: `a095e711` (LICENSE attribution,
+resolved by the rights holder naming himself) and `dd119253` (the record-id-to-subject check,
+resolved as `tests/record_citations_test.rs`, which is the gate this very pass runs).
+
+**Type 1-shaped but behaviour-changing** (tagged `code-behaviour` — no design choice pending, but
+each changes what the code does, so none was in the hygiene batch):
+
+- `9bdf2c` — three API behaviours contradict their documented contract: `extract_file` silently
+  drops `options.progress`; the ZIP no-password read path reports a missing password as `Format`
+  where UnRAR and 7z report `Password`; and the declared-vs-actual length mismatch is detected on
+  every commit route but never as `Corruption`. Each is fix-the-code or fix-the-contract.
+- `04ba48` — AE-2 AES ZIP entries list `crc32 = Some(0)`, which collapses content digests. Decide
+  together with the AD 0012 `Some(0)`-is-valid seam that AD 0047's amendment names.
+- `d3cfce` — the UnRAR volume-change callback answers with a non-abort code, risking an unbounded
+  retry while the process-wide lock (AD 0019) is held.
+- `627738` — the streaming path never sends the per-entry byte cap to the backend. AD 0050's
+  amendment now states the surrounding contract precisely, so the baseline is unambiguous.
+
+**Needs a ruling first** (tagged `needs-decision`):
+
+**Reconciled against `ti show` on 2026-08-21: nine of the eleven ids this block listed are now
+closed/resolved.** They are struck below rather than deleted, because this file is what
+`ti-pick-next` reads and a bare deletion loses the fact that the question was answered — but do not
+re-open them, and do not treat them as available work.
+
+- `9909d4` — six confirmed-unreachable arms and guards. Delete, keep as defensive guards, or make
+  them explicit `unreachable!`. **Still open, still needs the ruling.**
+- `aa37c6` — repository hygiene, and now down to two owner calls, not three. The `mod.rs`
+  convention violation, the two misleading examples, and the unconditional Windows `cargo:warning`
+  in `build.rs` are all fixed — the last of those now fires only on builds where the link did not
+  succeed. What remains is the tracked `.cargo/config.toml` build target-dir pin (observation only
+  by the ticket's own scope) and the tracked `.unified-archive.toml` temp-dir pin
+  (test-harness-only, with an env override and a system fallback, pinned to this owner's scratch
+  volume). **Still open.**
+
+Ruled and shipped, no longer decisions:
+
+- ~~`208978`~~ modify rewrite drops symlink/hardlink/special entries — ruled **warn**, not refuse
+  and not re-emit; `ArchiveWarning::SkippedUnsupportedEntry` carries the path, kind and reason.
+- ~~`11bf15`~~ `MAX_COMMENT_SIZE` enforced nothing while `SECURITY.md` claimed it was applied.
+- ~~`f5e918`~~ `validate_archive_internal_path` accepted `dir/./file.txt` — ruled **reject in every
+  position**; the root cause was `Path::components()` eating interior and trailing `.`, so the
+  validator now splits on `/` itself. AD 0044 carries the dated amendment.
+- ~~`0d98ed`~~ `reject_unsafe_paths` — ruled **wire it**, to AD 0066's own specification including
+  the error it named; `check_entry_paths_safe` is where it binds, and the `false` default keeps the
+  lossy baseline bit-for-bit.
+- ~~`1dfb92`~~ `max_sfx_payload_size` dead configuration — ruled **wire it additively**;
+  `stage_sfx_payload` takes the ceiling and three `*_with_limits` entry points source it from the
+  caller, so the limits-free entry points are unchanged.
+- ~~`98abe2`~~ `CodecUnavailable` and its install table were never constructed — now raised at the
+  write-filter registration site, and the table lookup upper-cases its key so libarchive's
+  lower-case filter names reach their real per-platform arm.
+- ~~`44d81e`~~ crate-root re-export gaps — `RateLimiter`, `ArchiveWarning`, `ResultWithWarnings` and
+  `WritableFormat` are all at the root now.
+- ~~`a095e711`~~ LICENSE copyright attribution.
+- ~~`dd119253`~~ record-id ↔ subject check.
+
+All nine are described in `CHANGELOG.md`'s `[Unreleased]` section, which is the migration-facing
+account of what changed and in which direction.
+
+## Closed since the previous run
+- **Resolved 2026-09-02 — the owner installed GNU tar, and the fixture is committed.** gtar 1.35 is
+  now on the host, so the sparse archive was generated once and checked in as
+  `tests/fixtures/sparse.tar` (10240 bytes, member typeflag `S`, 1 MiB logical) by the new
+  `scripts/generate-tar-fixtures.sh`. The test no longer shells out to `tar` at all and the
+  `#[ignore]` is gone: `digest_exactness_test` went from 16 passed / 1 ignored to **17 passed / 0
+  ignored**. It keeps both sparseness checks — physical size under a megabyte AND typeflag `S` —
+  because either alone can pass on a dense archive, and it now fails with an instruction to
+  regenerate rather than silently degrading to "a mostly-zero member digests exactly". This entry is
+  discharged; it stays here until the next reconciliation moves it.
 
 ### ZIP extended-timestamp central-record convention (OI-0081-004)
 - **Type:** 3
@@ -579,6 +983,17 @@ have hit a decision wall on three of four.
   public surface was five methods. That combined increment is Required Action 4: it turns the six
   profiles from definitions into selectable configurations.
 
+- **DISCHARGED 2026-09-10 — filed here, where the 2026-09-06 ruling should have put it.** That
+  ruling ended "Now Type 1" and the entry never moved; four days later Stage 1 was finished and it
+  still had not. Checked against the tree rather than against its own notes: `Cargo.toml`'s
+  `[features]` carries all five operation features and all seven format/backend features, `default`
+  reproduces the pre-split capability set, and `modify = ["read", "create", "libarchive"]` records
+  AD-0071's consequence in the manifest itself. What remains is Required Action 6, the facade
+  crates, which the 2026-09-02 owner ruling parked and which RA 5's own measurements did not argue
+  for — so this is a parked *option*, not outstanding work, and it has no trigger anyone is waiting
+  on. Ticket `a0503f35` is left open deliberately: closing it is a statement that Stage 2 is never
+  revisited, and that is the owner's call, not a filing decision.
+
 ### Non-UTF-8 path fidelity round 2 (OI-0076-001)
 - **Type:** 2
 - **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
@@ -682,374 +1097,6 @@ have hit a decision wall on three of four.
     exactly one entry and never a second; `sample(1)` put every sample at that call. No bound here
     can interrupt a call that does not return, so it is **not fixed**: filed as ticgit `f8c4b2`.
     Whether the extraction paths share it is noted there and not yet measured.
-
-## Type 3 — blocked
-- **Ruling 6, 2026-09-03 — widened to `Option<u16>`.** Landed. The old signature did not truncate
-  and did not error: `u8::try_from` failed and the caller got `Ok(None)` — "the record is there, its
-  percentage cannot be determined" — for a number in plain sight in the header. Bounded rather than
-  opened (past `u16::MAX` stays `None`), and RAR4 gains nothing because it stores no percentage
-  field at all.
-
-### `src/external/rar.rs` is compiled by nothing on this host (ticgit `a5b31f`, residual)
-- **Type:** 3
-- **Verified:** yes — recorded first-hand in `a5b31f`'s closure comment 2026-08-29, re-read 2026-09-01
-- **Sources:** ticgit:a5b31f, ticgit:642488, src/external/rar.rs, tests/external_rar_cli_contract.rs
-- **First seen:** 2026-08-29
-- **Last seen:** 2026-09-01
-- **Description:** `src/external/rar.rs` is `cfg(target_os = "windows")`-gated *and* is not among the
-  modules `tests/external_rar_cli_contract.rs` pulls in by `#[path]`. The edits that `6f12f44` and
-  `d73f3ef` made to `RarCreator::request()` were therefore compiled by nothing on the macOS dev
-  host — not `cargo check`, not clippy, not either test stage. Both edits are mechanical
-  substitutions against a sibling `pub mod` in the same file, so the risk is low, but "low risk" is
-  not "verified" and the distinction is the whole point of this entry.
-- **The one command that would settle it:** `cargo check --target x86_64-pc-windows-msvc
-  --no-default-features --features read,zip-read,create,zip-write,external-rar-create` — it skips the vendored UnRAR C++ build, so
-  it needs no Windows toolchain beyond the target's std.
-- **Blocked by:** owner decision, 2026-09-01 — the Windows lane stays deferred, and the owner will
-  invoke this check explicitly rather than let it ride an unrelated change. This is not a capability
-  gap: the command is known, available and cheap. The hold is deliberate, and an agent must not
-  "just run it once to be sure".
-
-### ValidatedSource construction order (OI-0069-002 residual, R0069-0063)
-- **Type:** 3
-- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
-- **Sources:** docs/project/open-issues.md#OI-0069-002, ticgit:84b324d1
-- **First seen:** 2026-08-04
-- **Last seen:** 2026-08-21
-- **Description:** `ValidatedSource` is constructed before the fresh listing, so the type-level
-  invariant its name claims is not enforced; migrating the two internal callers
-  (`commit_changes`, `entry_crc32_for_digest`) to construct it from `&ReadArchive` is queued for
-  v0.4 (same root issue as R0070-0008; couples to the AD 0052/0055/0057 deferral-targets decision).
-- **Background:** 8 of 9 Group-B items landed; this is the one that remains. Corrected 2026-08-07:
-  this entry previously named R0069-0006 (SFX ratio denominator) as the residual, but OI-0069-002's
-  own ledger marks R0069-0006 **Landed 2026-04-30** — `Archive::payload_size_for_ratio()`
-  (`src/archive.rs`) returns the staged payload tempfile size for SFX-through-offset opens, closing
-  R0070-0011 with it. The same wrong claim in the retired
-  `2026-04-29-deferred-oi-closure.md` banner was corrected the same day.
-- **Blocked by:** the v0.4 `ReadArchive` threading through `ModifyArchive`'s commit path and the
-  manifest-digest helper (OI-0069-002's own sequencing: after AD 0053 D2).
-- **Bookkeeping closed 2026-08-21, the work is not.** The umbrella "Residual AD deferral targets"
-  entry that used to sit above this one is discharged, and its AD 0055 third was ruled bookkeeping
-  rather than a decision: AD 0055 now carries a dated amendment naming **this ticket** as where the
-  residual lives, so a reader of that record no longer files a duplicate, and
-  `docs/project/open-issues.md#OI-0069-002` carries the same pointer on its status line. Nothing
-  about the work or the blocker changed — `84b324d1` was re-verified `open` / `blocked` on
-  2026-08-21, and the convergence-versus-retirement choice for the token itself stays an open v0.4
-  design question rather than a queued task.
-
-### Cross-compilation support in build scripts (OI-0080-001)
-- **Type:** 3
-- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
-- **Sources:** docs/project/open-issues.md#OI-0080-001, ticgit:ffccd4e8
-- **First seen:** 2026-08-04
-- **Last seen:** 2026-08-17
-- **Description:** Fix host-`cfg` target selection in the libarchive discovery block and add a
-  cross-compile smoke job.
-- **Background:** Partially resolved 2026-07-22 — Innovation I4 fixed the vendored-UnRAR half
-  (R0080-0050) by driving `cc` from `CARGO_CFG_TARGET_OS`. The libarchive half (R0080-0049)
-  still branches on host `#[cfg(target_os = …)]`, and no smoke job exists.
-- **Blocked by:** owner decision — cross-compilation is explicitly out of scope pre-v2; native
-  Windows/macOS/Linux only. The libarchive axis is also shared with OI-0065-001.
-
-### External RAR creator design hardening (OI-0076-006)
-- **Type:** 2
-- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
-- **Sources:** docs/project/open-issues.md#OI-0076-006, ticgit:642488a0
-- **First seen:** 2026-08-04
-- **Last seen:** 2026-08-21
-- **Description:** Close two design holes in `RarCreator` (external WinRAR-CLI creation mode).
-- **Background:** Design-level fix routed in Review 0076; needs a design decision on the
-  corrected contract (including what v0.4 promises about cwd/flag handling) before
-  implementation.
-- **Narrowed 2026-08-21 — and this is a closed ticket whose entry does NOT discharge.**
-  `642488a0` is closed, and what it landed is real: `src/external/rar/` split into argv /
-  discovery / version / exit / runner / session / error; arguments assembled as a `Vec<OsString>`
-  with a `--` sentinel and leading-dash paths re-rooted, so there is no command string and no
-  quoting layer to get wrong; un-passable arguments (interior NUL, an empty password that would make
-  `rar` block on a prompt, CR/LF in a password, an empty entry list) refused up front; passwords
-  redacted in every diagnostic; exit codes mapped to typed variants with an unrecognised code
-  treated as failure; `BinaryNotFound` (carrying the searched paths) kept distinct from
-  unsupported-version and `UnsupportedPlatform`; and a stub-runner contract lane that needs no
-  proprietary binary. **Neither of the two design holes this entry exists for is closed.**
-  Verified by reading `src/external/rar/session.rs` and `argv.rs`: `create_archive` re-checks output
-  existence immediately before the spawn and its own comment says that "narrows the window rather
-  than closing it (staging to an exclusive tempfile is tracked separately in OI-0076-006)"; and
-  `CreateRequest` carries no cwd or base-path field, no `-ep`/`-ep1` switch is emitted, and grepping
-  `src/external/` for path-shaping language finds nothing — so R0076-0073's leak of host layout into
-  the archive is untouched, and `tests/integration/external_rar_layout.rs` does not exist. Still
-  needs the same design decision it always needed: what archive layout does v0.4 promise.
-
-- **Re-typed 2026-09-04 — Type 2 to Type 3, recorded 2026-09-05.** The 2026-09-04 pass reached
-  this verdict and then failed to act on it: the note was never written and the entry stayed under
-  the Type 2 header for a day. Both Required Actions are untouched, but neither is waiting on a
-  decision — they are held by the owner ruling of 2026-09-01, recorded on the sibling entry for
-  ticgit `642488`, that both remaining items stay deferred at unchanged priority because present
-  exposure is zero. The module is gated on `target_os = "windows"` **and** the non-default
-  `external-rar-create` feature, so nothing on this host compiles it. Cleared by the owner lifting
-  that ruling.
-
-### Encrypted-archive creation behind an explicit opt-in (OI-0081-006)
-- **Type:** 2
-- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
-- **Sources:** docs/project/open-issues.md#OI-0081-006, ticgit:2c54e53e
-- **First seen:** 2026-08-04
-- **Last seen:** 2026-08-17
-- **Description:** Ship password-protected ZIP (`zip` crate AES) and 7z (`sevenz-rust2` aes256)
-  creation behind an explicit, default-off opt-in.
-- **Background:** AD 0027's permanent rejection was reversed to a deferral by owner decision
-  (AD 0027 amendment, 2026-07-20) because the original premise — no backend owns creation
-  crypto — is false today. Needs the design decisions before code: the opt-in surface shape,
-  default algorithm (AES-256), AE-1 vs AE-2 exposure for ZIP, and the interop-caveat
-  documentation. The record chain is no longer an obstacle: the 2026-08-04 amendment batch
-  reconciled it end to end (MADR-0007 and MADR-0022 are now `superseded` by MADR-0027-as-amended,
-  and git archaeology established that MADR-0007's "Implemented" claim never shipped — so the
-  opt-in is greenfield work, not a regression repair).
-- **Hold recorded 2026-09-02.** The owner put this on hold on 2026-09-01 and the ruling lived only
-  in conversation. MADR-0027 now carries a dated amendment and ticket `2c54e5` carries a comment and
-  is state `blocked`. This matters beyond bookkeeping: three live items — OI-0081-002's Required
-  Action 2 (the 7z password setter), a `#[deprecated]` whose lift is "explicitly scheduled to lift
-  when OI-0081-006's opt-in ships", and DEF-005's encrypted-ZIP caveat — all read as waiting for
-  *scheduled* work when they are waiting for *paused* work. None was wrong about the dependency; all
-  three were wrong about its state.
-
-- **Re-typed 2026-09-04 — Type 2 to Type 3, recorded 2026-09-05.** Same omission as the entry
-  above: the verdict was reached and never written down. The design questions this entry lists
-  (the shape of the opt-in surface, AES-256 as the default algorithm, AE-1 versus AE-2 exposure
-  for ZIP) are real, but they are not live — they sit behind the owner hold placed 2026-09-01.
-  Verified in the tree: ticgit `2c54e53e` is state `blocked` carrying the 2026-09-02 hold comment,
-  and MADR-0027 carries a matching `## Amendment (2026-09-02 …) — the opt-in work is PAUSED`.
-  While the work is paused there is nothing to choose, which is what makes this 3 rather than 2.
-  Cleared by the owner lifting the hold.
-
-### OKF v0.2 documentation migration continuation
-- **Type:** 2
-- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
-- **Sources:** docs/project/open-issues.md, ticgit:2fe44544
-- **First seen:** 2026-08-04
-- **Last seen:** 2026-08-17
-- **Description:** Continue the staged OKF v0.2 migration beyond batches C1–C4.
-- **Background:** TicGit `2fe445` is in-progress: the read-only inventory found 143 in-scope
-  concepts, 7 missing frontmatter, 132 legacy timestamps, no `generated`/`verified`/`sources`
-  fields and 92 broken internal links (89 of which were repaired on 2026-08-04). Four records
-  (AD-0003, AD-0009, AD-0014, AD-0040) have been migrated to draft v0.2 frontmatter with
-  `unknown/unknown` legacy provenance; `docs/project/taxonomy.md` is itself `status: draft`. By
-  design each batch requires explicit owner approval before it is applied, so progress is
-  decision-gated, not merely unfinished. One concrete item is now queued for it: the 48 legacy
-  `DD-`/`IG-` record files still carry the v0.1 profile (`timestamp:` key, `status: active`)
-  while `index.yaml` records 47 of them as `archived` and `IG-020-003` as `superseded`. That
-  divergence is documented in `docs/records/README.md` ("The two `status` fields") so audits
-  stop re-raising it, but only the migration batch should rewrite those frontmatter blocks —
-  the trust-status reset and the lifecycle status collide in one field.
-
-- **Re-typed 2026-09-04 — Type 2 to Type 3 (external).** The per-batch approval gate this entry
-  cites as its decision was settled by the 2026-09-03 owner ruling on ticgit `2fe44544`, which
-  moved ownership of the whole migration to an external (codex) effort. So there is no decision
-  owed here and no work this repository can start: the blocker is ownership sitting outside it.
-  What remains in-repo is one line of bookkeeping — the entry is filed under "needs decision" with
-  no external-tracking label, which contradicts the ticket comment that says it already carries
-  one.
-
----
-
-### Windows libarchive discovery (vcpkg) (OI-0065-001)
-- **Type:** 2
-- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
-- **Sources:** docs/project/open-issues.md#OI-0065-001, ticgit:1340e934
-- **First seen:** 2026-08-04
-- **Last seen:** 2026-08-17
-- **Description:** Implement Windows libarchive discovery in `build.rs`, and verify it on a
-  Windows host.
-- **Background:** libarchive-backed formats (TAR family, ISO) and the ZIP source-read side of
-  `commit_changes()` cannot link on Windows: the discovery block is a warning-only no-op there.
-  Needs an approach decision — vcpkg-root autodetect (`VCPKG_ROOT`) vs explicit
-  `LIBARCHIVE_LIB_DIR` / `_INCLUDE_DIR` env vars vs vendoring. High priority given the
-  first-class Windows directive (2026-07-17). The UnRAR half is done (Innovation I4).
-- **Restated 2026-09-03 (AD-0070).** This entry used to demand "a Windows CI job" and cite "the
-  repository still contains no CI configuration at all" as what kept the issue open. AD-0070
-  retires that framing: no hosted CI will ever exist here, so worded that way the item could never
-  close. Under AD-0070's four conditions the approach decision is host-independent and the
-  `cfg(windows)` arms compile here (owner-invoked only, per the 2026-09-01 hold) — what genuinely
-  needs a different machine is libarchive *linking* and the Windows tests *running*. **This is the
-  one blocker of the four that is really blocked**, and on a host, not a service. The owner's
-  Windows machine is that host; README's "present but not release-verified" wording stays accurate
-  until a record under `docs/verification/` says otherwise (AD 0046 amendment, 2026-08-04), and
-  OI-0081-005's Windows arm stays unverified for the same reason.
-
-
-- **RULED 2026-09-05 by the owner — Windows platform support is DEFERRED.** This entry kept a
-  Type 2 half on the reasoning that the discovery-mechanism choice (vcpkg autodetect versus
-  explicit `LIBARCHIVE_LIB_DIR` versus vendoring) is host-independent and therefore decidable on
-  macOS. The owner has deferred the platform, which defers the choice with it: there is nothing to
-  decide until Windows is back in scope. Moved to Type 3, blocked on that deferral rather than on
-  a missing machine. This does not change the product position recorded in AD-0046 — Windows
-  remains a first-class target — only the working priority.
-
----
-
-### Readonly RAR members cannot be finalized on Windows (OI-0002-001)
-- **Type:** 3
-- **Verified:** yes — Review 0002 finding (R0002-0027), gate-accepted, user-routed track
-- **Blocked by:** platform. The defect is in `finalize_staged_file`'s `cfg(not(unix))` branch and
-  cannot be observed, fixed or tested on the macOS host this was found on. Held under the standing
-  instruction to defer non-macOS-dependent work until called for.
-- **Sources:** ticgit:dbe6adc0-51c1-4d0f-815d-3aeda9c341de, docs/project/open-issues.md (OI-0002-001), src/ffi/wrapper.rs, reviews/0002.md
-- **First seen:** 2026-09-09
-- **Last seen:** 2026-09-09
-- **Description:** The Unix branch forces `0o600` before reopening the RAR staging file read+write
-  and restores the archived mode only when preservation was requested. The non-Unix branch discards
-  `preserve_permissions` and opens read+write directly, but UnRAR may already have applied
-  `FILE_ATTRIBUTE_READONLY` from the archived attributes — and a readonly file cannot be opened for
-  writing on Windows, so the reopen fails after the decompression has already succeeded.
-  `preserve_permissions(false)` does not avoid it: the SDK set the attribute before this function
-  runs. The Unix counterpart (R0002-0026) was fixed 2026-09-09 in `c304e83`; this is the same
-  function and the same cause on the platform that could not be verified.
-- **Next step:** clear the readonly attribute before the reopen, restore it only under
-  `preserve_permissions`, and decide the ordering against the following `sync_all` (the Unix mode
-  is applied to the descriptor; the Windows attribute API is path-based). Required Actions and the
-  fixture problem are written out in OI-0002-001.
-
-### `ArchiveEntryBuilder` can violate entry-kind invariants (OI-0001-005)
-- **Type:** 3
-- **Verified:** yes — Review 0001 finding (R0001-0043), gate-accepted, user-routed track
-- **Blocked by:** the v0.4 breaking-change window — this is the same public surface as OI-0076-005
-  and OI-0081-002 (ticgit `165103b8`), and three separate passes over it would be three separate
-  breaking changes
-- **Blocker corrected 2026-09-02 — the line above is kept as written and is now false.** The v0.4
-  breaking-change window **closed**: 0.4.0 released 2026-08-17 (`CHANGELOG.md`). The **0.5.0 window
-  is open and in use** — `CHANGELOG.md`'s `[Unreleased]` opens "This will be 0.5.0, and the bump is
-  forced", `Cargo.toml` is still at 0.4.0, and five `!` commits landed into that window in the last
-  two days (`d952c59`, `804c005`, `8c2d982`, `246c131`, `5a0c035`). This entry was waiting for a
-  window that had closed while missing one that is open. The sequencing half of the blocker is dead
-  too, and by events rather than by re-reading: OI-0081-002 / `165103b8` closed 2026-08-21 and
-  OI-0076-005 / `479aa5b8` closed 2026-09-01, both without the builder, so "land all three together"
-  can no longer happen. Most of the work has meanwhile landed additively: `build_checked()` and
-  `entry_kind_violation` in `src/entry.rs` enforce empty-path, Directory-carries-no-size /
-  compressed_size / link_target, Symlink and HardLink must carry a link target, and File carries
-  none — the second branch of this entry's own acceptance criterion — and the kind-specific `file` /
-  `dir_at` / `symlink_at` / `hardlink_at` entry points plus their fallible `try_*` forms all exist,
-  with `[Unreleased]` already advertising `.build_checked()` as the migration. **Not covered:** the
-  CRC invariant this entry and Required Action 1 both name — `entry_kind_violation` never inspects
-  `crc32`, so `dir_at(..).crc32(x).build_checked()` still succeeds — and plain `build()` remains
-  deliberately unchecked behind roughly 101 call sites. So what survives is a scope question, not a
-  calendar one; ticket `deff990a`'s acceptance criteria still read "landed alongside OI-0076-005 and
-  OI-0081-002" and cannot be met as written. Re-filing this entry out of Type 3 is deliberately not
-  done here — that is the owner's call, and it is recorded so the next pass does not re-derive it.
-- **Sources:** docs/project/open-issues.md#OI-0001-005, reviews/reviewed/0001.md#R0001-0043, ticgit:deff990a
-- **First seen:** 2026-08-09
-- **Last seen:** 2026-08-17
-- **Description:** Every setter is available for every entry kind and `build` performs no
-  validation, so the advertised builder API returns a `Directory` carrying a payload size and CRC,
-  or a `File` carrying a link target. Wanted: kind-specific builders, or a fallible `build`.
-- **Background:** Medium severity. The builder (R0075-0078) enforces only the
-  `permissions & !0o7777 == 0` mask (R0075-0079). Downstream code that matches on `entry_type` and
-  trusts the kind-appropriate fields can be handed a contradiction by a caller who did nothing
-  unusual.
-
-- **Re-typed 2026-09-04 — Type 3 to Type 2.** The blocker named above is not what is holding this;
-  a decision is. Both remaining items are breaking changes to `src/entry.rs` and both are
-  scheduled to ride the same pass as ticgit `c1296744`'s field demotion, whose sequencing note
-  forbids moving the same construction sites twice. That is a coupling to be decided, not an
-  external prerequisite to wait on.
-
----
-
-
-- **RULED 2026-09-05 by the owner — make it fallible. Now Type 1.** `ArchiveEntryBuilder::build()`
-  becomes `-> Result<ArchiveEntry>`, in the owner's words: "a large job, but worth doing." The
-  decision-free half rides along — `entry_kind_violation` is extended to reject a `crc32` on kinds
-  that cannot carry one, Directory at minimum. Consequences accepted with the ruling: roughly 104
-  `.build()` call sites must handle the `Result`, and
-  `build_stays_unchecked_so_existing_call_sites_keep_behaving` pins the old behaviour and has to
-  be rewritten rather than kept. The sequencing note on ticgit `c1296744` still governs — this
-  rides the same pass as the field demotion so the construction sites move once, not twice.
-
-## 2026-08-05 intake — triaged 2026-08-06
-
-Twenty-three tickets tagged `finding,manual` were filed by the manual-writing pass on 2026-08-05,
-after the scan that produced the classification above. All were triaged against the tree on
-2026-08-06; the ten text-only ones were fixed and closed the same day, and three items inside
-`aa37c6` landed too (see `docs/log.md`). The thirteen below stayed open at that point, each annotated
-on its ticket with what was confirmed, what was refuted, and what it is waiting on. Live list:
-`ti list --open` (plain `ti list` truncates to terminal rows — that truncation is why the first
-triage pass saw only twenty of the twenty-three).
-
-**Update 2026-08-21 — ten of the thirteen are now closed, so this list is kept as the intake
-record rather than as a live queue.** Closed and discharged (each has a bullet under "Closed since
-the previous run"): `9bdf2c`, `04ba48`, `627738`, `208978`, `11bf15`, `f5e918`, `0d98ed`, `1dfb92`,
-`98abe2`, `44d81e`. **Still open: three** — `d3cfce` (the UnRAR volume-change callback), `9909d4`
-(the unreachable-arms cluster, two of its members removed incidentally, the ruling still owed) and
-`aa37c6` (repository hygiene, one of its three remaining owner calls discharged). Each of those
-three keeps its own entry in the sections above, carrying a dated 2026-08-21 note. The two items
-the batch surfaced rather than decided are closed as well: `a095e711` (LICENSE attribution,
-resolved by the rights holder naming himself) and `dd119253` (the record-id-to-subject check,
-resolved as `tests/record_citations_test.rs`, which is the gate this very pass runs).
-
-**Type 1-shaped but behaviour-changing** (tagged `code-behaviour` — no design choice pending, but
-each changes what the code does, so none was in the hygiene batch):
-
-- `9bdf2c` — three API behaviours contradict their documented contract: `extract_file` silently
-  drops `options.progress`; the ZIP no-password read path reports a missing password as `Format`
-  where UnRAR and 7z report `Password`; and the declared-vs-actual length mismatch is detected on
-  every commit route but never as `Corruption`. Each is fix-the-code or fix-the-contract.
-- `04ba48` — AE-2 AES ZIP entries list `crc32 = Some(0)`, which collapses content digests. Decide
-  together with the AD 0012 `Some(0)`-is-valid seam that AD 0047's amendment names.
-- `d3cfce` — the UnRAR volume-change callback answers with a non-abort code, risking an unbounded
-  retry while the process-wide lock (AD 0019) is held.
-- `627738` — the streaming path never sends the per-entry byte cap to the backend. AD 0050's
-  amendment now states the surrounding contract precisely, so the baseline is unambiguous.
-
-**Needs a ruling first** (tagged `needs-decision`):
-
-**Reconciled against `ti show` on 2026-08-21: nine of the eleven ids this block listed are now
-closed/resolved.** They are struck below rather than deleted, because this file is what
-`ti-pick-next` reads and a bare deletion loses the fact that the question was answered — but do not
-re-open them, and do not treat them as available work.
-
-- `9909d4` — six confirmed-unreachable arms and guards. Delete, keep as defensive guards, or make
-  them explicit `unreachable!`. **Still open, still needs the ruling.**
-- `aa37c6` — repository hygiene, and now down to two owner calls, not three. The `mod.rs`
-  convention violation, the two misleading examples, and the unconditional Windows `cargo:warning`
-  in `build.rs` are all fixed — the last of those now fires only on builds where the link did not
-  succeed. What remains is the tracked `.cargo/config.toml` build target-dir pin (observation only
-  by the ticket's own scope) and the tracked `.unified-archive.toml` temp-dir pin
-  (test-harness-only, with an env override and a system fallback, pinned to this owner's scratch
-  volume). **Still open.**
-
-Ruled and shipped, no longer decisions:
-
-- ~~`208978`~~ modify rewrite drops symlink/hardlink/special entries — ruled **warn**, not refuse
-  and not re-emit; `ArchiveWarning::SkippedUnsupportedEntry` carries the path, kind and reason.
-- ~~`11bf15`~~ `MAX_COMMENT_SIZE` enforced nothing while `SECURITY.md` claimed it was applied.
-- ~~`f5e918`~~ `validate_archive_internal_path` accepted `dir/./file.txt` — ruled **reject in every
-  position**; the root cause was `Path::components()` eating interior and trailing `.`, so the
-  validator now splits on `/` itself. AD 0044 carries the dated amendment.
-- ~~`0d98ed`~~ `reject_unsafe_paths` — ruled **wire it**, to AD 0066's own specification including
-  the error it named; `check_entry_paths_safe` is where it binds, and the `false` default keeps the
-  lossy baseline bit-for-bit.
-- ~~`1dfb92`~~ `max_sfx_payload_size` dead configuration — ruled **wire it additively**;
-  `stage_sfx_payload` takes the ceiling and three `*_with_limits` entry points source it from the
-  caller, so the limits-free entry points are unchanged.
-- ~~`98abe2`~~ `CodecUnavailable` and its install table were never constructed — now raised at the
-  write-filter registration site, and the table lookup upper-cases its key so libarchive's
-  lower-case filter names reach their real per-platform arm.
-- ~~`44d81e`~~ crate-root re-export gaps — `RateLimiter`, `ArchiveWarning`, `ResultWithWarnings` and
-  `WritableFormat` are all at the root now.
-- ~~`a095e711`~~ LICENSE copyright attribution.
-- ~~`dd119253`~~ record-id ↔ subject check.
-
-All nine are described in `CHANGELOG.md`'s `[Unreleased]` section, which is the migration-facing
-account of what changed and in which direction.
-
-## Closed since the previous run
-- **Resolved 2026-09-02 — the owner installed GNU tar, and the fixture is committed.** gtar 1.35 is
-  now on the host, so the sparse archive was generated once and checked in as
-  `tests/fixtures/sparse.tar` (10240 bytes, member typeflag `S`, 1 MiB logical) by the new
-  `scripts/generate-tar-fixtures.sh`. The test no longer shells out to `tar` at all and the
-  `#[ignore]` is gone: `digest_exactness_test` went from 16 passed / 1 ignored to **17 passed / 0
-  ignored**. It keeps both sparseness checks — physical size under a megabyte AND typeflag `S` —
-  because either alone can pass on a dense archive, and it now fails with an instruction to
-  regenerate rather than silently degrading to "a mostly-zero member digests exactly". This entry is
-  discharged; it stays here until the next reconciliation moves it.
 
 ### In-place `open_at_offset` without a tempfile copy is still an unbuilt deferral
 - **Type:** 2
@@ -1734,6 +1781,12 @@ about themselves in opposite directions.
   0.5.0 window is already open) or to keep `Option<u8>` and add a distinguishable outcome. The
   percentage parse itself is correct as of 2026-08-26 — this is only about the type that carries
   the answer.
+
+- **Ruling 6, 2026-09-03 — widened to `Option<u16>`.** Landed. The old signature did not truncate
+  and did not error: `u8::try_from` failed and the caller got `Ok(None)` — "the record is there, its
+  percentage cannot be determined" — for a number in plain sight in the header. Bounded rather than
+  opened (past `u16::MAX` stays `None`), and RAR4 gains nothing because it stores no percentage
+  field at all.
 
 - **DISCHARGED 2026-09-04.** Re-checked and not refuted. The value path was traced end to end
   rather than read off the rustdoc: `rar5_service_recovery_percent` yields the raw vint with no
