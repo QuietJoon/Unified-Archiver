@@ -199,6 +199,6 @@ fn corrupt_lzma2_integrity_terminates() {
     // test still exercises what it exists to guard.
     #[cfg(not(feature = "integrity"))]
     for entry in entries.iter() {
-        let _ = archive.extract_to_memory(&entry.path);
+        let _ = archive.extract_to_memory(entry.path());
     }
 }

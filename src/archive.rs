@@ -66,7 +66,14 @@ pub(crate) enum ReadArchiveBackend {
 pub(crate) enum WriteArchiveBackend {
     #[cfg(feature = "zip-write")]
     ZipWriter(Box<ZipWriter>),
+    // Constructed only from `create` and `modify`. A profile with
+    // `libarchive` but neither operation feature can *read* the TAR family
+    // and has no route that builds a writer, so the variant is real and
+    // unconstructible there — which is a statement about the feature matrix,
+    // not dead code to delete: gating the variant instead would break the
+    // ungated `finalize_write_backend` and `take_backend_warnings` arms.
     #[cfg(feature = "libarchive")]
+    #[cfg_attr(not(any(feature = "create", feature = "modify")), allow(dead_code))]
     Libarchive(Box<LibarchiveArchive>),
 }
 
@@ -1977,7 +1984,14 @@ impl ArchiveState {
             ArchiveBackend::Read(ReadArchiveBackend::SevenZ(_)) => Vec::new(),
             #[cfg(feature = "zip-read")]
             ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => Vec::new(),
-            // See `has_recovery_record` for why this arm is not `#[cfg]`-gated.
+            // Narrower than the catch-alls elsewhere, and it has to be. The
+            // libarchive arm above is an or-pattern that already covers
+            // `Write(Libarchive)` — because a libarchive *writer* really does
+            // produce warnings and dropping them would be a regression — so
+            // when libarchive is the only writer compiled in, an unqualified
+            // `Write(_)` here is unreachable. The condition is therefore "there
+            // is another writer, or there is no libarchive arm above".
+            #[cfg(any(feature = "zip-write", not(feature = "libarchive")))]
             ArchiveBackend::Write(_) => Vec::new(),
         }
     }
