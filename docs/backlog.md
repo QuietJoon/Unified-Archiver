@@ -217,23 +217,15 @@ this section held before that — the `ArchiveEntry` builder work, filed here th
 days under a heading that said "blocked" — was implemented the same day under ticgit `c1296744` and
 is discharged below.
 
-**`32ae28`, `3fdead` and `19bf87` are discharged below (all 2026-09-10).** The two that remain are
-both larger than a session and are marked so in their entries. Neither is blocked and neither owes a
-decision, which is the only thing Type 1 asserts.
+**`32ae28`, `3fdead` and `19bf87` are discharged below (all 2026-09-10). One entry, `9448d8`,
+remains.** It is multi-week and says so.
 
-### Offset-aware libarchive opening via client callbacks (ticgit `05e2de`, DEF-001)
-- **Type:** 1
-- **Verified:** yes — 2026-09-10, from the ticket
-- **Sources:** ticgit:05e2de, ticgit:5858e1, src/ffi/libarchive_wrapper/, DEF-001
-- **First seen:** 2026-09-10 (registered here)
-- **Description:** `Archive::open_at_offset` opens ZIP, RAR and 7z SFX payloads in place. The
-  libarchive family — the whole TAR family, ISO, and the raw single-file readers — still copies the
-  payload tail to a tempfile first. The constituency is specific and real: makeself `.run` / `.sh`
-  installers are a stub plus a tar.gz payload, both extensions are already in
-  `extension_suggests_executable`, and they are routinely multi-GB.
-- **Background:** Type 1 — no decision is owed and nothing external is waited on; the ticket
-  estimates about thirteen mechanical FFI declarations (`archive_read_open2` / the `set_*_callback`
-  family). It was split out of `5858e1` for size, not for uncertainty. Larger than a session.
+**And one correction, made the same day it was filed.** `05e2de` was registered here as Type 1 and
+is not — it is re-typed to Type 2 and moved. The verdict came from reading the ticket's Problem and
+Expected sections; its Background says the opposite, and `docs/architecture/mvp-scope.md` had
+already said so too. This file's own header names that failure three times over for entry bodies;
+it applies to ticket bodies identically, and a same-day correction is cheaper than the alternative
+of an agent claiming a decision-blocked item as ready work.
 
 ### Give the v2 handles a real backend (ticgit `9448d8`, AD-0053 D2 remainder)
 - **Type:** 1
@@ -256,6 +248,37 @@ decision, which is the only thing Type 1 asserts.
 OI-0081-004 was decided NOT PURSUED on 2026-09-06 (AD-0074), and OI-0058-001's Stage 1 completed on
 2026-09-07 with its only remaining Required Action — the facade crates — parked by the 2026-09-02
 owner ruling and unsupported by RA 5's measurements. Neither had a decision left to take.
+
+### Offset-aware libarchive opening via client callbacks (ticgit `05e2de`, DEF-001)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10, from the ticket
+- **Sources:** ticgit:05e2de, ticgit:5858e1, src/ffi/libarchive_wrapper/, DEF-001
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** `Archive::open_at_offset` opens ZIP, RAR and 7z SFX payloads in place. The
+  libarchive family — the whole TAR family, ISO, and the raw single-file readers — still copies the
+  payload tail to a tempfile first. The constituency is specific and real: makeself `.run` / `.sh`
+  installers are a stub plus a tar.gz payload, both extensions are already in
+  `extension_suggests_executable`, and they are routinely multi-GB.
+- **Background:** Type 1 — no decision is owed and nothing external is waited on; the ticket
+  estimates about thirteen mechanical FFI declarations (`archive_read_open2` / the `set_*_callback`
+  family). It was split out of `5858e1` for size, not for uncertainty. Larger than a session.
+
+
+- **Re-typed 2026-09-10, same day — Type 1 to Type 2, and the Type 1 line above is wrong.** The
+  classification was taken from the ticket's Problem and Expected sections and stopped there; the
+  Background says the opposite, in as many words. The FFI is not the obstacle — that half is
+  "thirteen mechanical declarations". **The gate is.** ZIP, RAR and 7z each gate on strong magic AT
+  the payload offset; the libarchive family has no such anchor — plain tar's `ustar` sits at +257,
+  gzip's magic is two bytes, and the raw filter accepts nearly anything — so a cheap gate admits
+  garbage. Committing to an in-place open that then fails libarchive's format bidding would need a
+  fall-back-to-staging-*after*-a-failed-open path, and `try_open_in_place` deliberately has none:
+  every arm decides before the backend is constructed. The ticket's own words for the fix are "new
+  policy rather than plumbing and deserves its own review", and its acceptance criteria require
+  either a gate that decides before construction or a fall-back path "designed and reviewed
+  explicitly rather than bolted on", plus a registered decision record. That is a decision owed, so
+  Type 2. `docs/architecture/mvp-scope.md` has said "blocked on gate policy, not on FFI" since
+  before this entry existed, and the Type 1 reading contradicted it.
+
 
 ### Decide whether the in-place SFX-shaped-path gate can be lifted (ticgit `b0818b`)
 - **Type:** 2
