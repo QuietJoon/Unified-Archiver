@@ -177,6 +177,24 @@ The header's standing rule earned a fourth restatement rather than a new one: ap
 to an entry is not filing it, and the cost is the same each time. Here it hid the only claimable
 item in the file behind a heading that said there was none.
 
+**2026-09-10, second pass — the one Type 1 item is implemented.** Ticgit `c1296744`, which the
+morning's filing pass identified as the only claimable work in the file, landed in four commits:
+the read accessors `ExtractionOptions` never had and the `with_`-prefixed setters that made room for
+them; `ArchiveEntryBuilder::build()` made fallible with the `crc32`-on-a-`Directory` rule Required
+Action 1 named; the accessor surface completed on the four types that were still missing one; and
+the field demotion itself across all eight structs. OI-0001-005 and OI-0076-005 both close.
+
+Two things this pass is careful about, because both are places where "done" could have been claimed
+cheaply. The demotion is `pub(crate)`, not private, which no target inside this package can
+distinguish from `pub` — so the proof is an external crate, `scripts/encapsulation-probe.sh`, and
+the harness was itself checked against a probe that *should* compile before its fifteen passes were
+believed. And the backends deliberately do **not** go through the checked builder: a faithful TAR
+listing carries `size: Some(0)` on a directory member, so validating listing entries would refuse to
+surface real ones. That is written into the code, the record and the entry rather than left as a
+gap someone closes later by mistake.
+
+**Type 1 and Type 2 are both empty. Type 3 holds eight entries, all with a stated blocker.**
+
 Classification:
 1. **Not blocked, no prior decision needed** — ready to implement.
 2. **Needs decision/discussion next** — a design/product/API choice must be made first.
@@ -186,86 +204,10 @@ Classification:
 
 ## Type 1 — ready to implement
 
-**One entry, and it is claimed.** The 2026-09-05/06 owner rulings promoted four items to Type 1;
-three of them were implemented and are in "Closed since the previous run" below. The fourth is the
-`ArchiveEntry` builder work, which the 2026-09-03 ruling folded into ticgit `c1296744` so that one
-breaking pass over `src/entry.rs`'s public surface covers both. That ticket is the live Type 1 item
-and its entry follows.
-
-**Correction to the previous Type 1 note, which read "Empty as of 2026-09-07".** It was not empty;
-it was mis-filed, in the exact shape this file's own header names three times over. Four entries
-carried a dated ruling promoting them to Type 1 and none was moved, so all four stayed under
-headings that said "needs decision" or "blocked" while being neither. Two of them (OI-0076-001,
-OI-0080-007) had *also* recorded their own implementation and were still sitting in Type 2, so the
-live sections simultaneously hid the one available item and advertised two finished ones. Appending
-the note is not filing the entry; moving it is.
-
-### `ArchiveEntryBuilder` can violate entry-kind invariants (OI-0001-005)
-- **Type:** 3
-- **Verified:** yes — Review 0001 finding (R0001-0043), gate-accepted, user-routed track
-- **Blocked by:** the v0.4 breaking-change window — this is the same public surface as OI-0076-005
-  and OI-0081-002 (ticgit `165103b8`), and three separate passes over it would be three separate
-  breaking changes
-- **Blocker corrected 2026-09-02 — the line above is kept as written and is now false.** The v0.4
-  breaking-change window **closed**: 0.4.0 released 2026-08-17 (`CHANGELOG.md`). The **0.5.0 window
-  is open and in use** — `CHANGELOG.md`'s `[Unreleased]` opens "This will be 0.5.0, and the bump is
-  forced", `Cargo.toml` is still at 0.4.0, and five `!` commits landed into that window in the last
-  two days (`d952c59`, `804c005`, `8c2d982`, `246c131`, `5a0c035`). This entry was waiting for a
-  window that had closed while missing one that is open. The sequencing half of the blocker is dead
-  too, and by events rather than by re-reading: OI-0081-002 / `165103b8` closed 2026-08-21 and
-  OI-0076-005 / `479aa5b8` closed 2026-09-01, both without the builder, so "land all three together"
-  can no longer happen. Most of the work has meanwhile landed additively: `build_checked()` and
-  `entry_kind_violation` in `src/entry.rs` enforce empty-path, Directory-carries-no-size /
-  compressed_size / link_target, Symlink and HardLink must carry a link target, and File carries
-  none — the second branch of this entry's own acceptance criterion — and the kind-specific `file` /
-  `dir_at` / `symlink_at` / `hardlink_at` entry points plus their fallible `try_*` forms all exist,
-  with `[Unreleased]` already advertising `.build_checked()` as the migration. **Not covered:** the
-  CRC invariant this entry and Required Action 1 both name — `entry_kind_violation` never inspects
-  `crc32`, so `dir_at(..).crc32(x).build_checked()` still succeeds — and plain `build()` remains
-  deliberately unchecked behind roughly 101 call sites. So what survives is a scope question, not a
-  calendar one; ticket `deff990a`'s acceptance criteria still read "landed alongside OI-0076-005 and
-  OI-0081-002" and cannot be met as written. Re-filing this entry out of Type 3 is deliberately not
-  done here — that is the owner's call, and it is recorded so the next pass does not re-derive it.
-- **Sources:** docs/project/open-issues.md#OI-0001-005, reviews/reviewed/0001.md#R0001-0043, ticgit:deff990a
-- **First seen:** 2026-08-09
-- **Last seen:** 2026-08-17
-- **Description:** Every setter is available for every entry kind and `build` performs no
-  validation, so the advertised builder API returns a `Directory` carrying a payload size and CRC,
-  or a `File` carrying a link target. Wanted: kind-specific builders, or a fallible `build`.
-- **Background:** Medium severity. The builder (R0075-0078) enforces only the
-  `permissions & !0o7777 == 0` mask (R0075-0079). Downstream code that matches on `entry_type` and
-  trusts the kind-appropriate fields can be handed a contradiction by a caller who did nothing
-  unusual.
-
-- **Re-typed 2026-09-04 — Type 3 to Type 2.** The blocker named above is not what is holding this;
-  a decision is. Both remaining items are breaking changes to `src/entry.rs` and both are
-  scheduled to ride the same pass as ticgit `c1296744`'s field demotion, whose sequencing note
-  forbids moving the same construction sites twice. That is a coupling to be decided, not an
-  external prerequisite to wait on.
-
----
-
-
-- **RULED 2026-09-05 by the owner — make it fallible. Now Type 1.** `ArchiveEntryBuilder::build()`
-  becomes `-> Result<ArchiveEntry>`, in the owner's words: "a large job, but worth doing." The
-  decision-free half rides along — `entry_kind_violation` is extended to reject a `crc32` on kinds
-  that cannot carry one, Directory at minimum. Consequences accepted with the ruling: roughly 104
-  `.build()` call sites must handle the `Result`, and
-  `build_stays_unchecked_so_existing_call_sites_keep_behaving` pins the old behaviour and has to
-  be rewritten rather than kept. The sequencing note on ticgit `c1296744` still governs — this
-  rides the same pass as the field demotion so the construction sites move once, not twice.
-
-- **Re-filed 2026-09-10 — Type 3 to Type 1, and the ticket to work is `c1296744`, not `deff990a`.**
-  The `- **Type:** 3` line above and the 2026-09-04 re-typing to Type 2 are both left as written and
-  are both superseded. Nothing here is blocked and nothing is undecided: the 2026-09-05 ruling
-  settled the one open question. The entry's own ticket `deff990a` is **closed as a duplicate** —
-  the 2026-09-03 owner ruling folded its remainder into `c1296744` rather than take a second
-  breaking pass over `src/entry.rs` in one release, so an agent that claims `deff990a` claims a
-  closed ticket and an agent that reads only this entry's `Sources:` line never reaches the open
-  one. Work it as `c1296744`, whose sequencing note governs the order: the entry-kind work lands in
-  the same pass as the field demotion, because the demotion already moves every construction site
-  and a separate fallible-`build()` commit would move many of them twice.
-
+**Empty as of 2026-09-10, and this time the section and the entries agree.** The one item this
+section held — the `ArchiveEntry` builder work, filed here that morning after four days under a
+heading that said "blocked" — was implemented the same day under ticgit `c1296744` and is
+discharged below. Nothing in the file now carries a ruling that promotes it here.
 
 ## Type 2 — needs decision
 
@@ -580,6 +522,105 @@ account of what changed and in which direction.
   because either alone can pass on a dense archive, and it now fails with an instruction to
   regenerate rather than silently degrading to "a mostly-zero member digests exactly". This entry is
   discharged; it stays here until the next reconciliation moves it.
+
+### `ArchiveEntryBuilder` can violate entry-kind invariants (OI-0001-005)
+- **Type:** 3
+- **Verified:** yes — Review 0001 finding (R0001-0043), gate-accepted, user-routed track
+- **Blocked by:** the v0.4 breaking-change window — this is the same public surface as OI-0076-005
+  and OI-0081-002 (ticgit `165103b8`), and three separate passes over it would be three separate
+  breaking changes
+- **Blocker corrected 2026-09-02 — the line above is kept as written and is now false.** The v0.4
+  breaking-change window **closed**: 0.4.0 released 2026-08-17 (`CHANGELOG.md`). The **0.5.0 window
+  is open and in use** — `CHANGELOG.md`'s `[Unreleased]` opens "This will be 0.5.0, and the bump is
+  forced", `Cargo.toml` is still at 0.4.0, and five `!` commits landed into that window in the last
+  two days (`d952c59`, `804c005`, `8c2d982`, `246c131`, `5a0c035`). This entry was waiting for a
+  window that had closed while missing one that is open. The sequencing half of the blocker is dead
+  too, and by events rather than by re-reading: OI-0081-002 / `165103b8` closed 2026-08-21 and
+  OI-0076-005 / `479aa5b8` closed 2026-09-01, both without the builder, so "land all three together"
+  can no longer happen. Most of the work has meanwhile landed additively: `build_checked()` and
+  `entry_kind_violation` in `src/entry.rs` enforce empty-path, Directory-carries-no-size /
+  compressed_size / link_target, Symlink and HardLink must carry a link target, and File carries
+  none — the second branch of this entry's own acceptance criterion — and the kind-specific `file` /
+  `dir_at` / `symlink_at` / `hardlink_at` entry points plus their fallible `try_*` forms all exist,
+  with `[Unreleased]` already advertising `.build_checked()` as the migration. **Not covered:** the
+  CRC invariant this entry and Required Action 1 both name — `entry_kind_violation` never inspects
+  `crc32`, so `dir_at(..).crc32(x).build_checked()` still succeeds — and plain `build()` remains
+  deliberately unchecked behind roughly 101 call sites. So what survives is a scope question, not a
+  calendar one; ticket `deff990a`'s acceptance criteria still read "landed alongside OI-0076-005 and
+  OI-0081-002" and cannot be met as written. Re-filing this entry out of Type 3 is deliberately not
+  done here — that is the owner's call, and it is recorded so the next pass does not re-derive it.
+- **Sources:** docs/project/open-issues.md#OI-0001-005, reviews/reviewed/0001.md#R0001-0043, ticgit:deff990a
+- **First seen:** 2026-08-09
+- **Last seen:** 2026-08-17
+- **Description:** Every setter is available for every entry kind and `build` performs no
+  validation, so the advertised builder API returns a `Directory` carrying a payload size and CRC,
+  or a `File` carrying a link target. Wanted: kind-specific builders, or a fallible `build`.
+- **Background:** Medium severity. The builder (R0075-0078) enforces only the
+  `permissions & !0o7777 == 0` mask (R0075-0079). Downstream code that matches on `entry_type` and
+  trusts the kind-appropriate fields can be handed a contradiction by a caller who did nothing
+  unusual.
+
+- **Re-typed 2026-09-04 — Type 3 to Type 2.** The blocker named above is not what is holding this;
+  a decision is. Both remaining items are breaking changes to `src/entry.rs` and both are
+  scheduled to ride the same pass as ticgit `c1296744`'s field demotion, whose sequencing note
+  forbids moving the same construction sites twice. That is a coupling to be decided, not an
+  external prerequisite to wait on.
+
+---
+
+
+- **RULED 2026-09-05 by the owner — make it fallible. Now Type 1.** `ArchiveEntryBuilder::build()`
+  becomes `-> Result<ArchiveEntry>`, in the owner's words: "a large job, but worth doing." The
+  decision-free half rides along — `entry_kind_violation` is extended to reject a `crc32` on kinds
+  that cannot carry one, Directory at minimum. Consequences accepted with the ruling: roughly 104
+  `.build()` call sites must handle the `Result`, and
+  `build_stays_unchecked_so_existing_call_sites_keep_behaving` pins the old behaviour and has to
+  be rewritten rather than kept. The sequencing note on ticgit `c1296744` still governs — this
+  rides the same pass as the field demotion so the construction sites move once, not twice.
+
+- **Re-filed 2026-09-10 — Type 3 to Type 1, and the ticket to work is `c1296744`, not `deff990a`.**
+  The `- **Type:** 3` line above and the 2026-09-04 re-typing to Type 2 are both left as written and
+  are both superseded. Nothing here is blocked and nothing is undecided: the 2026-09-05 ruling
+  settled the one open question. The entry's own ticket `deff990a` is **closed as a duplicate** —
+  the 2026-09-03 owner ruling folded its remainder into `c1296744` rather than take a second
+  breaking pass over `src/entry.rs` in one release, so an agent that claims `deff990a` claims a
+  closed ticket and an agent that reads only this entry's `Sources:` line never reaches the open
+  one. Work it as `c1296744`, whose sequencing note governs the order: the entry-kind work lands in
+  the same pass as the field demotion, because the demotion already moves every construction site
+  and a separate fallible-`build()` commit would move many of them twice.
+
+
+
+- **DISCHARGED 2026-09-10 — implemented, and OI-0076-005 closes with it.** Four commits under
+  ticgit `c1296744`, in the order the sequencing note required. `ArchiveEntryBuilder::build()`
+  returns `Result<ArchiveEntry, ArchiveError>` and `entry_kind_violation` refuses a `crc32` on a
+  `Directory` — Required Action 1's own criterion, and the one rule the additive `build_checked`
+  never carried. The interim `build_checked` is gone, folded into `build`; both spellings lived
+  inside the same unreleased window, so no shipped name changed.
+
+  **Scoped narrower than the entry reads, deliberately.** The `crc32` rule applies to `Directory`
+  and no other kind: ZIP stores a symlink's target as the entry's content and records a real CRC32
+  over those bytes, so refusing one on a `Symlink` would reject a faithful description of an
+  ordinary archive.
+
+  **Listing is unaffected, and that is a decision rather than an omission.** The four backend parse
+  paths construct `ArchiveEntry::file(path, 0)` and then overwrite `entry_type`, `size`,
+  `link_target` and the rest from the archive's metadata, so checking the half-built `File` asserts
+  nothing about what ships. They finish through a `pub(crate) build_unchecked()`. Validating the
+  *finished* listing entry would be wrong rather than merely expensive: TAR writes directory members
+  with an explicit zero size, so a faithful listing carries `Some(0)` and the Directory rule would
+  refuse to surface a real entry.
+
+  The field demotion this entry was told to ride landed in the same pass: all eight structs carry
+  non-`pub` fields, proved from outside the crate by `scripts/encapsulation-probe.sh` (15 probes,
+  14 expecting `E0616` and one `E0639`, the harness itself checked against a probe that should
+  compile). Two tests that pinned the reversed contract were rewritten rather than deleted quietly:
+  `build_stays_unchecked_so_existing_call_sites_keep_behaving` and `test_entry_with_empty_path`.
+
+  Gate: 2212 passed, 0 failed, 11 ignored, `CARGO_EXIT=0`; clippy `--all-targets --all-features`
+  exit 0. **Residual:** none owed by this entry. The `manual/` bundle's snippets go stale against
+  the renamed setters and the removed field access; that is a `write-diataxis-manual` sync job,
+  recorded on OI-0076-005 and not hand-patchable.
 
 ### ZIP extended-timestamp central-record convention (OI-0081-004)
 - **Type:** 3
