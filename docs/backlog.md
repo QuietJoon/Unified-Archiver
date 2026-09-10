@@ -217,12 +217,14 @@ this section held before that — the `ArchiveEntry` builder work, filed here th
 days under a heading that said "blocked" — was implemented the same day under ticgit `c1296744` and
 is discharged below.
 
-**`32ae28`, `3fdead` and `19bf87` are discharged below (all 2026-09-10). `9448d8` is narrowed to
-its last criterion and stays here.** Its structural halves — AD-0053 D2's backend split and the
-state extraction that lets `Archive` be deleted without deleting the implementation — landed the
-same day in three commits. What remains is `#[deprecated]` on `Archive`, which the owner chose not
-to take in the same pass and which the ticket itself says must not ride the same release as the
-removal that follows it. Nothing blocks it, so it stays Type 1 rather than moving.
+**Empty as of 2026-09-10.** All five entries this section held that day are discharged below:
+`c1296744`, `32ae28`, `3fdead`, `19bf87` and `9448d8`.
+
+**One of those discharges corrects me.** `9448d8` was left narrowed to its last criterion — the
+`#[deprecated]` pass — on the reading that the ticket forbade taking it in the same session. It does
+not; it forbids bundling the deprecation with the *removal*, which is a different criterion and is
+still not done. The narrowing stood for about an hour before it was corrected, and the entry below
+says so rather than reading as if the work had always been in scope.
 
 **And one correction, made the same day it was filed.** `05e2de` was registered here as Type 1 and
 is not — it is re-typed to Type 2 and moved. The verdict came from reading the ticket's Problem and
@@ -230,58 +232,6 @@ Expected sections; its Background says the opposite, and `docs/architecture/mvp-
 already said so too. This file's own header names that failure three times over for entry bodies;
 it applies to ticket bodies identically, and a same-day correction is cheaper than the alternative
 of an agent claiming a decision-blocked item as ready work.
-
-### Give the v2 handles a real backend (ticgit `9448d8`, AD-0053 D2 remainder)
-- **Type:** 1
-- **Verified:** yes — 2026-09-10, from the ticket; `grep` for `ReadArchiveBackend` /
-  `WriteArchiveBackend` finds neither in `src/`
-- **Sources:** ticgit:9448d8, AD-0053 (D2), src/v2/, src/backend.rs
-- **First seen:** 2026-09-10 (registered here)
-- **Description:** `ReadArchive`, `WriteArchive` and `ModifyArchive` wrap `Archive` — each holds it
-  as an `inner` field and roughly thirty `ReadArchive` methods delegate straight to it — so the
-  migration's step 4, "remove the `v2-api` flag and the legacy facade", would delete the thing the
-  replacement is built out of. AD-0053's D2 called for the backend enum to split into
-  `ReadArchiveBackend` and `WriteArchiveBackend`; neither exists.
-- **Background:** Type 1 because AD-0053 already decided the shape and the public v2 surface is
-  already clean — `Archive` leaks only through two private helpers, so this is an implementation
-  change, not an API redesign. Multi-week, and the largest item in this section.
-- **NARROWED 2026-09-10 — criteria 1 and 2 are done; only the deprecation remains.** Three commits:
-  the D2 backend split (`5d1d6c7`), the state extraction (`015ad6c`), and the writer-less-profile
-  fixes the second feature lane exposed (`8914b5e`).
-
-  `ArchiveBackend` is now the sum of `ReadArchiveBackend` and `WriteArchiveBackend`, exactly as D2
-  specified, and the asymmetry says something the flat enum could not: no `Unrar` write arm (RAR
-  creation is an external CLI, never a backend here) and no `SevenZ` write arm (7z *creation* goes
-  through libarchive). `ArchiveState` is crate-private and carries the thirteen fields, the `Drop`
-  impl and all seventy method bodies; `Archive` is seventy one-line forwarders in
-  `src/archive/facade.rs`; the v2 handles hold an `ArchiveState`. The ticket's acceptance grep for
-  `inner: Archive` is empty, and empty because the dependency is gone — the handles' field is
-  `state`, so it cannot pass on a substring either.
-
-  **D2's letter was diverged from, and AD-0053 says so rather than the divergence being silent**
-  (the ticket's criterion 2 asks for exactly that). D2 framed the god object as the backend enum; it
-  was not only that, because the handles wrapped an `Archive`, and splitting the enum alone would
-  have left them holding it. What shipped is D2's split *plus* a state extraction D2 did not name.
-
-  **Three defects the split surfaced**, all cases the flat enum had collapsed: `extract_file` served
-  both modes of a libarchive handle through the reader, so a write handle failed inside the reader
-  instead of returning `write_mode_only`; `bound_read_identity` answered a write handle's question
-  from its reader; and five read dispatches carried one write arm per writer, which made them
-  non-exhaustive in `read-minimal`, where no writer is compiled and `WriteArchiveBackend` is
-  uninhabited. That last one was found only by running the second feature profile the ticket's
-  verification names — the full-feature lane cannot see it.
-
-  **Still owed: criterion 3**, `#[deprecated]` on `Archive` naming the v2 replacement per method.
-  Deliberately not taken here — the owner chose the structural work and not the deprecation when
-  asked, and the ticket is explicit that the deprecation and the removal (criterion 4) must not ride
-  one release. Nothing blocks it: because the crate no longer uses `Archive` internally, the
-  `#[allow(deprecated)]` sweep the ticket warned would be underestimated is now nearly empty — what
-  remains is `tests/` and `examples/`.
-
-  Verification, both profiles the ticket asks for: `--all-features` 2231 passed / 0 failed / 11
-  ignored, exit 0; `read,zip-read` 1146 passed / 0 failed / 5 ignored, exit 0; clippy `-D warnings`
-  clean on both. `tests/v2_api_test.rs` passed unchanged throughout, which is the ticket's own
-  stated signal that the public surface did not move.
 
 ## Type 2 — needs decision
 
@@ -868,6 +818,89 @@ account of what changed and in which direction.
   exit 0. **Residual:** none owed by this entry. The `manual/` bundle's snippets go stale against
   the renamed setters and the removed field access; that is a `write-diataxis-manual` sync job,
   recorded on OI-0076-005 and not hand-patchable.
+
+### Give the v2 handles a real backend (ticgit `9448d8`, AD-0053 D2 remainder)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10, from the ticket; `grep` for `ReadArchiveBackend` /
+  `WriteArchiveBackend` finds neither in `src/`
+- **Sources:** ticgit:9448d8, AD-0053 (D2), src/v2/, src/backend.rs
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** `ReadArchive`, `WriteArchive` and `ModifyArchive` wrap `Archive` — each holds it
+  as an `inner` field and roughly thirty `ReadArchive` methods delegate straight to it — so the
+  migration's step 4, "remove the `v2-api` flag and the legacy facade", would delete the thing the
+  replacement is built out of. AD-0053's D2 called for the backend enum to split into
+  `ReadArchiveBackend` and `WriteArchiveBackend`; neither exists.
+- **Background:** Type 1 because AD-0053 already decided the shape and the public v2 surface is
+  already clean — `Archive` leaks only through two private helpers, so this is an implementation
+  change, not an API redesign. Multi-week, and the largest item in this section.
+- **NARROWED 2026-09-10 — criteria 1 and 2 are done; only the deprecation remains.** Three commits:
+  the D2 backend split (`5d1d6c7`), the state extraction (`015ad6c`), and the writer-less-profile
+  fixes the second feature lane exposed (`8914b5e`).
+
+  `ArchiveBackend` is now the sum of `ReadArchiveBackend` and `WriteArchiveBackend`, exactly as D2
+  specified, and the asymmetry says something the flat enum could not: no `Unrar` write arm (RAR
+  creation is an external CLI, never a backend here) and no `SevenZ` write arm (7z *creation* goes
+  through libarchive). `ArchiveState` is crate-private and carries the thirteen fields, the `Drop`
+  impl and all seventy method bodies; `Archive` is seventy one-line forwarders in
+  `src/archive/facade.rs`; the v2 handles hold an `ArchiveState`. The ticket's acceptance grep for
+  `inner: Archive` is empty, and empty because the dependency is gone — the handles' field is
+  `state`, so it cannot pass on a substring either.
+
+  **D2's letter was diverged from, and AD-0053 says so rather than the divergence being silent**
+  (the ticket's criterion 2 asks for exactly that). D2 framed the god object as the backend enum; it
+  was not only that, because the handles wrapped an `Archive`, and splitting the enum alone would
+  have left them holding it. What shipped is D2's split *plus* a state extraction D2 did not name.
+
+  **Three defects the split surfaced**, all cases the flat enum had collapsed: `extract_file` served
+  both modes of a libarchive handle through the reader, so a write handle failed inside the reader
+  instead of returning `write_mode_only`; `bound_read_identity` answered a write handle's question
+  from its reader; and five read dispatches carried one write arm per writer, which made them
+  non-exhaustive in `read-minimal`, where no writer is compiled and `WriteArchiveBackend` is
+  uninhabited. That last one was found only by running the second feature profile the ticket's
+  verification names — the full-feature lane cannot see it.
+
+  **Still owed: criterion 3**, `#[deprecated]` on `Archive` naming the v2 replacement per method.
+  Deliberately not taken here — the owner chose the structural work and not the deprecation when
+  asked, and the ticket is explicit that the deprecation and the removal (criterion 4) must not ride
+  one release. Nothing blocks it: because the crate no longer uses `Archive` internally, the
+  `#[allow(deprecated)]` sweep the ticket warned would be underestimated is now nearly empty — what
+  remains is `tests/` and `examples/`.
+
+  Verification, both profiles the ticket asks for: `--all-features` 2231 passed / 0 failed / 11
+  ignored, exit 0; `read,zip-read` 1146 passed / 0 failed / 5 ignored, exit 0; clippy `-D warnings`
+  clean on both. `tests/v2_api_test.rs` passed unchanged throughout, which is the ticket's own
+  stated signal that the public surface did not move.
+
+- **DISCHARGED 2026-09-10 — criterion 3 landed too, and my deferral of it was a misreading.** I had
+  left the deprecation out on the reading that the ticket forbade it in this pass. It does not: what
+  it forbids is bundling the deprecation with the **removal** (criterion 4), which is still not
+  done. Corrected the same day (`a4c51db`).
+
+  65 of `Archive`'s 70 methods carry `#[deprecated(since = "0.5.0")]` naming the v2 handle and
+  method that replaces them, with the mode named rather than guessed for the seven that exist on
+  more than one handle. The type itself is not deprecated: a type-level attribute cannot name a
+  per-method replacement, which is what the criterion asks for.
+
+  **Five methods carry no deprecation, and that is this pass's finding.** `open_sfx_with_limits`,
+  `open_at_offset_with_limits` and `open_with_sfx_progress_and_limits` have no limits-accepting v2
+  form, so nothing in v2 can bound the AD 0040 staging copy; `payload_access` has no v2 equivalent
+  at all and is what answers whether that ceiling bound; and `commit_changes_with_warnings` has
+  none either, because both of `ModifyArchive`'s commit methods return `Result<()>` — so a modify
+  rewrite's warnings, `SkippedUnsupportedEntry` among them, have nowhere to surface. DCR-004 already
+  called the typed handles a *curated subset*; these five are what that costs, and they block the
+  **removal** rather than the deprecation. Filed as ticgit `7dd69d`.
+
+  **The part the ticket predicted would be underestimated was nothing.** It expected an
+  `#[allow(deprecated)]` sweep "throughout src"; `src/` needed none, because the state extraction in
+  the same pass had already moved the implementation off `Archive`. All 69 suppressions sit on test
+  and example target roots, which keep calling the facade deliberately — something has to test it
+  while it is still supported.
+
+  Criterion 4 (removal) is out of scope by the ticket's own terms and is gated on `7dd69d`.
+
+  Verification: clippy `-D warnings` clean on `--all-features`, `read,zip-read` and `full`;
+  `--all-features` 2231 passed / 0 failed / 11 ignored, `CARGO_EXIT=0`.
+
 
 ### Extend SC-010's measurement past ZIP (ticgit `19bf87`)
 - **Type:** 1
