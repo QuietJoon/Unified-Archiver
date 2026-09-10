@@ -82,8 +82,8 @@ fn detect_sfx_example(file_path: &str) -> Result<(), ArchiveError> {
                     println!(
                         "   {}. {} ({} bytes)",
                         i + 1,
-                        entry.path,
-                        entry.size.unwrap_or(0)
+                        entry.path(),
+                        entry.size().unwrap_or(0)
                     );
                 }
                 if entries.len() > 10 {

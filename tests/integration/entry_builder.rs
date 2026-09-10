@@ -15,10 +15,10 @@ fn archive_entry_builder_constructs_valid_state() {
         .crc32(0x12345678)
         .build()
         .unwrap();
-    assert_eq!(entry.path, "test.txt");
-    assert_eq!(entry.size, Some(100));
-    assert_eq!(entry.crc32, Some(0x12345678));
-    assert!(matches!(entry.entry_type, EntryType::File));
+    assert_eq!(entry.path(), "test.txt");
+    assert_eq!(entry.size(), Some(100));
+    assert_eq!(entry.crc32(), Some(0x12345678));
+    assert!(matches!(entry.entry_type(), EntryType::File));
 }
 
 #[test]
@@ -32,16 +32,16 @@ fn archive_entry_try_file_accepts_non_empty_path() {
     let result = ArchiveEntry::try_file("ok.txt", 5);
     assert!(result.is_ok());
     let entry = result.unwrap().build().unwrap();
-    assert_eq!(entry.path, "ok.txt");
-    assert_eq!(entry.id, 5);
+    assert_eq!(entry.path(), "ok.txt");
+    assert_eq!(entry.id(), 5);
 }
 
 #[test]
 fn archive_entry_directory_is_size_none() {
     let entry = ArchiveEntry::dir_at("dir/", 0).build().unwrap();
-    assert_eq!(entry.size, None);
-    assert_eq!(entry.compressed_size, None);
-    assert!(matches!(entry.entry_type, EntryType::Directory));
+    assert_eq!(entry.size(), None);
+    assert_eq!(entry.compressed_size(), None);
+    assert!(matches!(entry.entry_type(), EntryType::Directory));
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn archive_entry_builder_permissions_masks_to_unix_bits() {
         .permissions(0o100755) // S_IFREG bits set
         .build()
         .unwrap();
-    assert_eq!(entry.permissions, Some(0o755));
+    assert_eq!(entry.permissions(), Some(0o755));
 }
 
 #[test]
@@ -67,10 +67,10 @@ fn archive_entry_builder_chains_all_setters() {
         .comment("test comment".to_string())
         .build()
         .unwrap();
-    assert_eq!(entry.size, Some(1024));
-    assert_eq!(entry.compressed_size, Some(512));
-    assert_eq!(entry.crc32, Some(0xCAFEBABE));
-    assert_eq!(entry.permissions, Some(0o644));
-    assert_eq!(entry.raw_path, Some(vec![1, 2, 3]));
-    assert_eq!(entry.comment, Some("test comment".to_string()));
+    assert_eq!(entry.size(), Some(1024));
+    assert_eq!(entry.compressed_size(), Some(512));
+    assert_eq!(entry.crc32(), Some(0xCAFEBABE));
+    assert_eq!(entry.permissions(), Some(0o644));
+    assert_eq!(entry.raw_path(), Some(&[1u8, 2, 3][..]));
+    assert_eq!(entry.comment(), Some("test comment"));
 }

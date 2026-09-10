@@ -105,15 +105,16 @@ fn complete_volume_set_lists_one_logical_entry() {
         "three volume headers describe one file: {entries:?}"
     );
     let entry = &entries[0];
-    assert_eq!(entry.path, "volume_payload.bin");
+    assert_eq!(entry.path(), "volume_payload.bin");
 
-    let declared = entry.size.expect("the entry declares a size");
+    let declared = entry.size().expect("the entry declares a size");
     assert!(
         declared > 20_480,
         "the payload must exceed one 20k volume or the set would not be split: {declared}"
     );
     assert_eq!(
-        entry.crc32, None,
+        entry.crc32(),
+        None,
         "each volume carries a checksum over its own fragment, not over the \
          file; surfacing one of them would verify nothing: {entry:?}"
     );
@@ -143,7 +144,7 @@ fn complete_volume_set_extracts_through_every_public_route() {
     let archive = Archive::open(&first).expect("open the first volume of a complete set");
     let entry_path = "volume_payload.bin";
     let size = archive.list_files().expect("list")[0]
-        .size
+        .size()
         .expect("declared size");
 
     let all_dest = subdir(&dir, "all");
@@ -188,7 +189,11 @@ fn complete_volume_set_extracts_through_every_public_route() {
         .validate_integrity()
         .expect("validate a complete set");
     assert_eq!(
-        (report.total_entries, report.validated, report.failed.len()),
+        (
+            report.total_entries(),
+            report.validated(),
+            report.failed().len()
+        ),
         (1, 1, 0),
         "it used to report three healthy entries for an archive nothing could read"
     );
@@ -221,7 +226,7 @@ fn split_entry_followed_by_another_extracts_by_id_and_name() {
 
     let entries = archive.list_files().expect("list");
     assert_eq!(
-        entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+        entries.iter().map(|e| e.path()).collect::<Vec<_>>(),
         vec!["volume_payload.bin", "tail_marker.txt"],
         "the split entry must coalesce and the tail entry must follow it: {entries:?}"
     );
@@ -281,7 +286,11 @@ fn split_entry_followed_by_another_extracts_by_id_and_name() {
 
     let report = archive.validate_integrity().expect("validate");
     assert_eq!(
-        (report.total_entries, report.validated, report.failed.len()),
+        (
+            report.total_entries(),
+            report.validated(),
+            report.failed().len()
+        ),
         (2, 2, 0)
     );
 

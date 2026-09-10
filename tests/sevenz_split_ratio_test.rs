@@ -27,9 +27,11 @@ fn split_set(dir: &std::path::Path) -> std::path::PathBuf {
 
 fn limited_to_ratio(dest: &std::path::Path, ratio: u64) -> ExtractionOptions {
     let mut options = ExtractionOptions::new(dest);
-    options.limits = ExtractionLimits::builder()
-        .max_compression_ratio(CompressionRatio::new(ratio, 1).expect("valid ratio"))
-        .build();
+    options = options.with_limits(
+        ExtractionLimits::builder()
+            .max_compression_ratio(CompressionRatio::new(ratio, 1).expect("valid ratio"))
+            .build(),
+    );
     options
 }
 
@@ -49,7 +51,7 @@ fn the_split_fixture_barely_compresses() {
         .list_files()
         .expect("list")
         .iter()
-        .filter_map(|e| e.size)
+        .filter_map(|e| e.size())
         .sum();
     let physical: u64 = (1..=4)
         .map(|part| {

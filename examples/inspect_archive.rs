@@ -46,21 +46,24 @@ fn main() {
 
     for entry in entries {
         let size = entry
-            .size
+            .size()
             .map(|s| format!("{}", s))
             .unwrap_or_else(|| "-".to_string());
         let compressed = entry
-            .compressed_size
+            .compressed_size()
             .map(|s| format!("{}", s))
             .unwrap_or_else(|| "-".to_string());
         let crc = entry
-            .crc32
+            .crc32()
             .map(|c| format!("{:08X}", c))
             .unwrap_or_else(|| "-".to_string());
 
         println!(
             "{:<50} {:>12} {:>12} {:>10}",
-            entry.path, size, compressed, crc
+            entry.path(),
+            size,
+            compressed,
+            crc
         );
     }
 }

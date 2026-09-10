@@ -86,13 +86,13 @@ fn test_gzip_stream_crc() {
 
     let checksum = extract_gzip_stream_crc(&path).expect("Should extract GZIP stream CRC");
 
-    assert_eq!(checksum.check_type, CheckType::Crc32);
+    assert_eq!(checksum.check_type(), CheckType::Crc32);
     assert_eq!(
-        checksum.crc32,
+        checksum.crc32_raw(),
         Some(payload_crc32()),
         "GZIP trailer CRC32 should match the payload's IEEE CRC32"
     );
-    assert_eq!(checksum.uncompressed_size, Some(PAYLOAD.len() as u64));
+    assert_eq!(checksum.uncompressed_size(), Some(PAYLOAD.len() as u64));
 }
 
 #[test]
@@ -101,10 +101,11 @@ fn test_bzip2_stream_crc() {
 
     let checksum = extract_bzip2_stream_crc(&path).expect("Should extract BZIP2 stream CRC");
 
-    assert_eq!(checksum.check_type, CheckType::Crc32);
-    assert_eq!(checksum.crc32, Some(PAYLOAD_BZ2_STREAM_CRC));
+    assert_eq!(checksum.check_type(), CheckType::Crc32);
+    assert_eq!(checksum.crc32_raw(), Some(PAYLOAD_BZ2_STREAM_CRC));
     assert_eq!(
-        checksum.uncompressed_size, None,
+        checksum.uncompressed_size(),
+        None,
         "BZIP2 does not store uncompressed size"
     );
 }
@@ -116,7 +117,7 @@ fn test_xz_stream_check_default_crc64() {
     let checksum = extract_xz_stream_check(&path).expect("Should extract XZ stream check");
 
     assert_eq!(
-        checksum.check_type,
+        checksum.check_type(),
         CheckType::Crc64,
         "xz default check type is CRC64"
     );
@@ -128,7 +129,7 @@ fn test_xz_stream_check_crc32() {
 
     let checksum = extract_xz_stream_check(&path).expect("Should extract XZ stream check");
 
-    assert_eq!(checksum.check_type, CheckType::Crc32);
+    assert_eq!(checksum.check_type(), CheckType::Crc32);
 }
 
 #[test]
@@ -138,8 +139,8 @@ fn test_auto_detect_gzip() {
 
     let checksum = extract_stream_checksum(&path).expect("Should detect GZIP by magic");
 
-    assert_eq!(checksum.check_type, CheckType::Crc32);
-    assert_eq!(checksum.crc32, Some(payload_crc32()));
+    assert_eq!(checksum.check_type(), CheckType::Crc32);
+    assert_eq!(checksum.crc32_raw(), Some(payload_crc32()));
 }
 
 #[test]
@@ -148,8 +149,8 @@ fn test_auto_detect_bzip2() {
 
     let checksum = extract_stream_checksum(&path).expect("Should detect BZIP2 by magic");
 
-    assert_eq!(checksum.check_type, CheckType::Crc32);
-    assert_eq!(checksum.crc32, Some(PAYLOAD_BZ2_STREAM_CRC));
+    assert_eq!(checksum.check_type(), CheckType::Crc32);
+    assert_eq!(checksum.crc32_raw(), Some(PAYLOAD_BZ2_STREAM_CRC));
 }
 
 #[test]
@@ -191,9 +192,9 @@ fn test_verify_crc32_values() {
     let expected_crc = hasher.finalize();
 
     assert_eq!(
-        checksum.crc32,
+        checksum.crc32_raw(),
         Some(expected_crc),
         "Stream CRC32 should match computed CRC32"
     );
-    assert_eq!(checksum.uncompressed_size, Some(content.len() as u64));
+    assert_eq!(checksum.uncompressed_size(), Some(content.len() as u64));
 }

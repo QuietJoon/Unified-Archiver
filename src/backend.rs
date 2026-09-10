@@ -160,7 +160,7 @@ pub(crate) struct ExtractionPlan<'a> {
 /// listing name the backend uses as its drift guard, and the listing's
 /// declared size — the one authority the DCR-011 exact bound is applied
 /// against. Deliberately *not* the `ArchiveEntry`: the walk must never
-/// be able to fall back to matching by `entry.path`, which is precisely
+/// be able to fall back to matching by `entry.path()`, which is precisely
 /// the OI-0076-002 regression an id-keyed resolver exists to prevent.
 pub(crate) struct PayloadTarget<'a> {
     /// Stable listing id (positional index in the backend's listing).
@@ -449,7 +449,7 @@ pub(crate) trait ReadBackend {
     ///
     /// Only RAR5 is genuinely exempt: unrar reports a per-entry CRC32 for
     /// every file entry, so the digest walk short-circuits on
-    /// `entry.crc32` and never reaches this method for it. A backend that
+    /// `entry.crc32()` and never reaches this method for it. A backend that
     /// starts listing `None` without overriding this method does not fail
     /// — it silently falls back to the by-path stream and loses
     /// duplicate-path support (OI-0076-002), which no compiler diagnostic

@@ -28,19 +28,22 @@
 /// | `Sha256`     | (reserved — no current backend emits this)       |
 /// | `Unknown`    | nothing reliable; do not act on the option fields |
 ///
-/// **Construction (OI-0076-005).** The struct is `#[non_exhaustive]`: it is
-/// an *output* type, decoded from a stream trailer by the codecs in
-/// `stream_crc`, so no constructor is offered and none is owed. The fields
-/// stay `pub` and readable — prefer [`crc32_value`](Self::crc32_value) /
-/// [`crc64_value`](Self::crc64_value), which respect `check_type`.
+/// **Construction (OI-0076-005).** The struct is `#[non_exhaustive]` and its
+/// fields are non-`pub` as of 0.5.0: it is an *output* type, decoded from a
+/// stream trailer by the codecs in `stream_crc`, so no constructor is offered
+/// and none is owed. Prefer [`crc32_value`](Self::crc32_value) /
+/// [`crc64_value`](Self::crc64_value), which respect `check_type`;
+/// [`crc32_raw`](Self::crc32_raw) / [`crc64_raw`](Self::crc64_raw) exist for
+/// the case where the raw value and `check_type` disagree and the
+/// disagreement is what you are looking at.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct StreamChecksum {
     /// CRC32 value from the stream (if available)
-    pub crc32: Option<u32>,
+    pub(crate) crc32: Option<u32>,
 
     /// CRC64 value from the stream (if available, XZ only)
-    pub crc64: Option<u64>,
+    pub(crate) crc64: Option<u64>,
 
     /// Uncompressed size from the stream metadata.
     ///
@@ -49,10 +52,10 @@ pub struct StreamChecksum {
     /// payloads below 4 GiB. A member of 4 GiB or larger reports its
     /// size mod 2^32, not the true size. (Bzip2 and Xz do not record an
     /// uncompressed size and leave this `None`.)
-    pub uncompressed_size: Option<u64>,
+    pub(crate) uncompressed_size: Option<u64>,
 
     /// Type of checksum found
-    pub check_type: CheckType,
+    pub(crate) check_type: CheckType,
 }
 
 impl StreamChecksum {

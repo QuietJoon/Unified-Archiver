@@ -68,11 +68,11 @@ fn main() {
                     for entry in entries.iter() {
                         if entry.is_file() {
                             file_count += 1;
-                            if let Some(crc32) = entry.crc32 {
-                                println!("  {:08X}  {}", crc32, entry.path);
+                            if let Some(crc32) = entry.crc32() {
+                                println!("  {:08X}  {}", crc32, entry.path());
                             } else {
                                 without_crc += 1;
-                                println!("  ????????  {} (no CRC32)", entry.path);
+                                println!("  ????????  {} (no CRC32)", entry.path());
                             }
                         }
                     }

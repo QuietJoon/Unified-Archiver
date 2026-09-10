@@ -80,7 +80,7 @@ fn contract_corruption_error_for_corrupted_archive() {
         let report = archive.validate_integrity();
         if let Ok(report) = report {
             assert!(
-                !report.failed.is_empty() || report.validated < report.total_entries,
+                !report.failed().is_empty() || report.validated() < report.total_entries(),
                 "Corrupted archive should have integrity issues"
             );
         }

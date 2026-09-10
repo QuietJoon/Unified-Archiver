@@ -175,8 +175,8 @@ fn zip_backend_rejects_directory_entries() {
         .iter()
         .find(|e| e.is_directory())
         .expect("fixture must carry a directory entry")
-        .path
-        .clone();
+        .path()
+        .to_string();
 
     let msg = rejection_text(zipb.extract_to_memory(&dir_path), "zip memory dir");
     assert_contains(&msg, "not a regular file", "zip memory dir");
@@ -220,14 +220,13 @@ fn zip_backend_rejects_symlink_entries() {
                  below would test nothing: {:?}",
                 entries
                     .iter()
-                    .map(|e| (&e.path, e.entry_type))
+                    .map(|e| (e.path(), e.entry_type()))
                     .collect::<Vec<_>>()
             )
         })
-        .path
-        .clone();
+        .path();
 
-    let msg = rejection_text(zipb.extract_to_memory(&link_path), "zip memory symlink");
+    let msg = rejection_text(zipb.extract_to_memory(link_path), "zip memory symlink");
     assert_contains(&msg, "symbolic link", "zip memory symlink");
 
     common::cleanup(&tmp);
@@ -249,7 +248,7 @@ fn zip_backend_duplicate_name_rejected() {
         .list_files()
         .unwrap()
         .iter()
-        .filter(|e| e.path == "dup0.txt")
+        .filter(|e| e.path() == "dup0.txt")
         .count();
     assert_eq!(
         zip_matches, 1,
@@ -322,8 +321,8 @@ fn sevenz_backend_rejects_directory_entries() {
         .iter()
         .find(|e| e.is_directory())
         .expect("7z fixture must carry a directory entry")
-        .path
-        .clone();
+        .path()
+        .to_string();
 
     let msg = rejection_text(sz.extract_to_memory(&dir_path), "7z memory dir");
     assert_contains(&msg, "not a regular file", "7z memory dir");
@@ -372,14 +371,13 @@ fn libarchive_backend_rejects_directory_and_duplicate_entries() {
         .iter()
         .find(|e| e.is_directory())
         .expect("tar fixture must carry a directory entry")
-        .path
-        .clone();
-    let msg = rejection_text(la.extract_to_memory(&dir_path), "tar memory dir");
+        .path();
+    let msg = rejection_text(la.extract_to_memory(dir_path), "tar memory dir");
     assert_contains(&msg, "not a regular file", "tar memory dir");
 
     let out = tmp.join("out");
     fs::create_dir_all(&out).unwrap();
-    let msg = rejection_text(la.extract_file(&dir_path, &out), "tar file dir");
+    let msg = rejection_text(la.extract_file(dir_path, &out), "tar file dir");
     assert_contains(&msg, "not a regular file", "tar file dir");
     assert!(!out.join("subdir").exists());
 

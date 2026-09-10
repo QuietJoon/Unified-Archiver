@@ -69,7 +69,7 @@ fn write_archive_creates_an_archive_a_read_handle_can_open() {
     let reader = ReadArchive::open(&path).expect("reopen what WriteArchive produced");
     let entries = reader.list_files().expect("list");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "hello.txt");
+    assert_eq!(entries[0].path(), "hello.txt");
 
     common::cleanup(&temp);
 }
@@ -98,7 +98,7 @@ fn modify_archive_commits_and_the_result_reads_back() {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     names.sort();
     assert_eq!(
@@ -127,7 +127,7 @@ fn a_read_handle_does_not_expose_a_commit_path() {
         .validate_integrity()
         .expect("a read handle may validate");
     assert!(
-        report.total_entries > 0,
+        report.total_entries() > 0,
         "validation must actually walk the archive"
     );
 }

@@ -105,7 +105,7 @@ fn a_commit_cleans_up_after_itself_and_touches_nothing_else() {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     assert!(listed.iter().any(|p| p == "added.txt"), "got {listed:?}");
     assert!(listed.iter().any(|p| p == "keep.txt"), "got {listed:?}");
@@ -169,12 +169,12 @@ fn the_staging_file_is_private_while_the_rewrite_runs() {
 
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut compression = zip_options();
-    compression.progress = Some(Box::new(StagingWatcher {
+    compression = compression.with_boxed_progress(Some(Box::new(StagingWatcher {
         dir: temp.path().to_path_buf(),
         seen: Arc::clone(&seen),
-    }));
+    })));
     let mut options = ModificationOptions::new();
-    options.compression = Some(compression);
+    options = options.with_compression(Some(compression));
 
     let mut archive =
         Archive::modify_with_options(&archive_path, options).expect("open for modify");

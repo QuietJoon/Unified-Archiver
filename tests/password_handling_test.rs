@@ -55,7 +55,7 @@ fn test_open_encrypted_rar_with_correct_password() {
     assert!(!entries.is_empty(), "Expected entries in encrypted archive");
 
     // Check that entries are marked as encrypted
-    let has_encrypted = entries.iter().any(|e| e.is_encrypted);
+    let has_encrypted = entries.iter().any(|e| e.is_encrypted());
     assert!(has_encrypted, "Expected entries to be marked as encrypted");
 
     // Extract should work
@@ -198,7 +198,7 @@ fn test_encrypted_metadata_available_without_password() {
     );
 
     // The encryption flag must be set on the encrypted entries.
-    let has_encrypted = entries.iter().any(|e| e.is_encrypted);
+    let has_encrypted = entries.iter().any(|e| e.is_encrypted());
     assert!(
         has_encrypted,
         "Should detect that archive contains encrypted files"

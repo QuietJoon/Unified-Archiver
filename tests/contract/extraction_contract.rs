@@ -265,21 +265,21 @@ fn contract_extract_to_memory_returns_correct_size() {
     // OI-0056-010 vacuity floor: a listing with no sized entries would make
     // the loop below assert nothing at all.
     assert!(
-        entries.iter().any(|e| e.size.is_some()),
+        entries.iter().any(|e| e.size().is_some()),
         "test.zip must list at least one entry carrying a declared size: {:?}",
         entries
             .iter()
-            .map(|e| (&e.path, e.size))
+            .map(|e| (e.path(), e.size()))
             .collect::<Vec<_>>()
     );
-    for entry in entries.iter().filter(|e| e.size.is_some()) {
-        let data = archive.extract_to_memory(&entry.path).unwrap();
-        if let Some(expected_size) = entry.size {
+    for entry in entries.iter().filter(|e| e.size().is_some()) {
+        let data = archive.extract_to_memory(entry.path()).unwrap();
+        if let Some(expected_size) = entry.size() {
             assert_eq!(
                 data.len() as u64,
                 expected_size,
                 "Extracted size for '{}' should match reported size",
-                entry.path
+                entry.path()
             );
         }
     }
@@ -328,7 +328,7 @@ fn contract_extract_filtered_only_matching() {
     let extract_dir = temp.path().join("filtered_out");
     archive
         .extract_filtered(
-            |e| e.path.ends_with(".txt"),
+            |e| e.path().ends_with(".txt"),
             ExtractionOptions::new(extract_dir.clone()),
         )
         .unwrap();

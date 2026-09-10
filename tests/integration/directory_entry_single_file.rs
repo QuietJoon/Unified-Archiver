@@ -44,7 +44,7 @@ fn build_zip_with_dir(archive_path: &Path) {
          nothing: {:?}",
         listed
             .iter()
-            .map(|e| (&e.path, e.entry_type))
+            .map(|e| (e.path(), e.entry_type()))
             .collect::<Vec<_>>()
     );
 }
@@ -102,8 +102,7 @@ fn single_file_extract_creates_directory_zip() {
         .iter()
         .find(|e| e.is_directory())
         .expect("archive must contain a directory entry")
-        .path
-        .clone();
+        .path();
 
     // R0070-0027: `extract_file` now rejects directory entries with a
     // structured `OperationBlocked` error. Callers that want to
@@ -114,7 +113,7 @@ fn single_file_extract_creates_directory_zip() {
     // refused directory entries) and produced cross-backend
     // divergence.
     let err = opened
-        .extract_file(&dir_entry, common::default_extraction_options(&out_dir))
+        .extract_file(dir_entry, common::default_extraction_options(&out_dir))
         .expect_err("extract_file on a directory entry must fail");
     let msg = format!("{err:?}");
     assert!(
@@ -178,12 +177,11 @@ fn single_file_extract_creates_directory_sevenz() {
         .iter()
         .find(|e| e.is_directory())
         .expect("archive must contain a directory entry")
-        .path
-        .clone();
+        .path();
 
     // R0070-0027: `extract_file` now rejects directory entries.
     let err = opened
-        .extract_file(&dir_entry, common::default_extraction_options(&out_dir))
+        .extract_file(dir_entry, common::default_extraction_options(&out_dir))
         .expect_err("extract_file on a directory entry must fail");
     let msg = format!("{err:?}");
     assert!(

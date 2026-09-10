@@ -40,7 +40,7 @@ fn entry_contents(index: usize) -> Vec<u8> {
 #[cfg(feature = "create")]
 fn build_large_zip_archive(path: &std::path::Path) {
     let mut options = CompressionOptions::for_writable(WritableFormat::ZIP);
-    options.level = CompressionLevel::Store;
+    options = options.with_level(CompressionLevel::Store);
 
     let mut archive = Archive::create(path, options).unwrap();
     for index in 0..ENTRY_COUNT {
@@ -76,7 +76,7 @@ fn load_many_small_entries_roundtrip() {
 
     let sample = archive.find_entry(&entry_path(ENTRY_COUNT - 1)).unwrap();
     assert!(sample.is_some());
-    assert_eq!(sample.unwrap().path, entry_path(ENTRY_COUNT - 1));
+    assert_eq!(sample.unwrap().path(), entry_path(ENTRY_COUNT - 1));
 
     let (digest, total_size) = archive.calculate_manifest_summary().unwrap();
     assert!(!digest.is_empty());
@@ -89,9 +89,9 @@ fn load_many_small_entries_roundtrip() {
     assert!(total > ENTRY_COUNT as u64);
 
     let report = archive.validate_integrity().unwrap();
-    assert!(report.failed.is_empty());
-    assert_eq!(report.total_entries, ENTRY_COUNT);
-    assert_eq!(report.validated, ENTRY_COUNT);
+    assert!(report.failed().is_empty());
+    assert_eq!(report.total_entries(), ENTRY_COUNT);
+    assert_eq!(report.validated(), ENTRY_COUNT);
 }
 
 #[cfg(feature = "create")]
@@ -155,7 +155,7 @@ fn load_extraction_paths_handle_many_entries() {
     let extract_filtered_dir = temp.path().join("extract_filtered");
     archive
         .extract_filtered(
-            |entry| entry.path.starts_with("group_00/"),
+            |entry| entry.path().starts_with("group_00/"),
             common::default_extraction_options(extract_filtered_dir.clone()),
         )
         .unwrap();

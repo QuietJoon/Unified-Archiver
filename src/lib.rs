@@ -34,9 +34,9 @@
 //!
 //! for entry in archive.list_files()? {
 //!     println!("{}: {} bytes (CRC32: {:08X?})",
-//!         entry.path,
-//!         entry.size.unwrap_or(0),
-//!         entry.crc32
+//!         entry.path(),
+//!         entry.size().unwrap_or(0),
+//!         entry.crc32()
 //!     );
 //! }
 //! # Ok::<(), unified_archive::ArchiveError>(())
@@ -54,7 +54,7 @@
 //!     .with_verify_crc32(true);
 //!
 //! let result = archive.extract_all(options)?;
-//! for warning in &result.warnings {
+//! for warning in result.warnings() {
 //!     eprintln!("warning: {warning}");
 //! }
 //! # Ok::<(), unified_archive::ArchiveError>(())

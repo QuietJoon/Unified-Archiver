@@ -698,9 +698,9 @@ fn test_recovery_percentage_after_list_files() {
         1,
         "{path} holds exactly one entry, got {entries:?}"
     );
-    assert_eq!(entries[0].path, "test_file.txt");
-    assert_eq!(entries[0].size, Some(18));
-    assert_eq!(entries[0].crc32, Some(0x0546_07BC));
+    assert_eq!(entries[0].path(), "test_file.txt");
+    assert_eq!(entries[0].size(), Some(18));
+    assert_eq!(entries[0].crc32(), Some(0x0546_07BC));
 
     // Now get recovery percentage — this opens a fresh file handle.
     let after = archive

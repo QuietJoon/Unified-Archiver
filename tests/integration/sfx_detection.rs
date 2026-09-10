@@ -293,7 +293,7 @@ fn test_open_at_offset_with_real_zip() {
         .expect("open_at_offset should succeed for real SFX payload");
     let entries = archive.list_files().expect("list_files");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "test_file.txt");
+    assert_eq!(entries[0].path(), "test_file.txt");
 }
 
 /// R0066-0001/0002: `open_at_offset()` must preserve the caller-facing path.
@@ -333,7 +333,7 @@ fn test_open_at_offset_zero_matches_plain_open() {
     let archive = Archive::open_at_offset(&fixture, 0).expect("open_at_offset(0)");
     let entries = archive.list_files().expect("list_files");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "test_file.txt");
+    assert_eq!(entries[0].path(), "test_file.txt");
 }
 
 #[test]
@@ -385,7 +385,7 @@ fn test_open_at_offset_with_tar_gz_payload() {
     );
     let entries = archive.list_files().expect("list_files");
     assert!(
-        entries.iter().any(|e| e.path.contains("test_file.txt")),
+        entries.iter().any(|e| e.path().contains("test_file.txt")),
         "tar.gz payload should expose its TAR entry, not a single raw gzip stream"
     );
 }
@@ -407,7 +407,7 @@ fn test_open_at_offset_with_tar_bz2_payload() {
     );
     let entries = archive.list_files().expect("list_files");
     assert!(
-        entries.iter().any(|e| e.path.contains("test_file.txt")),
+        entries.iter().any(|e| e.path().contains("test_file.txt")),
         "tar.bz2 payload should expose its TAR entry, not a single raw bzip2 stream"
     );
 }
@@ -429,7 +429,7 @@ fn test_open_at_offset_with_tar_xz_payload() {
     );
     let entries = archive.list_files().expect("list_files");
     assert!(
-        entries.iter().any(|e| e.path.contains("test_file.txt")),
+        entries.iter().any(|e| e.path().contains("test_file.txt")),
         "tar.xz payload should expose its TAR entry, not a single raw xz stream"
     );
 }
@@ -452,7 +452,7 @@ fn test_open_sfx_with_real_zip_payload() {
     let archive = Archive::open_sfx(temp.path()).expect("open_sfx should succeed");
     let entries = archive.list_files().expect("list_files");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "test_file.txt");
+    assert_eq!(entries[0].path(), "test_file.txt");
 }
 
 #[cfg(target_os = "linux")]

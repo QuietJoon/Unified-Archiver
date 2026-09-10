@@ -133,7 +133,7 @@ fn test_extract_filtered_txt_files() {
 
     // Extract only .txt files
     archive
-        .extract_filtered(|entry| entry.path.ends_with(".txt"), options)
+        .extract_filtered(|entry| entry.path().ends_with(".txt"), options)
         .expect("Failed to extract filtered files");
 
     // Verify txt file was extracted
@@ -155,7 +155,7 @@ fn test_extract_filtered_no_matches() {
 
     // Try to extract .pdf files (none exist)
     archive
-        .extract_filtered(|entry| entry.path.ends_with(".pdf"), options)
+        .extract_filtered(|entry| entry.path().ends_with(".pdf"), options)
         .expect("Should succeed even with no matches");
 
     // Verify no files were extracted

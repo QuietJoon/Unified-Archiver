@@ -102,21 +102,29 @@ where
 ///   is the half the demotion was waiting on: until it landed, demoting
 ///   the fields would have left every one of them *unreadable* from
 ///   outside the crate — a strictly worse break than `#[non_exhaustive]`.
-/// - **0.5.0, still owed** — the fields become non-`pub`. Unlike
+/// - **0.5.0, landed** — the fields are non-`pub`. Unlike
 ///   [`CompressionOptions`], no field here carries an invariant that
-///   assignment can break, so that demotion buys freedom to change the
-///   representation, not safety. Worth stating plainly: no half of this
+///   assignment can break, so this buys freedom to change the
+///   representation, not safety. Worth stating plainly: no part of this
 ///   timeline makes the type safer than it was.
+///
+///   The fields are `pub(crate)`, not private. That is the whole of what
+///   the encapsulation is for — a caller outside this crate can no longer
+///   reach past the constructors — and it keeps the crate's own
+///   construction sites, which are covered by its tests, spelled the way
+///   they read best. Making them private too would buy in-crate
+///   discipline at the cost of routing every internal write through a
+///   consuming setter, and no invariant on this type depends on it.
 #[non_exhaustive]
 pub struct ExtractionOptions {
     /// Destination directory
-    pub destination: PathBuf,
+    pub(crate) destination: PathBuf,
 
     /// Password for encrypted archives
-    pub password: Option<Password>,
+    pub(crate) password: Option<Password>,
 
     /// Overwrite existing files (default: false, fails with error if files exist)
-    pub overwrite: bool,
+    pub(crate) overwrite: bool,
 
     /// Preserve file permissions (Unix mode bits) on extracted files
     /// (R0079-0019).
@@ -140,7 +148,7 @@ pub struct ExtractionOptions {
     ///
     /// No effect on non-Unix platforms for the native Rust backends
     /// (ZIP / 7z).
-    pub preserve_permissions: bool,
+    pub(crate) preserve_permissions: bool,
 
     /// Preserve modification times on extracted files (R0079-0019).
     ///
@@ -160,7 +168,7 @@ pub struct ExtractionOptions {
     /// Only the modification time is restored by the native Rust
     /// backends; accessed/created times are listing-only metadata
     /// (OI-0065-002).
-    pub preserve_times: bool,
+    pub(crate) preserve_times: bool,
 
     /// Verify CRC32 checksums during extraction (AD 0062 A.3).
     ///
@@ -174,16 +182,16 @@ pub struct ExtractionOptions {
     ///   no per-entry CRC32 is surfaced; `verify_crc32 = true` returns
     ///   [`ArchiveError::Unsupported`](crate::ArchiveError::Unsupported). The wrapping codec's built-in
     ///   integrity check still runs.
-    pub verify_crc32: bool,
+    pub(crate) verify_crc32: bool,
 
     /// Resource limits for extraction (zip bomb protection)
-    pub limits: ExtractionLimits,
+    pub(crate) limits: ExtractionLimits,
 
     /// Filter: only extract matching paths
-    pub filter: Option<EntryFilter>,
+    pub(crate) filter: Option<EntryFilter>,
 
     /// Progress callback
-    pub progress: Option<Box<dyn ProgressCallback>>,
+    pub(crate) progress: Option<Box<dyn ProgressCallback>>,
 }
 
 impl ExtractionOptions {
@@ -486,8 +494,10 @@ pub enum CompressionLevel {
 ///   added without a major bump — and enforces nothing:
 ///   [`Self::validate_for_format`] is still what rejects a bad
 ///   combination, and [`crate::Archive::create`] still calls it.
-/// - **0.5.0, still owed** — every field becomes non-`pub`. Three of them
-///   are demoted because *mutation is what breaks an invariant*:
+/// - **0.5.0, landed** — every field is non-`pub` (`pub(crate)`; see
+///   [`ExtractionOptions`] for why that visibility and not private).
+///   Three of them are demoted because *mutation is what breaks an
+///   invariant*:
 ///   `password` and `split_size` are the two whose validity depends on the
 ///   format and which no backend can honour today, so assigning them is
 ///   the only way to turn a valid value into one
@@ -506,10 +516,10 @@ pub enum CompressionLevel {
 #[non_exhaustive]
 pub struct CompressionOptions {
     /// Output archive format
-    pub format: ArchiveFormat,
+    pub(crate) format: ArchiveFormat,
 
     /// Compression level
-    pub level: CompressionLevel,
+    pub(crate) level: CompressionLevel,
 
     /// Password for encryption.
     ///
@@ -531,7 +541,7 @@ pub struct CompressionOptions {
     /// [`Self::password_ref`]. Mutating it is what turns a valid value
     /// into one `Archive::create` refuses, which is why it is the field
     /// being demoted rather than merely documented.
-    pub password: Option<Password>,
+    pub(crate) password: Option<Password>,
 
     /// Split archive into parts (bytes per part).
     ///
@@ -546,10 +556,10 @@ pub struct CompressionOptions {
     /// there is no argument worth accepting. When split-volume creation
     /// ships, the knob returns on the typed builder for the format that
     /// implements it, not on this shared bag.
-    pub split_size: Option<u64>,
+    pub(crate) split_size: Option<u64>,
 
     /// Progress callback
-    pub progress: Option<Box<dyn ProgressCallback>>,
+    pub(crate) progress: Option<Box<dyn ProgressCallback>>,
 }
 
 // `CompressionOptions` deliberately does NOT implement `Clone`. The

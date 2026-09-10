@@ -157,7 +157,7 @@ List all files and directories in the archive. Results are cached after the firs
 ```rust
 let entries = archive.list_files()?;
 for entry in entries {
-    println!("{}: {} bytes", entry.path, entry.size.unwrap_or(0));
+    println!("{}: {} bytes", entry.path(), entry.size().unwrap_or(0));
 }
 ```
 
@@ -177,7 +177,7 @@ Find a specific file by path within the archive.
 **Example:**
 ```rust
 if let Some(entry) = archive.find_entry("readme.txt")? {
-    println!("Found: {} bytes", entry.size.unwrap_or(0));
+    println!("Found: {} bytes", entry.size().unwrap_or(0));
 }
 ```
 
@@ -287,7 +287,7 @@ Calculate a content-identity digest from per-entry CRC32 values. Unlike `calcula
 
 **Algorithm:**
 1. For each file entry (directories excluded), resolve a CRC32:
-   - If the listing exposes `entry.crc32` (ZIP, 7z, RAR5): use it directly.
+   - If the listing exposes `entry.crc32()` (ZIP, 7z, RAR5): use it directly.
    - Otherwise: stream the entry's bytes through a CRC32 hasher. Two
      populations reach this branch, not one. The libarchive-backed
      formats (TAR family, ISO, raw compressed streams) carry no
@@ -487,13 +487,13 @@ Extract files matching a predicate function.
 ```rust
 // Extract only .txt files
 archive.extract_filtered(
-    |entry| entry.path.ends_with(".txt"),
+    |entry| entry.path().ends_with(".txt"),
     options
 )?;
 
 // Extract files larger than 1MB
 archive.extract_filtered(
-    |entry| entry.size.unwrap_or(0) > 1_000_000,
+    |entry| entry.size().unwrap_or(0) > 1_000_000,
     options
 )?;
 ```
@@ -1434,7 +1434,7 @@ let options = ExtractionOptions::new("./output")   // destination, plus the defa
     .with_preserve_times(true)
     .with_verify_crc32(true)
     .with_limits(ExtractionLimits::builder().max_file_size(64 * 1024 * 1024).build())
-    .with_filter(|entry| entry.path.ends_with(".txt"))
+    .with_filter(|entry| entry.path().ends_with(".txt"))
     .with_progress(|_done: u64, _total: Option<u64>| ControlFlow::Continue(()));
 ```
 
@@ -2124,9 +2124,9 @@ let options = ExtractionOptions::new("./images");
 
 archive.extract_filtered(
     |entry| {
-        entry.path.ends_with(".jpg") ||
-        entry.path.ends_with(".png") ||
-        entry.path.ends_with(".gif")
+        entry.path().ends_with(".jpg") ||
+        entry.path().ends_with(".png") ||
+        entry.path().ends_with(".gif")
     },
     options
 )?;

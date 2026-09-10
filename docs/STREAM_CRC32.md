@@ -168,7 +168,7 @@ These formats contain multiple files and have different checksum structures.
 // Per-file CRC32 (available)
 let archive = Archive::open("file.zip")?;
 for entry in archive.list_files()? {
-    println!("{}: CRC32={:08X?}", entry.path, entry.crc32);
+    println!("{}: CRC32={:08X?}", entry.path(), entry.crc32());
 }
 
 // Archive-level CRC32 (not applicable)
@@ -209,7 +209,7 @@ for entry in archive.list_files()? {
 // Per-file CRC32 (available)
 let archive = Archive::open("file.7z")?;
 for entry in archive.list_files()? {
-    println!("{}: CRC32={:08X?}", entry.path, entry.crc32);
+    println!("{}: CRC32={:08X?}", entry.path(), entry.crc32());
 }
 
 // Packed stream CRC32 (not yet exposed)
@@ -254,8 +254,8 @@ for entry in archive.list_files()? {
 let archive = Archive::open("file.rar")?;
 for entry in archive.list_files()? {
     // RAR4/RAR5 always have CRC32; RAR5 may use BLAKE2 instead
-    if let Some(crc) = entry.crc32 {
-        println!("{}: CRC32={:08X}", entry.path, crc);
+    if let Some(crc) = entry.crc32() {
+        println!("{}: CRC32={:08X}", entry.path(), crc);
     }
 }
 
@@ -328,8 +328,8 @@ use unified_archive::Archive;
 
 let archive = Archive::open("file.zip")?; // or .7z, .rar, .tar.gz
 for entry in archive.list_files()? {
-    if let Some(crc32) = entry.crc32 {
-        println!("{}: {:08X}", entry.path, crc32);
+    if let Some(crc32) = entry.crc32() {
+        println!("{}: {:08X}", entry.path(), crc32);
     }
 }
 ```
@@ -372,7 +372,7 @@ vendor-version conjunct they keep `Some(0)`, as does any plaintext empty file.
 
 Extraction likewise skips the CRC comparison for exempt entries and relies on
 the AES authentication tag instead. There is no placeholder in the listing to
-compare against, so nothing built on `entry.crc32` can silently treat AE-2
+compare against, so nothing built on `entry.crc32()` can silently treat AE-2
 entries as matching.
 
 One residual is stated rather than hidden: an AE-2 entry whose central record

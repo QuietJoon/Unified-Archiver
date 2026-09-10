@@ -1435,11 +1435,11 @@ finalization with subtly different semantics.
 - **Source:** R0076-0003, 0082 (Review 0076), R0076-0095 partial
 - **Date:** 2026-05-01
 - **Decision:** ACCEPT (Phase 2 routing — auto mode default, deferred to v0.4 deprecation cycle)
-- **Status:** OPEN (substantially advanced — `ExtractionLimits` done, R0081 I1, 2026-07-22; the
-  `#[non_exhaustive]` half is now complete for every struct in scope — the five landed 2026-08-29
-  and `ExtractionOptions` 2026-09-01, joining `ArchiveEntry`; see Progress below. What remains is
-  Required Action 3: the `CompressionOptions` field-demotion timeline, which is blocked on a
-  `level`/`progress` setter pair that does not exist)
+- **Status:** RESOLVED 2026-09-10 — both halves are complete. `ExtractionLimits` was first
+  (R0081 I1, 2026-07-22); the `#[non_exhaustive]` half finished 2026-08-29 / 2026-09-01; the
+  accessor prerequisite and then the field demotion landed 2026-09-10 under ticgit `c1296744`.
+  All eight structs in scope carry non-`pub` fields, proved from outside the crate by
+  `scripts/encapsulation-probe.sh`. See the two 2026-09-10 updates below.
 
 ### Problem
 
@@ -1634,6 +1634,39 @@ different door. `has_filter` / `has_progress` are the whole surface.
 One line of new manual drift from this change, on top of the debt the 2026-09-02 update already
 records: the `with_` rename invalidates the `ExtractionOptions` setter spellings in the manual
 bundle's snippets as well as its struct literals. Same sync job, same reason it is not hand-patched.
+
+### Update (2026-09-10, second) — RESOLVED: the fields are demoted
+
+All eight types now carry non-`pub` fields: `ArchiveEntry`, `FileAttributes`, `ExtractionOptions`,
+`CompressionOptions`, `ModificationOptions`, `ValidationReport`, `ResultWithWarnings<T>` and
+`StreamChecksum`. Every field has an accessor of the same name, and every field a caller can
+legitimately set has a setter, so nothing that was reachable stopped being reachable.
+
+**The visibility is `pub(crate)`, and the reason is worth stating because the ticket's scope note
+assumed private.** What this entry is about is what a *caller* can assemble — the attribute half
+stopped struct-literal construction and stopped nothing else, so `opts.format = …` could still turn
+a validated value into a rejected one from outside the crate. `pub(crate)` closes exactly that.
+Inside the crate the backends must fill a listing entry field by field from an archive's own
+metadata; making the fields private would route every internal write through a consuming setter and
+buy no guarantee a caller can observe. The ticket expected the in-crate call sites to be "the bulk
+of the work" — under `pub(crate)` they are not, and the bulk landed instead in `tests/` and
+`examples/`, which *are* external crates and did have to move (about 500 sites, all named by the
+compiler).
+
+**The cost of that choice, paid rather than hidden:** no target inside this package can distinguish
+`pub(crate)` from `pub`, so the crate's own suite cannot prove the demotion is real.
+`scripts/encapsulation-probe.sh` compiles a throwaway crate that depends on this one and asserts
+each probe is rejected with `E0616`, plus one `E0639` probe so that a change which dropped the
+attribute while keeping the visibility would still be caught. It is not a cargo test target: it
+builds a second package and a build that is supposed to fail.
+
+**Out of scope and unchanged**, as recorded on `479aa5`: `RARHeaderDataEx` and
+`RAROpenArchiveDataEx` mirror a C ABI and stay open literals. `ExtractionLimits` was already
+encapsulated behind a validating builder (Innovation I1).
+
+**This entry closes.** Its remaining half was the demotion; the accessor prerequisite closed earlier
+today and the manual-sync debt it created is tracked in `docs/backlog.md` and is a
+`write-diataxis-manual` job, not an API one.
 
 ### Related
 

@@ -72,7 +72,7 @@ fn example_create_tar_gz(base: &Path) -> Result<()> {
 
     let mut options = CompressionOptions::for_writable(WritableFormat::TAR_GZIP);
     // The fields stay `pub` under `#[non_exhaustive]`; only the literal is gone.
-    options.level = CompressionLevel::Fast;
+    options = options.with_level(CompressionLevel::Fast);
 
     let path = base.join("example.tar.gz");
     let mut archive = Archive::create(&path, options)?;
@@ -94,11 +94,14 @@ fn example_create_tar_gz(base: &Path) -> Result<()> {
 /// `Archive::create` with a password set returns `ArchiveError::OperationBlocked`
 /// for every supported format. Encrypted reads are still fully supported via
 /// `Archive::open_encrypted`.
+// The password setter is deprecated precisely because every value it
+// produces is rejected — which is the point this example demonstrates, so
+// it is the one place in the tree that should still call it.
+#[allow(deprecated)]
 fn example_encrypted_creation_rejected(base: &Path) -> Result<()> {
     println!("3. Encrypted-archive creation is rejected (MADR-0027)...");
 
-    let mut options = CompressionOptions::for_writable(WritableFormat::ZIP);
-    options.password = Some("secret123".into());
+    let options = CompressionOptions::for_writable(WritableFormat::ZIP).password("secret123");
 
     let path = base.join("encrypted.zip");
     match Archive::create(&path, options) {
@@ -124,7 +127,7 @@ fn example_create_maximum_compression(base: &Path) -> Result<()> {
     println!("4. Creating archive with maximum compression...");
 
     let mut options = CompressionOptions::for_writable(WritableFormat::SEVEN_ZIP);
-    options.level = CompressionLevel::Ultra;
+    options = options.with_level(CompressionLevel::Ultra);
 
     let path = base.join("compressed.7z");
     let mut archive = Archive::create(&path, options)?;

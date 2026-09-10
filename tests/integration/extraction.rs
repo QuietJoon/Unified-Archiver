@@ -113,7 +113,7 @@ fn test_extract_single_file_multiple_formats() {
             continue;
         }
 
-        let first_file = entries[0].path.clone();
+        let first_file = entries[0].path().to_string();
 
         // Reopen archive for extraction (UnRAR requires this after list_files)
         let archive_extract = Archive::open(&archive_path)
@@ -206,7 +206,7 @@ fn test_extract_filtered_multiple_formats() {
 
         // Extract only .txt files
         archive
-            .extract_filtered(|entry| entry.path.ends_with(".txt"), options)
+            .extract_filtered(|entry| entry.path().ends_with(".txt"), options)
             .unwrap_or_else(|_| panic!("Failed to extract filtered from {}", archive_name));
 
         // Verify at least one txt file was extracted
@@ -447,7 +447,7 @@ fn test_extract_all_honors_options_filter() {
     let archive = Archive::open(common::fixture("batch_test.zip")).expect("open batch_test.zip");
 
     let mut options = ExtractionOptions::new(temp.clone());
-    options.filter = Some(Box::new(|entry| entry.path == "file2.txt"));
+    options = options.with_boxed_filter(Some(Box::new(|entry| entry.path() == "file2.txt")));
 
     archive
         .extract_all(options)

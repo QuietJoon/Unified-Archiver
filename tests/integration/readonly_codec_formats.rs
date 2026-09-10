@@ -54,13 +54,14 @@ fn assert_standalone_codec(fixture_name: &str, expected_format: ArchiveFormat) {
         fixture_name
     );
     assert_eq!(
-        entries[0].path, "test.txt",
+        entries[0].path(),
+        "test.txt",
         "MADR-0019 pseudo-entry should be named after the archive stem for {}",
         fixture_name
     );
 
     let data = archive
-        .extract_to_memory(&entries[0].path)
+        .extract_to_memory(entries[0].path())
         .unwrap_or_else(|e| panic!("Failed to extract {} to memory: {}", fixture_name, e));
     assert_eq!(
         data,
@@ -88,7 +89,7 @@ fn assert_tar_codec(fixture_name: &str, expected_format: ArchiveFormat) {
         .unwrap_or_else(|e| panic!("Failed to list {}: {}", fixture_name, e));
     let file_entries: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == EntryType::File)
+        .filter(|e| e.entry_type() == EntryType::File)
         .collect();
     assert_eq!(
         file_entries.len(),
@@ -97,7 +98,8 @@ fn assert_tar_codec(fixture_name: &str, expected_format: ArchiveFormat) {
         fixture_name
     );
     assert_eq!(
-        file_entries[0].path, "codec_member.txt",
+        file_entries[0].path(),
+        "codec_member.txt",
         "Unexpected tar member path in {}",
         fixture_name
     );

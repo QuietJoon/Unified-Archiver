@@ -105,7 +105,7 @@ fn only_file_entry(archive: &Archive) -> (String, Option<u64>) {
         .iter()
         .find(|e| e.is_file())
         .expect("archive has a file entry");
-    (file.path.clone(), file.size)
+    (file.path().to_string(), file.size())
 }
 
 #[cfg_attr(

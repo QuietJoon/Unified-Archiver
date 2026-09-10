@@ -31,7 +31,7 @@ fn test_create_and_extract_zip() {
     // Create ZIP archive
     let archive_path = temp.join("test.zip");
     let mut options = CompressionOptions::for_writable(WritableFormat::ZIP);
-    options.level = CompressionLevel::Normal;
+    options = options.with_level(CompressionLevel::Normal);
 
     let mut creator = Archive::create(&archive_path, options).unwrap();
     creator
@@ -71,7 +71,7 @@ fn test_create_and_extract_targz() {
     // Create TAR.GZ archive
     let archive_path = temp.join("test.tar.gz");
     let mut options = CompressionOptions::for_writable(WritableFormat::TAR_GZIP);
-    options.level = CompressionLevel::Fast;
+    options = options.with_level(CompressionLevel::Fast);
 
     let mut creator = Archive::create(&archive_path, options).unwrap();
     creator

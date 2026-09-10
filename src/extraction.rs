@@ -539,7 +539,7 @@ impl Archive {
     /// // Extract (symlinks automatically skipped)
     /// let options = ExtractionOptions::new("output");
     /// let result = archive.extract_all(options)?;
-    /// for warning in &result.warnings {
+    /// for warning in result.warnings() {
     ///     eprintln!("warning: {warning}");
     /// }
     ///
@@ -1447,7 +1447,7 @@ impl Archive {
     ///     .iter()
     ///     .find(|e| e.raw_path() == Some(&b"caf\xFF.txt"[..]))
     ///     .expect("the entry is listed");
-    /// archive.extract_by_ids(&[wanted.id], ExtractionOptions::new("./out"))?;
+    /// archive.extract_by_ids(&[wanted.id()], ExtractionOptions::new("./out"))?;
     /// # Ok::<(), unified_archive::ArchiveError>(())
     /// ```
     ///
@@ -1478,7 +1478,7 @@ impl Archive {
     ///
     /// // Print files with IDs
     /// for entry in entries.iter() {
-    ///     println!("[{}] {}", entry.id, entry.path);
+    ///     println!("[{}] {}", entry.id(), entry.path());
     /// }
     ///
     /// // Extract files with IDs 0 and 2

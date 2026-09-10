@@ -142,7 +142,7 @@ fn contract_create_zip_archive() {
     let archive = Archive::open(&path).expect("Should open created ZIP");
     let entries = archive.list_files().expect("Should list files");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "hello.txt");
+    assert_eq!(entries[0].path(), "hello.txt");
 }
 
 #[cfg(feature = "create")]

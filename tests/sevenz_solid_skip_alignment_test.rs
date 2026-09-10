@@ -196,11 +196,11 @@ fn integrity_passes_on_a_healthy_solid_archive() {
 
     let report = archive.validate_integrity().expect("validate_integrity");
     assert!(
-        report.failed.is_empty(),
+        report.failed().is_empty(),
         "healthy solid archive reported failures: {:?}",
-        report.failed
+        report.failed()
     );
-    assert_eq!(report.validated, 3, "all three members validated");
+    assert_eq!(report.validated(), 3, "all three members validated");
 }
 
 /// R0002-0002: a solid member has no compressed size of its own to report.
@@ -217,12 +217,13 @@ fn solid_members_report_no_per_entry_compressed_size() {
 
     for entry in archive.list_files().expect("list") {
         assert_eq!(
-            entry.compressed_size, None,
+            entry.compressed_size(),
+            None,
             "'{}' shares one compressed stream with the rest of its block, so it \
              has no compressed size of its own; the previous value was the whole \
              block's pack size for the first member and a fabricated 0 for the \
              others",
-            entry.path
+            entry.path()
         );
     }
 }
@@ -242,18 +243,18 @@ fn non_solid_entries_still_report_their_own_compressed_size() {
     let archive = Archive::open(non_solid_7z(temp.path())).expect("open non-solid");
 
     for entry in archive.list_files().expect("list") {
-        let reported = entry.compressed_size.unwrap_or_else(|| {
+        let reported = entry.compressed_size().unwrap_or_else(|| {
             panic!(
                 "'{}' is the sole member of its block, so its block's pack size is \
                  its own compressed size and must be reported",
-                entry.path
+                entry.path()
             )
         });
         assert!(
             reported > 0,
             "'{}' reported a zero compressed size, which the ratio gate refuses as \
              an undefined ratio (R0069-0015)",
-            entry.path
+            entry.path()
         );
     }
 }

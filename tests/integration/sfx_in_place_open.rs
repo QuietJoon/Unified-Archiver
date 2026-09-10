@@ -90,7 +90,7 @@ fn zip_sfx_opens_above_the_staging_ceiling() {
 
     let entries = archive.list_files().expect("list_files");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "test_file.txt");
+    assert_eq!(entries[0].path(), "test_file.txt");
 }
 
 /// `Archive::open_sfx` (and therefore `Archive::open` on an executable
@@ -109,7 +109,7 @@ fn open_sfx_reads_a_zip_payload_in_place() {
     assert_eq!(archive.payload_access(), PayloadAccess::InPlace);
     let entries = archive.list_files().expect("list_files");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "test_file.txt");
+    assert_eq!(entries[0].path(), "test_file.txt");
 
     // Extraction reads entry payloads through the same offset-aware
     // handle — the in-place open is not listing-only.

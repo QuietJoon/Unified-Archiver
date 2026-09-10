@@ -43,8 +43,8 @@ fn test_add_files_to_archive() {
     let archive = Archive::open(&test_path).unwrap();
     let entries = archive.list_files().unwrap();
     assert_eq!(entries.len(), 2);
-    assert!(entries.iter().any(|e| e.path == "original.txt"));
-    assert!(entries.iter().any(|e| e.path == "new_file.txt"));
+    assert!(entries.iter().any(|e| e.path() == "original.txt"));
+    assert!(entries.iter().any(|e| e.path() == "new_file.txt"));
 
     std::fs::remove_file(test_path).ok();
 }
@@ -79,9 +79,9 @@ fn test_remove_files_from_archive() {
     let archive = Archive::open(&test_path).unwrap();
     let entries = archive.list_files().unwrap();
     assert_eq!(entries.len(), 2);
-    assert!(entries.iter().any(|e| e.path == "file1.txt"));
-    assert!(entries.iter().any(|e| e.path == "file3.txt"));
-    assert!(!entries.iter().any(|e| e.path == "file2.txt"));
+    assert!(entries.iter().any(|e| e.path() == "file1.txt"));
+    assert!(entries.iter().any(|e| e.path() == "file3.txt"));
+    assert!(!entries.iter().any(|e| e.path() == "file2.txt"));
 
     std::fs::remove_file(test_path).ok();
 }
@@ -151,10 +151,10 @@ fn test_combined_operations() {
     let archive = Archive::open(&test_path).unwrap();
     let entries = archive.list_files().unwrap();
     assert_eq!(entries.len(), 3);
-    assert!(entries.iter().any(|e| e.path == "keep.txt"));
-    assert!(entries.iter().any(|e| e.path == "replace.txt"));
-    assert!(entries.iter().any(|e| e.path == "added.txt"));
-    assert!(!entries.iter().any(|e| e.path == "remove.txt"));
+    assert!(entries.iter().any(|e| e.path() == "keep.txt"));
+    assert!(entries.iter().any(|e| e.path() == "replace.txt"));
+    assert!(entries.iter().any(|e| e.path() == "added.txt"));
+    assert!(!entries.iter().any(|e| e.path() == "remove.txt"));
 
     // Verify replaced content
     let data = archive.extract_to_memory("replace.txt").unwrap();
@@ -222,7 +222,7 @@ fn test_modify_empty_archive_add_then_commit() {
     let archive = Archive::open(&test_path).unwrap();
     let entries = archive.list_files().unwrap();
     assert_eq!(entries.len(), 4);
-    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    let paths: Vec<&str> = entries.iter().map(|e| e.path()).collect();
     for p in ["seed.txt", "a.txt", "b.txt", "c.txt"] {
         assert!(paths.contains(&p), "expected {p} in {paths:?}");
     }
@@ -288,7 +288,7 @@ fn test_modify_remove_nonexistent_entry_errors_on_commit() {
 
     let archive = Archive::open(&test_path).unwrap();
     let entries = archive.list_files().unwrap();
-    assert!(entries.iter().any(|e| e.path == "exists.txt"));
+    assert!(entries.iter().any(|e| e.path() == "exists.txt"));
 
     std::fs::remove_file(test_path).ok();
 }
@@ -317,7 +317,7 @@ fn test_modify_add_and_remove_queues_are_independent() {
     let archive = Archive::open(&test_path).unwrap();
     let entries = archive.list_files().unwrap();
     assert_eq!(entries.len(), 2);
-    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    let paths: Vec<&str> = entries.iter().map(|e| e.path()).collect();
     assert!(paths.contains(&"seed.txt"));
     assert!(paths.contains(&"transient.txt"));
 
@@ -352,8 +352,8 @@ fn test_modify_many_entries_preserves_ordering_and_content() {
     let archive = Archive::open(&test_path).unwrap();
     let entries = archive.list_files().unwrap();
     assert_eq!(entries.len(), 25);
-    assert!(!entries.iter().any(|e| e.path == "entry_10.txt"));
-    assert!(entries.iter().any(|e| e.path == "inserted.txt"));
+    assert!(!entries.iter().any(|e| e.path() == "entry_10.txt"));
+    assert!(entries.iter().any(|e| e.path() == "inserted.txt"));
 
     let extract_dir = common::temp_test_dir().join("test_modify_many_entries_out");
     let _ = std::fs::remove_dir_all(&extract_dir);

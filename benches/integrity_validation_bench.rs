@@ -48,7 +48,7 @@ fn bench_validation_rar(c: &mut Criterion) {
                 .validate_integrity()
                 .expect("validating a valid fixture must succeed");
             assert!(
-                report.failed.is_empty() && report.validated > 0,
+                report.failed().is_empty() && report.validated() > 0,
                 "a benchmark sample must cover complete work: {report:?}"
             );
             black_box(report);

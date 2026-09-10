@@ -31,11 +31,11 @@ fn contract_streaming_basic_read_zip() {
     let entries = archive.list_files().unwrap();
     let first_file = entries
         .iter()
-        .find(|e| e.entry_type == unified_archive::EntryType::File)
+        .find(|e| e.entry_type() == unified_archive::EntryType::File)
         .expect("Should have at least one file entry");
 
     let mut reader = archive
-        .extract_to_stream(&first_file.path, StreamBound::Unbounded)
+        .extract_to_stream(first_file.path(), StreamBound::Unbounded)
         .unwrap();
     let mut content = Vec::new();
     reader.read_to_end(&mut content).unwrap();
@@ -43,16 +43,16 @@ fn contract_streaming_basic_read_zip() {
     assert!(
         !content.is_empty(),
         "Streaming read should produce non-empty content for '{}'",
-        first_file.path
+        first_file.path()
     );
 
     // Verify size matches metadata if available
-    if let Some(expected_size) = first_file.size {
+    if let Some(expected_size) = first_file.size() {
         assert_eq!(
             content.len() as u64,
             expected_size,
             "Streamed content size should match metadata for '{}'",
-            first_file.path
+            first_file.path()
         );
     }
 }
@@ -65,11 +65,11 @@ fn contract_streaming_basic_read_rar() {
     let entries = archive.list_files().unwrap();
     let first_file = entries
         .iter()
-        .find(|e| e.entry_type == unified_archive::EntryType::File)
+        .find(|e| e.entry_type() == unified_archive::EntryType::File)
         .expect("Should have at least one file entry");
 
     let mut reader = archive
-        .extract_to_stream(&first_file.path, StreamBound::Unbounded)
+        .extract_to_stream(first_file.path(), StreamBound::Unbounded)
         .unwrap();
     let mut content = Vec::new();
     reader.read_to_end(&mut content).unwrap();
@@ -84,11 +84,11 @@ fn contract_streaming_basic_read_7z() {
     let entries = archive.list_files().unwrap();
     let first_file = entries
         .iter()
-        .find(|e| e.entry_type == unified_archive::EntryType::File)
+        .find(|e| e.entry_type() == unified_archive::EntryType::File)
         .expect("Should have at least one file entry");
 
     let mut reader = archive
-        .extract_to_stream(&first_file.path, StreamBound::Unbounded)
+        .extract_to_stream(first_file.path(), StreamBound::Unbounded)
         .unwrap();
     let mut content = Vec::new();
     reader.read_to_end(&mut content).unwrap();
@@ -103,11 +103,11 @@ fn contract_streaming_basic_read_tar() {
     let entries = archive.list_files().unwrap();
     let first_file = entries
         .iter()
-        .find(|e| e.entry_type == unified_archive::EntryType::File)
+        .find(|e| e.entry_type() == unified_archive::EntryType::File)
         .expect("Should have at least one file entry");
 
     let mut reader = archive
-        .extract_to_stream(&first_file.path, StreamBound::Unbounded)
+        .extract_to_stream(first_file.path(), StreamBound::Unbounded)
         .unwrap();
     let mut content = Vec::new();
     reader.read_to_end(&mut content).unwrap();
@@ -123,11 +123,11 @@ fn contract_streaming_chunked_read() {
     let entries = archive.list_files().unwrap();
     let file_entry = entries
         .iter()
-        .find(|e| e.entry_type == unified_archive::EntryType::File)
+        .find(|e| e.entry_type() == unified_archive::EntryType::File)
         .unwrap();
 
     let mut reader = archive
-        .extract_to_stream(&file_entry.path, StreamBound::Unbounded)
+        .extract_to_stream(file_entry.path(), StreamBound::Unbounded)
         .unwrap();
 
     // Read in small chunks
@@ -144,7 +144,7 @@ fn contract_streaming_chunked_read() {
     let assembled: Vec<u8> = chunks.into_iter().flatten().collect();
 
     // Compare with extract_to_memory
-    let full = archive.extract_to_memory(&file_entry.path).unwrap();
+    let full = archive.extract_to_memory(file_entry.path()).unwrap();
     assert_eq!(
         assembled, full,
         "Chunked streaming should produce same result as extract_to_memory"
@@ -162,20 +162,21 @@ fn contract_streaming_matches_extract_to_memory() {
 
     for entry in entries
         .iter()
-        .filter(|e| e.entry_type == unified_archive::EntryType::File)
+        .filter(|e| e.entry_type() == unified_archive::EntryType::File)
     {
-        let memory_data = archive.extract_to_memory(&entry.path).unwrap();
+        let memory_data = archive.extract_to_memory(entry.path()).unwrap();
 
         let mut reader = archive
-            .extract_to_stream(&entry.path, StreamBound::Unbounded)
+            .extract_to_stream(entry.path(), StreamBound::Unbounded)
             .unwrap();
         let mut stream_data = Vec::new();
         reader.read_to_end(&mut stream_data).unwrap();
 
         assert_eq!(
-            stream_data, memory_data,
+            stream_data,
+            memory_data,
             "Streaming and memory extraction should match for '{}'",
-            entry.path
+            entry.path()
         );
     }
 }
@@ -191,11 +192,11 @@ fn contract_streaming_encrypted_rar() {
     let entries = archive.list_files().unwrap();
     let file_entry = entries
         .iter()
-        .find(|e| e.entry_type == unified_archive::EntryType::File);
+        .find(|e| e.entry_type() == unified_archive::EntryType::File);
 
     if let Some(entry) = file_entry {
         let mut reader = archive
-            .extract_to_stream(&entry.path, StreamBound::Unbounded)
+            .extract_to_stream(entry.path(), StreamBound::Unbounded)
             .unwrap();
         let mut content = Vec::new();
         let result = reader.read_to_end(&mut content);
@@ -220,10 +221,10 @@ fn contract_streaming_without_password_fails() {
     if let Ok(entries) = entries {
         let file_entry = entries
             .iter()
-            .find(|e| e.entry_type == unified_archive::EntryType::File);
+            .find(|e| e.entry_type() == unified_archive::EntryType::File);
 
         if let Some(entry) = file_entry {
-            let result = archive.extract_to_stream(&entry.path, StreamBound::Unbounded);
+            let result = archive.extract_to_stream(entry.path(), StreamBound::Unbounded);
             // Should either fail to open stream or fail during read
             if let Ok(mut reader) = result {
                 let mut content = Vec::new();
@@ -248,7 +249,7 @@ fn contract_streaming_to_file() {
     let entries = archive.list_files().unwrap();
     let file_entry = entries
         .iter()
-        .find(|e| e.entry_type == unified_archive::EntryType::File)
+        .find(|e| e.entry_type() == unified_archive::EntryType::File)
         .unwrap();
 
     let temp = tempfile::tempdir().unwrap();
@@ -256,7 +257,7 @@ fn contract_streaming_to_file() {
 
     // Stream to file using std::io::copy
     let mut reader = archive
-        .extract_to_stream(&file_entry.path, StreamBound::Unbounded)
+        .extract_to_stream(file_entry.path(), StreamBound::Unbounded)
         .unwrap();
     let mut output = std::fs::File::create(&output_path).unwrap();
     let bytes_written = std::io::copy(&mut reader, &mut output).unwrap();
@@ -266,7 +267,7 @@ fn contract_streaming_to_file() {
 
     // Verify content matches
     let file_content = std::fs::read(&output_path).unwrap();
-    let memory_content = archive.extract_to_memory(&file_entry.path).unwrap();
+    let memory_content = archive.extract_to_memory(file_entry.path()).unwrap();
     assert_eq!(file_content, memory_content);
 }
 
@@ -276,16 +277,16 @@ fn contract_streaming_to_vec_writer() {
     let entries = archive.list_files().unwrap();
     let file_entry = entries
         .iter()
-        .find(|e| e.entry_type == unified_archive::EntryType::File)
+        .find(|e| e.entry_type() == unified_archive::EntryType::File)
         .unwrap();
 
     let mut reader = archive
-        .extract_to_stream(&file_entry.path, StreamBound::Unbounded)
+        .extract_to_stream(file_entry.path(), StreamBound::Unbounded)
         .unwrap();
     let mut buffer = Vec::new();
     std::io::copy(&mut reader, &mut buffer).unwrap();
 
-    let expected = archive.extract_to_memory(&file_entry.path).unwrap();
+    let expected = archive.extract_to_memory(file_entry.path()).unwrap();
     assert_eq!(buffer, expected);
 }
 
@@ -297,11 +298,11 @@ fn contract_streaming_extractor_progress() {
     let entries = archive.list_files().unwrap();
     let file_entry = entries
         .iter()
-        .find(|e| e.entry_type == unified_archive::EntryType::File)
+        .find(|e| e.entry_type() == unified_archive::EntryType::File)
         .unwrap();
 
     let mut reader = archive
-        .extract_to_stream(&file_entry.path, StreamBound::Unbounded)
+        .extract_to_stream(file_entry.path(), StreamBound::Unbounded)
         .unwrap();
 
     // Initial state
@@ -319,7 +320,7 @@ fn contract_streaming_extractor_progress() {
     reader.read_to_end(&mut rest).unwrap();
 
     // Total bytes_read should match file size
-    if let Some(expected_size) = file_entry.size {
+    if let Some(expected_size) = file_entry.size() {
         assert_eq!(
             reader.bytes_read(),
             expected_size,

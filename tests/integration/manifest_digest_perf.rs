@@ -85,7 +85,7 @@ fn manifest_digest_does_not_reopen_archive_per_entry() {
     // TAR carries no per-entry checksum, so every entry must take the
     // streaming arm — otherwise this test would measure nothing.
     assert!(
-        listing.iter().all(|e| e.crc32.is_none()),
+        listing.iter().all(|e| e.crc32().is_none()),
         "fixture stopped being CRC-less; the sentinel no longer exercises \
          the payload walk"
     );

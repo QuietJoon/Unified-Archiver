@@ -41,6 +41,14 @@ pub enum EntryType {
 /// Future versions may move backend-specific data behind a typed enum
 /// so the type system can enforce coverage; until then, treat this
 /// struct as a hint surface.
+///
+/// **Construction (OI-0076-005).** `#[non_exhaustive]` with non-`pub`
+/// fields as of 0.5.0. It is an output type on every backend path, but an
+/// *input* on [`ArchiveEntryBuilder::attributes`], so it carries both
+/// halves: read through [`windows`](Self::windows),
+/// [`unix_xattr`](Self::unix_xattr) and
+/// [`archive_specific`](Self::archive_specific); build from
+/// [`Default::default`] and the `with_*` setters.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct FileAttributes {
@@ -48,13 +56,13 @@ pub struct FileAttributes {
     /// Currently populated by the 7z backend (when the entry carries
     /// Windows attributes) and the RAR backend (when the entry records a
     /// Windows host OS) only.
-    pub windows: Option<u32>,
+    pub(crate) windows: Option<u32>,
 
     /// Unix extended attributes (name-value pairs).
     /// **Currently never populated by any backend** — the field is
     /// reserved for the future libarchive `archive_entry_xattr_*`
     /// plumbing.
-    pub unix_xattr: Option<Vec<(String, Vec<u8>)>>,
+    pub(crate) unix_xattr: Option<Vec<(String, Vec<u8>)>>,
 
     /// Archive-specific attributes (format-dependent string).
     /// Currently populated by the RAR backend only, as
@@ -62,7 +70,7 @@ pub struct FileAttributes {
     /// (R0001-0044). The 7z backend leaves this `None` — it has no
     /// solid-block tag to surface, because `sevenz-rust2` does not
     /// expose one on its entry type.
-    pub archive_specific: Option<String>,
+    pub(crate) archive_specific: Option<String>,
 }
 
 impl FileAttributes {
@@ -118,13 +126,12 @@ impl FileAttributes {
 /// far more often than it is built. Both shapes are supported, and they
 /// are deliberately asymmetric (OI-0076-005):
 ///
-/// - **Reading** stays ergonomic. Each field is public *and* has a
-///   same-named accessor ([`path`](method@Self::path),
-///   [`size`](method@Self::size), [`entry_type`](method@Self::entry_type),
-///   …). New code should prefer the accessors: they are the shape that
-///   survives the field demotion this type is queued for (see below), so
-///   a call site written against `entry.size()` needs no edit when
-///   `entry.size` stops being public.
+/// - **Reading** stays ergonomic. Every field has a same-named accessor
+///   ([`path`](method@Self::path), [`size`](method@Self::size),
+///   [`entry_type`](method@Self::entry_type), …), and since 0.5.0 that is
+///   the only way in: the fields are non-`pub`. The accessor set is
+///   complete by construction — one per field — so nothing that was
+///   readable stopped being readable.
 /// - **Construction** is narrowing. The struct is `#[non_exhaustive]`, so
 ///   downstream crates can no longer build it with a struct literal or a
 ///   `..spread`; use [`ArchiveEntry::file`], [`ArchiveEntry::dir_at`],
@@ -137,9 +144,10 @@ impl FileAttributes {
 ///
 /// The public fields let a caller assemble an entry that contradicts its
 /// own `entry_type`: a `Directory` carrying a `size`, a `Symlink` with no
-/// `link_target`, a `File` that has one. Nothing rejects those today, and
-/// the backends never produce them, so the malformed shapes only ever
-/// arrive from caller-built values. Routing construction through the
+/// `link_target`, a `File` that has one. Nothing rejected those before
+/// 0.5.0, and the backends never produce them, so the malformed shapes
+/// only ever arrived from caller-built values. Routing construction
+/// through the
 /// builder gives the invariant a single place to live, and since 0.5.0
 /// that place is enforcing: [`ArchiveEntryBuilder::build`] returns
 /// `Result` and refuses the contradictory shapes (OI-0001-005). The
@@ -149,34 +157,44 @@ impl FileAttributes {
 /// there: a listing entry describes what an archive contains, and a TAR
 /// directory member really does carry an explicit zero size.
 ///
-/// **Field demotion is queued for 0.5.0.** The fields whose *mutation*
-/// can break the entry-kind invariant — `size`, `compressed_size`,
-/// `entry_type`, `link_target`, `path`, `id` — become non-`pub` then, read
-/// through the accessors. The purely descriptive ones (`modified`,
-/// `created`, `accessed`, `crc32`, `permissions`, `is_encrypted`,
-/// `comment`, `attributes`, `raw_path`) carry no cross-field invariant, so
-/// they are demoted for uniformity only and reading them through the
-/// accessors is all a caller needs to do to be ready.
+/// **Field demotion landed in 0.5.0.** All fifteen fields are non-`pub`.
+/// Six of them — `size`, `compressed_size`, `entry_type`, `link_target`,
+/// `path`, `id` — are demoted because *mutation is what breaks the
+/// entry-kind invariant*: assignment is the one route that can turn a
+/// value the builder accepted into one it would refuse. The purely
+/// descriptive nine (`modified`, `created`, `accessed`, `crc32`,
+/// `permissions`, `is_encrypted`, `comment`, `attributes`, `raw_path`)
+/// carry no cross-field invariant and move for uniformity.
+///
+/// They are `pub(crate)`, not private. The invariant is about what a
+/// *caller* can assemble; inside the crate the backends must fill an
+/// entry field by field from an archive's own metadata, which is the
+/// listing path and is covered by the suite. Making them private too
+/// would force every internal write through a consuming setter and buy no
+/// guarantee a caller can observe. `scripts/encapsulation-probe.sh`
+/// compiles an external crate against this one to prove the caller-facing
+/// half is real, because no target inside this package can tell
+/// `pub(crate)` from `pub`.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ArchiveEntry {
     /// Full path within archive (UTF-8, forward slashes)
-    pub path: String,
+    pub(crate) path: String,
 
     /// File size in bytes (uncompressed), None for directories
-    pub size: Option<u64>,
+    pub(crate) size: Option<u64>,
 
     /// Compressed size in bytes, None for uncompressed formats or directories
-    pub compressed_size: Option<u64>,
+    pub(crate) compressed_size: Option<u64>,
 
     /// Last modification time (UTC)
-    pub modified: Option<SystemTime>,
+    pub(crate) modified: Option<SystemTime>,
 
     /// CRC32 checksum, None if not available
-    pub crc32: Option<u32>,
+    pub(crate) crc32: Option<u32>,
 
     /// Entry type
-    pub entry_type: EntryType,
+    pub(crate) entry_type: EntryType,
 
     /// Unix permission bits (`mode & 0o7777`) when known.
     ///
@@ -192,23 +210,23 @@ pub struct ArchiveEntry {
     /// information (raw gzip / bzip2 / xz / zst / lz4 / lzma streams,
     /// RAR archives stored on a Windows host that recorded no Unix
     /// mode, ZIP archives lacking the Unix-attribute extra field).
-    pub permissions: Option<u32>,
+    pub(crate) permissions: Option<u32>,
 
     // Phase 1: Enhanced metadata fields
     /// Creation time (UTC)
-    pub created: Option<SystemTime>,
+    pub(crate) created: Option<SystemTime>,
 
     /// Last access time (UTC)
-    pub accessed: Option<SystemTime>,
+    pub(crate) accessed: Option<SystemTime>,
 
     /// Whether entry is encrypted/password-protected
-    pub is_encrypted: bool,
+    pub(crate) is_encrypted: bool,
 
     /// Entry comment (if format supports)
-    pub comment: Option<String>,
+    pub(crate) comment: Option<String>,
 
     /// Platform-specific file attributes
-    pub attributes: Option<FileAttributes>,
+    pub(crate) attributes: Option<FileAttributes>,
 
     /// Raw archive entry name as bytes (R0070-0025).
     ///
@@ -223,7 +241,7 @@ pub struct ArchiveEntry {
     /// `path` is byte-for-byte exact) or the backend doesn't surface
     /// raw names. Callers that need to extract such entries by exact
     /// name must compare against this byte slice rather than `path`.
-    pub raw_path: Option<Vec<u8>>,
+    pub(crate) raw_path: Option<Vec<u8>>,
 
     /// Symlink/hardlink target (R0070-0060).
     ///
@@ -243,14 +261,14 @@ pub struct ArchiveEntry {
     ///   `docs/CAPABILITY_MATRIX.md`.
     ///
     /// Always `None` for `EntryType::File` and `EntryType::Directory`.
-    pub link_target: Option<String>,
+    pub(crate) link_target: Option<String>,
 
     /// Sequential index/ID within archive (0-based)
     ///
     /// This ID is consistent across all archive formats and represents
     /// the position of this entry in the archive's file list.
     /// Use this ID with `extract_by_ids()` for efficient batch extraction.
-    pub id: usize,
+    pub(crate) id: usize,
 }
 
 /// Builder for [`ArchiveEntry`] (R0075-0078).

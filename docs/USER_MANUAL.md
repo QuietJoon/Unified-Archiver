@@ -186,9 +186,9 @@ fn main() -> Result<(), ArchiveError> {
     for entry in archive.list_files()? {
         println!(
             "  {} (size: {}, crc32: {:08X?})",
-            entry.path,
-            entry.size.unwrap_or(0),
-            entry.crc32
+            entry.path(),
+            entry.size().unwrap_or(0),
+            entry.crc32()
         );
     }
 
@@ -207,7 +207,7 @@ let archive = Archive::open("backup.7z")?;
 let entries = archive.list_files()?;
 
 for entry in entries {
-    println!("{} {:?}", entry.path, entry.entry_type);
+    println!("{} {:?}", entry.path(), entry.entry_type());
 }
 ```
 

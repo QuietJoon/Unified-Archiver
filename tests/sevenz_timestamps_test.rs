@@ -49,17 +49,17 @@ fn creation_and_access_times_are_reported_when_present() {
     };
 
     assert_eq!(
-        entry.modified.map(secs),
+        entry.modified().map(secs),
         Some(1_000_000_000),
         "modification time"
     );
     assert_eq!(
-        entry.created.map(secs),
+        entry.created().map(secs),
         Some(631_152_000),
         "creation time must be reported, and must not be the mtime"
     );
     assert_eq!(
-        entry.accessed.map(secs),
+        entry.accessed().map(secs),
         Some(1_592_179_200),
         "access time must be reported, and must not be the mtime"
     );
@@ -90,8 +90,8 @@ fn absent_timestamps_stay_none() {
     let archive = Archive::open(&path).expect("open");
     let entries = archive.list_files().expect("list");
     let entry = entries.first().expect("one entry");
-    assert_eq!(entry.created, None, "no creation date was recorded");
-    assert_eq!(entry.accessed, None, "no access date was recorded");
+    assert_eq!(entry.created(), None, "no creation date was recorded");
+    assert_eq!(entry.accessed(), None, "no access date was recorded");
 }
 
 /// R0002-0063: a timestamp beyond 2554 must survive the conversion.
@@ -140,7 +140,7 @@ fn a_far_future_timestamp_is_representable() {
     let modified = entries
         .first()
         .expect("one entry")
-        .modified
+        .modified()
         .expect("a year-3000 timestamp is representable and must not be dropped");
     assert_eq!(
         modified
@@ -176,7 +176,7 @@ fn a_pre_epoch_timestamp_still_works() {
     let modified = entries
         .first()
         .expect("one entry")
-        .modified
+        .modified()
         .expect("a pre-epoch instant is valid and must be reported (R0001-0059)");
     assert!(
         modified < std::time::UNIX_EPOCH,

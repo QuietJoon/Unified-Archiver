@@ -160,7 +160,7 @@ fn test_add_file_from_path_as() {
     let reader = Archive::open(&archive_path).unwrap();
     let entries = reader.list_files().unwrap();
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "custom/path/file.txt");
+    assert_eq!(entries[0].path(), "custom/path/file.txt");
 }
 
 #[cfg(feature = "create")]
@@ -181,7 +181,7 @@ fn test_add_directory() {
     let reader = Archive::open(&archive_path).unwrap();
     let entries = reader.list_files().unwrap();
     assert!(entries.len() >= 2);
-    assert!(entries.iter().any(|e| e.path.starts_with("folder1")));
+    assert!(entries.iter().any(|e| e.path().starts_with("folder1")));
 }
 
 #[cfg(feature = "create")]
@@ -206,7 +206,7 @@ fn test_add_directory_recursive() {
     assert!(entries.len() >= 3, "Expected at least 3 file entries");
     // ZIP recursive add now preserves the source directory name
     // (`src_dir/...`) to match the libarchive backend and standard tools.
-    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    let paths: Vec<&str> = entries.iter().map(|e| e.path()).collect();
     assert!(
         paths.contains(&"src_dir/file1.txt"),
         "expected 'src_dir/file1.txt' under root-preserving recursive add, got: {:?}",
@@ -264,7 +264,7 @@ fn test_compression_levels() {
         let archive_path = temp.path().join("test.zip");
 
         let mut opts = CompressionOptions::for_writable(WritableFormat::ZIP);
-        opts.level = level;
+        opts = opts.with_level(level);
 
         let mut creator = Archive::create(&archive_path, opts).unwrap();
         creator
@@ -358,7 +358,7 @@ fn test_create_tar_zst_compression_levels() {
         let archive_path = temp.path().join("levels.tar.zst");
 
         let mut opts = CompressionOptions::for_writable(WritableFormat::TAR_ZST);
-        opts.level = level;
+        opts = opts.with_level(level);
 
         let mut creator = Archive::create(&archive_path, opts).unwrap();
         creator

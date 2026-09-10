@@ -22,7 +22,7 @@ fn listing(path: &std::path::Path) -> Vec<String> {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect()
 }
 
@@ -32,8 +32,8 @@ fn directories(path: &std::path::Path) -> Vec<String> {
         .list_files()
         .expect("list")
         .iter()
-        .filter(|e| e.entry_type == EntryType::Directory)
-        .map(|e| e.path.clone())
+        .filter(|e| e.entry_type() == EntryType::Directory)
+        .map(|e| e.path().to_string())
         .collect()
 }
 
@@ -193,12 +193,12 @@ fn a_recursive_add_that_fails_mid_write_poisons_the_handle() {
 
     let doomed = source.join("z.txt");
     let mut options = zip_options();
-    options.progress = Some(Box::new(
+    options = options.with_boxed_progress(Some(Box::new(
         move |_processed: u64, _total: Option<u64>| -> std::ops::ControlFlow<()> {
             let _ = std::fs::remove_file(&doomed);
             std::ops::ControlFlow::Continue(())
         },
-    ));
+    )));
 
     let path = temp.path().join("partial.zip");
     let mut archive = Archive::create(&path, options).expect("create");

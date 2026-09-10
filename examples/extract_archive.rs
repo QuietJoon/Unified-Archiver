@@ -76,7 +76,7 @@ fn main() {
         std::process::exit(1);
     });
 
-    for warning in &result.warnings {
+    for warning in result.warnings() {
         eprintln!("\nwarning: {warning}");
     }
 

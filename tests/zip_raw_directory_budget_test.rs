@@ -90,9 +90,8 @@ fn colliding_name_zip(dir: &std::path::Path, count: usize, name: &[u8]) -> std::
 }
 
 fn limited_to(dest: &std::path::Path, entries: u64) -> ExtractionOptions {
-    let mut options = ExtractionOptions::new(dest);
-    options.limits = ExtractionLimits::builder().max_entry_count(entries).build();
-    options
+    ExtractionOptions::new(dest)
+        .with_limits(ExtractionLimits::builder().max_entry_count(entries).build())
 }
 
 /// The premise: many raw records, one addressable entry.

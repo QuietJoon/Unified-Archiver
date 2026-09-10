@@ -79,7 +79,7 @@ context7 caveat at the end), plus the in-repo wrappers `src/ffi/piz_wrapper.rs` 
 | **0x5455 extended-timestamp READ** | **Only** via a second `zip`-crate pass over the same mmap bytes (`read_zip_extended_timestamps`) | **Native** — `ExtendedTimestamp::try_from_reader`, `extra_data_fields()` |
 | 0x5455 **WRITE** | N/A (read-only) | Yes (used by `zip_writer.rs` for atime/ctime round-trip, OI-0065-002) |
 | **Duplicate-name** handling | **Keeps every central-directory record**; facade gate rejects the collision | **Dedupes upstream (last-record-wins)** — rejection *cannot* trigger (R0079-0026) |
-| CRC32 from metadata | Yes (`entry.crc32`) | Yes (`ZipFile::crc32()`); AE-2 CRC=0 exempted (`crc32_check_exempt`) |
+| CRC32 from metadata | Yes (`entry.crc32()`) | Yes (`ZipFile::crc32()`); AE-2 CRC=0 exempted (`crc32_check_exempt`) |
 | **Streaming vs whole-file** | **Whole-file mmap** (or full in-memory `&[u8]`), per-entry decompress | **Read+Seek streaming** from `File` (or any `Cursor`) |
 | **Memory model / peak RSS** | mmap is lazy-paged by the OS; RSS ≈ touched pages + largest decompressed entry (map itself is not committed RAM) | streaming buffers; RSS ≈ inflate window + entry buffer; **no whole-file map** |
 | **Whole-archive vs per-entry** | one shared mmap, per-entry readers are `Send` (parallel-capable) | `by_index*` take `&mut self` → one handle is **serial**; parallel needs N handles/reopens |

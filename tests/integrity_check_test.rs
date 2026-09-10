@@ -16,12 +16,12 @@ fn test_integrity_check_valid_zip() {
 
     // All files should pass validation
     assert!(
-        report.failed.is_empty(),
+        report.failed().is_empty(),
         "Expected no failed files, got: {:?}",
-        report.failed
+        report.failed()
     );
-    assert!(report.validated > 0, "Should have validated some files");
-    println!("✓ ZIP: {} files validated successfully", report.validated);
+    assert!(report.validated() > 0, "Should have validated some files");
+    println!("✓ ZIP: {} files validated successfully", report.validated());
 }
 
 #[cfg(feature = "integrity")]
@@ -37,12 +37,12 @@ fn test_integrity_check_valid_rar() {
 
     // All files should pass validation
     assert!(
-        report.failed.is_empty(),
+        report.failed().is_empty(),
         "Expected no failed files, got: {:?}",
-        report.failed
+        report.failed()
     );
-    assert!(report.validated > 0, "Should have validated some files");
-    println!("✓ RAR: {} files validated successfully", report.validated);
+    assert!(report.validated() > 0, "Should have validated some files");
+    println!("✓ RAR: {} files validated successfully", report.validated());
 }
 
 #[cfg(feature = "integrity")]
@@ -58,12 +58,15 @@ fn test_integrity_check_valid_rar5() {
 
     // All files should pass validation
     assert!(
-        report.failed.is_empty(),
+        report.failed().is_empty(),
         "Expected no failed files, got: {:?}",
-        report.failed
+        report.failed()
     );
-    assert!(report.validated > 0, "Should have validated some files");
-    println!("✓ RAR5: {} files validated successfully", report.validated);
+    assert!(report.validated() > 0, "Should have validated some files");
+    println!(
+        "✓ RAR5: {} files validated successfully",
+        report.validated()
+    );
 }
 
 #[cfg(feature = "integrity")]
@@ -78,12 +81,12 @@ fn test_integrity_check_valid_7z() {
 
     // All files should pass validation
     assert!(
-        report.failed.is_empty(),
+        report.failed().is_empty(),
         "Expected no failed files, got: {:?}",
-        report.failed
+        report.failed()
     );
-    assert!(report.validated > 0, "Should have validated some files");
-    println!("✓ 7z: {} files validated successfully", report.validated);
+    assert!(report.validated() > 0, "Should have validated some files");
+    println!("✓ 7z: {} files validated successfully", report.validated());
 }
 
 #[cfg(feature = "integrity")]
@@ -97,17 +100,17 @@ fn test_integrity_check_validation_report_structure() {
         .expect("Failed to validate integrity");
 
     // Verify report structure
-    assert!(report.total_entries > 0, "Should have total entries");
+    assert!(report.total_entries() > 0, "Should have total entries");
     assert_eq!(
-        report.validated + report.failed.len(),
-        report.total_entries - count_directories(&archive),
+        report.validated() + report.failed().len(),
+        report.total_entries() - count_directories(&archive),
         "Validated + failed should equal file count (excluding dirs)"
     );
 
     println!("Validation report:");
-    println!("  Total entries: {}", report.total_entries);
-    println!("  Files validated: {}", report.validated);
-    println!("  Files failed: {}", report.failed.len());
+    println!("  Total entries: {}", report.total_entries());
+    println!("  Files validated: {}", report.validated());
+    println!("  Files failed: {}", report.failed().len());
 }
 
 #[cfg(feature = "integrity")]
@@ -144,18 +147,22 @@ fn test_integrity_check_across_formats() {
                 .unwrap_or_else(|_| panic!("Failed to validate {} archive", format));
 
             assert!(
-                report.failed.is_empty(),
+                report.failed().is_empty(),
                 "{} format: validation failed for files: {:?}",
                 format,
-                report.failed
+                report.failed()
             );
             assert!(
-                report.validated > 0,
+                report.validated() > 0,
                 "{} format: should have validated some files",
                 format
             );
 
-            println!("✓ {} format: {} files validated", format, report.validated);
+            println!(
+                "✓ {} format: {} files validated",
+                format,
+                report.validated()
+            );
         }
     }
 }
@@ -187,20 +194,23 @@ fn test_integrity_check_directories_are_not_validated_files() {
 
     // Validated files should match actual file count
     assert_eq!(
-        report.validated + report.failed.len(),
+        report.validated() + report.failed().len(),
         file_count,
         "Validated + failed should equal file count (excluding directories)"
     );
 
     println!("Archive validation handles directories correctly:");
-    println!("  Total entries (including dirs): {}", report.total_entries);
-    println!("  Files validated: {}", report.validated);
+    println!(
+        "  Total entries (including dirs): {}",
+        report.total_entries()
+    );
+    println!("  Files validated: {}", report.validated());
     println!(
         "  Directories (not validated): {}",
-        report.total_entries - file_count
+        report.total_entries() - file_count
     );
     assert!(
-        report.total_entries > file_count,
+        report.total_entries() > file_count,
         "this fixture must actually contain directories, or it is not exercising \
          the exclusion rule it is named for"
     );
@@ -235,10 +245,10 @@ fn test_integrity_check_genuinely_empty_archive() {
     let report = archive
         .validate_integrity()
         .expect("validating an empty archive must succeed, not error");
-    assert_eq!(report.total_entries, 0, "no entries");
-    assert_eq!(report.total_files, 0, "no files");
-    assert_eq!(report.validated, 0, "nothing to validate");
-    assert!(report.failed.is_empty(), "nothing can have failed");
+    assert_eq!(report.total_entries(), 0, "no entries");
+    assert_eq!(report.total_files(), 0, "no files");
+    assert_eq!(report.validated(), 0, "nothing to validate");
+    assert!(report.failed().is_empty(), "nothing can have failed");
 }
 
 #[cfg(feature = "integrity")]
@@ -270,8 +280,8 @@ fn test_integrity_check_encrypted_archive() {
                 Ok(report) => panic!(
                     "expected a password error validating an encrypted archive without a \
                      password, got a report ({} failed of {} entries)",
-                    report.failed.len(),
-                    report.total_entries
+                    report.failed().len(),
+                    report.total_entries()
                 ),
             }
         }

@@ -73,8 +73,8 @@ fn raw_path_carries_the_exact_stored_bytes() {
     );
 
     // The premise of the whole issue: two distinct entries, one string.
-    assert_eq!(entries[1].path, LOSSY);
-    assert_eq!(entries[2].path, entries[1].path);
+    assert_eq!(entries[1].path(), LOSSY);
+    assert_eq!(entries[2].path(), entries[1].path());
 
     common::cleanup(&tmp);
 }
@@ -119,7 +119,7 @@ fn a_unique_non_utf8_name_still_round_trips_by_name() {
     assert_eq!(entry.raw_path(), Some(&b"only\xFF.txt"[..]));
 
     let bytes = archive
-        .extract_to_memory(&entry.path)
+        .extract_to_memory(entry.path())
         .expect("one entry bears this lossy name, so it is unambiguous");
     assert_eq!(bytes, b"CCCC");
 
@@ -145,7 +145,7 @@ fn extract_by_ids_reaches_the_entry_the_name_cannot_address() {
 
     let dest = tmp.join("out");
     archive
-        .extract_by_ids(&[wanted.id], ExtractionOptions::new(&dest))
+        .extract_by_ids(&[wanted.id()], ExtractionOptions::new(&dest))
         .expect("extract the id-selected entry");
 
     let written: Vec<_> = std::fs::read_dir(&dest)
@@ -181,7 +181,7 @@ fn the_destination_name_is_still_lossy_which_this_ruling_does_not_close() {
 
     let dest = tmp.join("out");
     archive
-        .extract_by_ids(&[wanted.id], ExtractionOptions::new(&dest))
+        .extract_by_ids(&[wanted.id()], ExtractionOptions::new(&dest))
         .expect("extract");
 
     let name = std::fs::read_dir(&dest)
@@ -223,7 +223,7 @@ fn an_ascii_named_raw_gz_still_reports_no_raw_path() {
 
     let archive = Archive::open(&path).expect("open");
     let entries = archive.list_files().expect("list");
-    assert_eq!(entries[0].path, "plain");
+    assert_eq!(entries[0].path(), "plain");
     assert_eq!(
         entries[0].raw_path(),
         None,

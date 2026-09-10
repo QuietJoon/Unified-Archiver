@@ -26,12 +26,12 @@ fn a_large_buffered_entry_reports_progress_more_than_once() {
     let ticks = Arc::new(Mutex::new(0usize));
     let counter = Arc::clone(&ticks);
     let mut options = CompressionOptions::try_new(ArchiveFormat::Tar).expect("TAR is creatable");
-    options.progress = Some(Box::new(
+    options = options.with_boxed_progress(Some(Box::new(
         move |_done: u64, _total: Option<u64>| -> std::ops::ControlFlow<()> {
             *counter.lock().unwrap() += 1;
             std::ops::ControlFlow::Continue(())
         },
-    ));
+    )));
 
     let mut archive = Archive::create(&path, options).expect("create");
     // Comfortably more than one 64 KiB chunk.
@@ -65,12 +65,12 @@ fn an_empty_buffered_entry_still_reports_progress() {
     let ticks = Arc::new(Mutex::new(0usize));
     let counter = Arc::clone(&ticks);
     let mut options = CompressionOptions::try_new(ArchiveFormat::Tar).expect("TAR is creatable");
-    options.progress = Some(Box::new(
+    options = options.with_boxed_progress(Some(Box::new(
         move |_done: u64, _total: Option<u64>| -> std::ops::ControlFlow<()> {
             *counter.lock().unwrap() += 1;
             std::ops::ControlFlow::Continue(())
         },
-    ));
+    )));
 
     let mut archive = Archive::create(&path, options).expect("create");
     archive

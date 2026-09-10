@@ -207,7 +207,7 @@ fn bench_entry_lookup(c: &mut Criterion) {
             |b, archive| {
                 b.iter(|| {
                     let entries = archive.list_files().unwrap();
-                    let entry = entries.iter().find(|e| e.path == black_box(search_path));
+                    let entry = entries.iter().find(|e| e.path() == black_box(search_path));
                     black_box(entry);
                 });
             },

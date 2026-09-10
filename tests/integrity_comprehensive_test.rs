@@ -29,15 +29,16 @@ fn test_detect_crc_corruption_zip() {
     let report = arc_validate(&archive);
 
     assert_eq!(
-        report.failed,
+        report.failed(),
         vec!["corrupt_test.txt".to_string()],
         "the CRC-corrupted member must be named in the failed list"
     );
     assert_eq!(
-        report.validated, 0,
+        report.validated(),
+        0,
         "the archive holds one member and it is damaged, so nothing validates"
     );
-    assert_eq!(report.total_files, 1);
+    assert_eq!(report.total_files(), 1);
 }
 
 /// Validate and require the walk to complete.
@@ -63,7 +64,7 @@ fn test_detect_truncated_archive_zip() {
             // If it opens, validation should fail
             let validation = arc.validate_integrity();
             assert!(
-                validation.is_err() || !validation.unwrap().failed.is_empty(),
+                validation.is_err() || !validation.unwrap().failed().is_empty(),
                 "Truncated archive should fail validation"
             );
             println!("✓ Truncated archive detected during validation");
@@ -88,15 +89,15 @@ fn test_valid_archive_baseline_zip() {
         .expect("Valid ZIP validation should succeed");
 
     assert_eq!(
-        report.failed.len(),
+        report.failed().len(),
         0,
         "Valid ZIP should have zero failed files"
     );
     assert!(
-        report.validated > 0,
+        report.validated() > 0,
         "Valid ZIP should have validated files"
     );
-    println!("✓ Baseline validation: {} files passed", report.validated);
+    println!("✓ Baseline validation: {} files passed", report.validated());
 }
 
 // ============================================================================
@@ -150,12 +151,12 @@ fn test_corruption_detection_consistency_across_formats() {
             .unwrap_or_else(|e| panic!("{format}: valid fixture must validate cleanly: {e}"));
 
         assert_eq!(
-            report.failed.len(),
+            report.failed().len(),
             0,
             "{format}: valid archive should not fail validation"
         );
         assert!(
-            report.validated > 0,
+            report.validated() > 0,
             "{format}: should validate at least one file"
         );
         validated_formats.push(format);
@@ -207,8 +208,8 @@ fn test_validation_empty_file_in_archive() {
 
     // CRC32 of nothing is 0x00000000, which is a valid checksum (AD-0012), so
     // an empty member must VALIDATE rather than be treated as unverifiable.
-    assert_eq!(report.validated, 1, "the empty member must validate");
-    assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
+    assert_eq!(report.validated(), 1, "the empty member must validate");
+    assert!(report.failed().is_empty(), "failed: {:?}", report.failed());
 
     // Cleanup
     fs::remove_dir_all(&temp_dir).ok();
@@ -238,8 +239,8 @@ fn test_validation_large_file() {
 
     let archive = Archive::open(&zip_path).expect("the built fixture must open");
     let report = arc_validate(&archive);
-    assert_eq!(report.validated, 1, "the 2 MB member must validate");
-    assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
+    assert_eq!(report.validated(), 1, "the 2 MB member must validate");
+    assert!(report.failed().is_empty(), "failed: {:?}", report.failed());
 }
 
 #[cfg(feature = "integrity")]
@@ -273,9 +274,9 @@ fn test_validation_special_characters_in_filename() {
 
     let archive = Archive::open(&zip_path).expect("the built fixture must open");
     let report = arc_validate(&archive);
-    assert_eq!(report.failed.len(), 0, "failed: {:?}", report.failed);
+    assert_eq!(report.failed().len(), 0, "failed: {:?}", report.failed());
     assert_eq!(
-        report.validated,
+        report.validated(),
         special_names.len(),
         "every specially-named member must validate"
     );
@@ -303,7 +304,7 @@ fn test_concurrent_validation_same_archive() {
                 let report = archive
                     .validate_integrity()
                     .unwrap_or_else(|_| panic!("Thread {} validation should succeed", i));
-                (i, report.validated, report.failed.len())
+                (i, report.validated(), report.failed().len())
             })
         })
         .collect();
@@ -361,7 +362,7 @@ fn test_concurrent_validation_different_archives() {
                 if let Ok(archive) = Archive::open(&path_owned) {
                     archive
                         .validate_integrity()
-                        .map(|r| (path_owned.clone(), r.validated, r.failed.len()))
+                        .map(|r| (path_owned.clone(), r.validated(), r.failed().len()))
                         .ok()
                 } else {
                     None
@@ -469,8 +470,8 @@ fn test_validation_encrypted_without_password() {
         Ok(report) => panic!(
             "validation must not succeed without the password (got {} validated, \
              {} failed)",
-            report.validated,
-            report.failed.len()
+            report.validated(),
+            report.failed().len()
         ),
     }
 }
@@ -497,13 +498,13 @@ fn test_validation_many_files() {
         .expect("Batch validation should succeed");
 
     assert_eq!(
-        report.failed.len(),
+        report.failed().len(),
         0,
         "All files in batch archive should validate"
     );
     println!(
         "✓ Stress test: {} files validated successfully",
-        report.validated
+        report.validated()
     );
 }
 
@@ -519,7 +520,7 @@ fn test_validation_repeated_calls() {
         let report = archive
             .validate_integrity()
             .unwrap_or_else(|_| panic!("Validation {} should succeed", i));
-        results.push((report.validated, report.failed.len()));
+        results.push((report.validated(), report.failed().len()));
     }
 
     // All calls should return identical results
@@ -557,17 +558,17 @@ fn test_validation_report_counts_accuracy() {
 
     // Verified mathematical relationships
     assert_eq!(
-        report.total_entries,
+        report.total_entries(),
         entries.len(),
         "Total entries should match list"
     );
     assert_eq!(
-        report.total_entries,
+        report.total_entries(),
         file_count + dir_count,
         "Total should equal files + directories"
     );
     assert_eq!(
-        report.validated + report.failed.len(),
+        report.validated() + report.failed().len(),
         file_count,
         "Validated + failed should equal file count (dirs excluded)"
     );
@@ -575,12 +576,14 @@ fn test_validation_report_counts_accuracy() {
     println!("✓ Validation report accuracy:");
     println!(
         "  Total: {}, Files: {}, Dirs: {}",
-        report.total_entries, file_count, dir_count
+        report.total_entries(),
+        file_count,
+        dir_count
     );
     println!(
         "  Validated: {}, Failed: {}",
-        report.validated,
-        report.failed.len()
+        report.validated(),
+        report.failed().len()
     );
 }
 
@@ -600,7 +603,7 @@ fn test_validation_failed_list_contains_paths() {
     let report = arc_validate(&archive);
 
     assert_eq!(
-        report.failed,
+        report.failed(),
         vec!["corrupt_test.txt".to_string()],
         "the failed list must name the damaged member exactly"
     );

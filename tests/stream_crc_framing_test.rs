@@ -47,7 +47,7 @@ fn overlapping_lengths_report_an_error_not_a_checksum() {
             Ok(checksum) => panic!(
                 "{len} bytes produced a checksum {:?} read from bytes that are \
                  part of the header",
-                checksum.crc32
+                checksum.crc32_raw()
             ),
             Err(e) => {
                 let shown = format!("{e}");
@@ -72,8 +72,8 @@ fn a_well_formed_gzip_still_reports_its_stored_checksum() {
     std::fs::write(&path, anonymous_gzip(payload)).expect("write gzip");
 
     let checksum = extract_gzip_stream_crc(&path).expect("a valid gzip must be read");
-    assert_eq!(checksum.crc32, Some(crc32fast::hash(payload)));
-    assert_eq!(checksum.uncompressed_size, Some(payload.len() as u64));
+    assert_eq!(checksum.crc32_raw(), Some(crc32fast::hash(payload)));
+    assert_eq!(checksum.uncompressed_size(), Some(payload.len() as u64));
 }
 
 /// R0002-0038: with two bzip2 streams concatenated, the LAST stream's checksum
@@ -117,7 +117,8 @@ fn concatenated_bzip2_reports_the_last_streams_checksum() {
     let concatenated =
         extract_bzip2_stream_crc(&doubled).expect("a concatenation must still be read");
     assert_eq!(
-        concatenated.crc32, lone.crc32,
+        concatenated.crc32_raw(),
+        lone.crc32_raw(),
         "two copies of one stream must report that stream's checksum"
     );
 }

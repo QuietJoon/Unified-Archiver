@@ -24,15 +24,18 @@ use std::path::{Path, PathBuf};
 /// Callers that need to hand these options to multiple operations should
 /// build a fresh value or call `CompressionOptions::strip_progress` explicitly.
 ///
-/// **Construction (OI-0076-005).** The struct is `#[non_exhaustive]`, so a
-/// struct literal — including one ending in `..Default::default()` — no
-/// longer compiles outside this crate. That buys the freedom to add a
-/// modification knob without a major bump; it enforces no invariant, since
-/// the fields stay `pub` and remain readable and assignable. Build with
-/// [`ModificationOptions::new`] (or [`Default::default`], which is the same
-/// value) and then [`with_backup`](Self::with_backup) /
-/// [`without_metadata_preservation`](Self::without_metadata_preservation),
-/// or assign the field you need on the result.
+/// **Construction (OI-0076-005).** The struct is `#[non_exhaustive]` and its
+/// fields are non-`pub` as of 0.5.0, so neither a struct literal — including
+/// one ending in `..Default::default()` — nor field assignment compiles
+/// outside this crate. Build with [`ModificationOptions::new`] (or
+/// [`Default::default`], which is the same value) and then
+/// [`with_backup`](Self::with_backup),
+/// [`without_metadata_preservation`](Self::without_metadata_preservation) and
+/// [`with_compression`](Self::with_compression); read through
+/// [`preserve_metadata`](Self::preserve_metadata),
+/// [`create_backup`](Self::create_backup),
+/// [`backup_suffix`](Self::backup_suffix) and
+/// [`compression_ref`](Self::compression_ref).
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct ModificationOptions {
@@ -50,13 +53,13 @@ pub struct ModificationOptions {
     /// regardless of this flag (R0071-0021); directory-metadata
     /// preservation needs metadata-aware directory-add helpers in
     /// both writers and is still tracked separately.
-    pub preserve_metadata: bool,
+    pub(crate) preserve_metadata: bool,
 
     /// Whether to create a backup of the original archive
-    pub create_backup: bool,
+    pub(crate) create_backup: bool,
 
     /// Suffix for backup files
-    pub backup_suffix: String,
+    pub(crate) backup_suffix: String,
 
     /// Compression settings for the recreated archive.
     /// When `None`, uses format defaults (`CompressionLevel::Normal`, no password).
@@ -69,7 +72,7 @@ pub struct ModificationOptions {
     /// format rather than silently substituting either side, so a stray
     /// `CompressionOptions::for_writable(WritableFormat::TAR)` cannot replace a ZIP
     /// container by accident (R0071-0002).
-    pub compression: Option<crate::options::CompressionOptions>,
+    pub(crate) compression: Option<crate::options::CompressionOptions>,
 }
 
 impl ModificationOptions {
@@ -1251,7 +1254,7 @@ impl Archive {
     ///
     /// `remove_entry_by_id` exists so a caller can delete ONE of two records that
     /// share a path — the repair an archive with duplicates needs. But the replay
-    /// then re-read every survivor with `extract_to_stream(&entry.path)`, and the
+    /// then re-read every survivor with `extract_to_stream(&entry.path())`, and the
     /// by-name single-entry gate refuses a duplicate path outright. So the API
     /// could queue the removal and then fail to perform it: the exact archive it
     /// advertises repairing was the one it could not rewrite. A 7z source shows

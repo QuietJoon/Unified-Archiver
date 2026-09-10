@@ -45,10 +45,10 @@ fn test_unified_api_list_files_rar4() {
     assert_eq!(entries.len(), 1);
 
     let entry = &entries[0];
-    assert_eq!(entry.path, "test_file.txt");
-    assert_eq!(entry.entry_type, EntryType::File);
-    assert_eq!(entry.size, Some(18));
-    assert_eq!(entry.crc32, Some(0x054607BC));
+    assert_eq!(entry.path(), "test_file.txt");
+    assert_eq!(entry.entry_type(), EntryType::File);
+    assert_eq!(entry.size(), Some(18));
+    assert_eq!(entry.crc32(), Some(0x054607BC));
 }
 
 #[cfg(feature = "rar-support")]
@@ -63,10 +63,10 @@ fn test_unified_api_list_files_rar5() {
     assert_eq!(entries.len(), 1);
 
     let entry = &entries[0];
-    assert_eq!(entry.path, "test_file.txt");
-    assert_eq!(entry.entry_type, EntryType::File);
-    assert_eq!(entry.size, Some(18));
-    assert_eq!(entry.crc32, Some(0x054607BC));
+    assert_eq!(entry.path(), "test_file.txt");
+    assert_eq!(entry.entry_type(), EntryType::File);
+    assert_eq!(entry.size(), Some(18));
+    assert_eq!(entry.crc32(), Some(0x054607BC));
 }
 
 #[cfg(feature = "rar-support")]

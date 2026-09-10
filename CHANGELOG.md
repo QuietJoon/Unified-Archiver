@@ -400,6 +400,42 @@ reinterpreted as response files).
   place the numeric invariants are enforced, and it has had private fields and a builder since
   Innovation I1.
 
+- **The eight encapsulated structs' fields are non-`pub`.** `ArchiveEntry`, `FileAttributes`,
+  `ExtractionOptions`, `CompressionOptions`, `ModificationOptions`, `ValidationReport`,
+  `ResultWithWarnings<T>` and `StreamChecksum`. This is the half of OI-0076-005 that the
+  `#[non_exhaustive]` wave of 0.4/0.5 explicitly did *not* buy: the attribute stops a caller
+  *building* one of these with a struct literal, and stops nothing else — `opts.format = …` and
+  `entry.entry_type = …` kept compiling, so a value the crate validated at construction could still
+  be turned into one it rejects.
+
+  *Migration is mechanical and the compiler names every site.* Every field has an accessor of the
+  same name (`entry.path` → `entry.path()`), and every field that a caller can legitimately set has
+  a setter. Three accessors do not share their field's name, and each has a reason:
+  `ExtractionOptions::destination_ref` / `limits_ref` (a reference comes back),
+  `has_filter` / `has_progress` and `CompressionOptions::has_progress` (a boxed callback that is
+  deliberately not handed out), and `StreamChecksum::crc32_raw` / `crc64_raw` (the bare names
+  `crc32_value` / `crc64_value` were already taken by the accessors that gate on `check_type`).
+
+  *Types shift where a field held an owned value.* `entry.path` was a `String` and `entry.path()` is
+  a `&str`; `comment`, `link_target` and `attributes` likewise return borrows, and
+  `ValidationReport::failed` / `ResultWithWarnings::warnings` return slices. `.clone()` on those
+  becomes `.to_string()` / `.to_vec()`. `ResultWithWarnings` gains `into_value` and `into_parts` for
+  the cases that used to move the field out.
+
+  *The fields are `pub(crate)`, not private, and that is a decision rather than a shortcut.* What
+  OI-0076-005 is about is what a *caller* can assemble. Inside the crate the backends must fill a
+  listing entry field by field from an archive's own metadata; making the fields private would force
+  every internal write through a consuming setter and buy no guarantee anyone outside can observe.
+  What it does cost is that the crate's own tests cannot prove the demotion — no target inside this
+  package can tell `pub(crate)` from `pub`. `scripts/encapsulation-probe.sh` compiles a throwaway
+  external crate against this one and asserts each probe is rejected with `E0616` (and the struct
+  literal with `E0639`). It is deliberately not a cargo test target: it builds a second package and
+  a build that fails on purpose.
+
+  *Two exceptions, both recorded.* `RARHeaderDataEx` and `RAROpenArchiveDataEx` in `src/ffi/unrar.rs`
+  mirror a C ABI and stay open literals. `ExtractionLimits` was already there — private fields and a
+  validating builder since Innovation I1.
+
 - **`ArchiveEntryBuilder::build()` is fallible: it returns `Result<ArchiveEntry, ArchiveError>`**
   (OI-0001-005, ticgit `c1296744`). Every `.build()` call site takes a `?`, an `unwrap`, or an
   explicit match. The interim `build_checked()` is gone — it was the same method under a second

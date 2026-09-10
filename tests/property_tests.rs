@@ -145,7 +145,7 @@ fn assert_paths_unique(filename: &str) {
         .list_files()
         .unwrap_or_else(|e| panic!("{filename}: list_files: {e}"));
 
-    let mut paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    let mut paths: Vec<&str> = entries.iter().map(|e| e.path()).collect();
     let before = paths.len();
     paths.sort_unstable();
     paths.dedup();
@@ -163,7 +163,7 @@ fn assert_extraction_agrees(filename: &str) {
         .find_entry(member)
         .unwrap_or_else(|e| panic!("{filename}: find_entry: {e}"))
         .unwrap_or_else(|| panic!("{filename}: {member} is missing"));
-    let declared = entry.size;
+    let declared = entry.size();
 
     let memory = Archive::open(&path)
         .unwrap_or_else(|e| panic!("open {filename}: {e}"))
@@ -207,10 +207,10 @@ fn assert_find_entry_agrees(filename: &str) {
     let entries = archive
         .list_files()
         .unwrap_or_else(|e| panic!("{filename}: list_files: {e}"));
-    let via_filter = entries.iter().find(|e| e.path == wanted);
+    let via_filter = entries.iter().find(|e| e.path() == wanted);
 
     match (via_find, via_filter) {
-        (Some(a), Some(b)) => assert_eq!(&a.path, &b.path, "{filename}: different entries found"),
+        (Some(a), Some(b)) => assert_eq!(a.path(), b.path(), "{filename}: different entries found"),
         (None, None) => {}
         (found, filtered) => panic!(
             "{filename}: find_entry and filtering disagree on whether {wanted} exists \
@@ -235,8 +235,16 @@ fn assert_validation_is_stable(filename: &str) {
             .validate_integrity()
             .unwrap_or_else(|e| panic!("{filename}: validate_integrity: {e}"));
         assert_eq!(
-            (again.total_entries, again.validated, again.failed.len()),
-            (first.total_entries, first.validated, first.failed.len()),
+            (
+                again.total_entries(),
+                again.validated(),
+                again.failed().len()
+            ),
+            (
+                first.total_entries(),
+                first.validated(),
+                first.failed().len()
+            ),
             "{filename}: validation report differed on run {i}"
         );
     }
@@ -323,14 +331,14 @@ fn rar_file_entries_carry_crc32() {
 
     let files: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == EntryType::File)
+        .filter(|e| e.entry_type() == EntryType::File)
         .collect();
     assert!(!files.is_empty(), "test.rar must hold file entries");
     for entry in files {
         assert!(
-            entry.crc32.is_some(),
+            entry.crc32().is_some(),
             "file entry '{}' in test.rar should carry a CRC32",
-            entry.path
+            entry.path()
         );
     }
 }
@@ -507,7 +515,7 @@ proptest! {
             .find_entry("member.bin")
             .map_err(|e| TestCaseError::fail(format!("find_entry: {e}")))?
             .ok_or_else(|| TestCaseError::fail("member.bin missing"))?;
-        prop_assert_eq!(entry.size, Some(payload.len() as u64));
+        prop_assert_eq!(entry.size(), Some(payload.len() as u64));
 
         let got = archive
             .extract_to_memory("member.bin")

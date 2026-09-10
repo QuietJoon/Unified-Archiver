@@ -160,13 +160,13 @@ fn main() -> Result<(), ArchiveError> {
     let entries = archive.list_files()?;
 
     for entry in entries {
-        let size = entry.size.unwrap_or(0);
-        let crc = entry.crc32
+        let size = entry.size().unwrap_or(0);
+        let crc = entry.crc32()
             .map(|c| format!("{:08X}", c))
             .unwrap_or_else(|| "N/A".to_string());
 
         println!("  {} - {} bytes (CRC32: {})",
-            entry.path,
+            entry.path(),
             size,
             crc
         );
@@ -274,9 +274,9 @@ fn extract_images(archive_path: &str) -> Result<(), Box<dyn std::error::Error>> 
     // Extract only image files
     archive.extract_filtered(
         |entry| {
-            entry.path.ends_with(".jpg") ||
-            entry.path.ends_with(".png") ||
-            entry.path.ends_with(".gif")
+            entry.path().ends_with(".jpg") ||
+            entry.path().ends_with(".png") ||
+            entry.path().ends_with(".gif")
         },
         options
     )?;

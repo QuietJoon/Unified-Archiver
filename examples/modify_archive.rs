@@ -72,7 +72,7 @@ fn example_add_files(path: &Path) -> Result<()> {
     let entries = archive.list_files()?;
     println!("   ✓ Archive now has {} files (was 3)", entries.len());
     for entry in entries {
-        println!("     - {}", entry.path);
+        println!("     - {}", entry.path());
     }
     println!();
 
@@ -97,7 +97,7 @@ fn example_remove_files(path: &Path) -> Result<()> {
     let entries = archive.list_files()?;
     println!("   ✓ Archive now has {} files (removed 2)", entries.len());
     for entry in entries {
-        println!("     - {}", entry.path);
+        println!("     - {}", entry.path());
     }
     println!();
 

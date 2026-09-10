@@ -35,29 +35,31 @@ pub enum MultipartLayout {
 
 /// Report from archive integrity validation
 ///
-/// **Construction (OI-0076-005).** The struct is `#[non_exhaustive]`: it is
-/// an *output* type, produced only by `Archive::validate_integrity`, so no
-/// constructor is offered and none is owed. External code reads the fields —
-/// they stay `pub` — but cannot fabricate a report, which also means a new
-/// counter can be added here without a major bump.
+/// **Construction (OI-0076-005).** The struct is `#[non_exhaustive]` and its
+/// fields are non-`pub` as of 0.5.0: it is an *output* type, produced only by
+/// `Archive::validate_integrity`, so no constructor is offered and none is
+/// owed. Read through [`total_entries`](Self::total_entries),
+/// [`total_files`](Self::total_files), [`validated`](Self::validated),
+/// [`failed`](Self::failed) and [`is_clean`](Self::is_clean). A new counter
+/// can be added here without a major bump.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ValidationReport {
     /// Total number of entries inspected (including directories and skipped
     /// entries).
-    pub total_entries: usize,
+    pub(crate) total_entries: usize,
     /// Number of regular file entries considered for validation.
     ///
     /// `total_entries - total_files` equals the count of directories and
     /// other non-file entries skipped by the integrity walk, so
     /// `validated + failed.len() == total_files` even when the archive
     /// holds directory entries (R0070-0062).
-    pub total_files: usize,
+    pub(crate) total_files: usize,
     /// Number of regular file entries successfully validated. Always
     /// satisfies `validated + failed.len() == total_files`.
-    pub validated: usize,
+    pub(crate) validated: usize,
     /// Paths of regular file entries that failed validation.
-    pub failed: Vec<String>,
+    pub(crate) failed: Vec<String>,
 }
 
 impl ValidationReport {
@@ -340,11 +342,11 @@ impl Archive {
     /// let archive = Archive::open("data.rar")?;
     /// let report = archive.validate_integrity()?;
     ///
-    /// if report.failed.is_empty() {
-    ///     println!("✓ All {} files validated successfully", report.validated);
+    /// if report.failed().is_empty() {
+    ///     println!("✓ All {} files validated successfully", report.validated());
     /// } else {
-    ///     println!("✗ {} files failed validation:", report.failed.len());
-    ///     for path in &report.failed {
+    ///     println!("✗ {} files failed validation:", report.failed().len());
+    ///     for path in report.failed() {
     ///         println!("  - {}", path);
     ///     }
     /// }
@@ -751,7 +753,7 @@ impl Archive {
     /// # Algorithm
     ///
     /// 1. For each file entry, resolve a CRC32:
-    ///    - Use `entry.crc32` when the listing carries one (most ZIP, 7z
+    ///    - Use `entry.crc32()` when the listing carries one (most ZIP, 7z
     ///      and RAR5 entries).
     ///    - Otherwise — the TAR family and ISO always, plus AE-2 AES ZIP
     ///      entries and 7z entries lacking the optional kCRC digest —
@@ -1464,7 +1466,7 @@ pub(crate) fn sibling_scan_dir(path: &Path) -> &Path {
 /// that multiset (DCR-012).
 ///
 /// The size term is a [`SizedContentTotal`] rather than a `u64` because
-/// the accumulation is conditional on `entry.size` being declared: this
+/// the accumulation is conditional on `entry.size()` being declared: this
 /// is the one place that knows how many entries were skipped, so it is
 /// the one place that can report it (OI-0001-007).
 fn content_multiset_digest_and_size<F>(

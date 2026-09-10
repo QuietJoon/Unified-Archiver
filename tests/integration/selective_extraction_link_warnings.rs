@@ -62,8 +62,8 @@ fn extract_filtered_propagates_symlink_warning() {
         .extract_filtered(|_| true, common::default_extraction_options(&out_dir))
         .expect("extract_filtered");
 
-    assert_eq!(result.warnings.len(), 1, "exactly one link warning");
-    assert_symlink_warning(&result.warnings, "link.txt");
+    assert_eq!(result.warnings().len(), 1, "exactly one link warning");
+    assert_symlink_warning(result.warnings(), "link.txt");
     assert!(
         out_dir.join("regular.txt").is_file(),
         "regular file must be extracted alongside skipped symlink"
@@ -93,8 +93,8 @@ fn extract_files_propagates_symlink_warning() {
         )
         .expect("extract_files");
 
-    assert_eq!(result.warnings.len(), 1, "exactly one link warning");
-    assert_symlink_warning(&result.warnings, "link.txt");
+    assert_eq!(result.warnings().len(), 1, "exactly one link warning");
+    assert_symlink_warning(result.warnings(), "link.txt");
     assert!(
         out_dir.join("regular.txt").is_file(),
         "regular file must be extracted"
@@ -121,8 +121,8 @@ fn extract_files_all_links_returns_only_warnings() {
         .extract_files(&["link.txt"], common::default_extraction_options(&out_dir))
         .expect("extract_files with only a link");
 
-    assert_eq!(result.warnings.len(), 1, "exactly one link warning");
-    assert_symlink_warning(&result.warnings, "link.txt");
+    assert_eq!(result.warnings().len(), 1, "exactly one link warning");
+    assert_symlink_warning(result.warnings(), "link.txt");
     assert!(
         !out_dir.join("link.txt").exists(),
         "symlink entry must not be materialized"
@@ -142,26 +142,25 @@ fn extract_by_ids_propagates_symlink_warning() {
 
     let opened = Archive::open(&archive).expect("open tar");
     let entries = opened.list_files().expect("list");
-    let ids: Vec<usize> = entries.iter().map(|e| e.id).collect();
+    let ids: Vec<usize> = entries.iter().map(|e| e.id()).collect();
     let link_path = entries
         .iter()
         .find(|e| e.is_symlink())
         .expect("archive must contain a symlink entry")
-        .path
-        .clone();
+        .path();
 
     let result = opened
         .extract_by_ids(&ids, common::default_extraction_options(&out_dir))
         .expect("extract_by_ids");
 
-    assert_eq!(result.warnings.len(), 1, "exactly one link warning");
-    assert_symlink_warning(&result.warnings, &link_path);
+    assert_eq!(result.warnings().len(), 1, "exactly one link warning");
+    assert_symlink_warning(result.warnings(), link_path);
     assert!(
         out_dir.join("regular.txt").is_file(),
         "regular file must be extracted"
     );
     assert!(
-        !out_dir.join(&link_path).exists(),
+        !out_dir.join(link_path).exists(),
         "symlink entry must not be materialized"
     );
 
@@ -186,8 +185,7 @@ fn extract_files_propagates_hardlink_warning() {
         .iter()
         .find(|e| e.is_hardlink())
         .expect("archive must contain a hard-link entry")
-        .path
-        .clone();
+        .path();
 
     let result = opened
         .extract_files(
@@ -196,10 +194,10 @@ fn extract_files_propagates_hardlink_warning() {
         )
         .expect("extract_files");
 
-    assert_eq!(result.warnings.len(), 1, "exactly one link warning");
-    assert_hardlink_warning(&result.warnings, &hardlink_entry);
+    assert_eq!(result.warnings().len(), 1, "exactly one link warning");
+    assert_hardlink_warning(result.warnings(), hardlink_entry);
     assert!(
-        !out_dir.join(&hardlink_entry).exists(),
+        !out_dir.join(hardlink_entry).exists(),
         "hardlink entry must not be materialized"
     );
 

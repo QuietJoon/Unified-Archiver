@@ -189,7 +189,7 @@ fn listing_and_integrity_agree_on_an_archive_libarchive_warns_about() {
         1,
         "the recovered entry must still be listed: {entries:?}"
     );
-    assert_eq!(entries[0].path, "f.txt");
+    assert_eq!(entries[0].path(), "f.txt");
 
     archive
         .validate_integrity()
@@ -214,7 +214,7 @@ fn the_warning_text_reaches_the_caller_instead_of_being_discarded() {
         .expect("extraction must succeed on a header libarchive recovered from");
 
     let advisories: Vec<_> = outcome
-        .warnings
+        .warnings()
         .iter()
         .filter_map(|warning| match warning {
             ArchiveWarning::BackendAdvisory {
@@ -228,7 +228,7 @@ fn the_warning_text_reaches_the_caller_instead_of_being_discarded() {
         !advisories.is_empty(),
         "libarchive objected to this archive; extract_all must carry what it \
          said, not swallow it. warnings: {:?}",
-        outcome.warnings
+        outcome.warnings()
     );
     assert!(
         advisories

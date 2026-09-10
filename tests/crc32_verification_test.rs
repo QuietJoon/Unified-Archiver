@@ -106,11 +106,11 @@ fn test_metadata_crc32_present() {
 
     // RAR archives should have CRC32 in metadata
     for entry in entries {
-        if entry.entry_type == unified_archive::EntryType::File {
+        if entry.entry_type() == unified_archive::EntryType::File {
             assert!(
-                entry.crc32.is_some(),
+                entry.crc32().is_some(),
                 "Expected CRC32 for file entry: {}",
-                entry.path
+                entry.path()
             );
         }
     }

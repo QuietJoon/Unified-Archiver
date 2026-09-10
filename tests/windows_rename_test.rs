@@ -127,7 +127,7 @@ fn test_archive_modification_commit() {
         let archive = Archive::open(&archive_path).expect("open archive");
         let entries = archive.list_files().expect("list files");
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].path, "original.txt");
+        assert_eq!(entries[0].path(), "original.txt");
     }
 
     // Modify archive (add a file)
@@ -146,7 +146,7 @@ fn test_archive_modification_commit() {
         let entries = archive.list_files().expect("list files");
         assert_eq!(entries.len(), 2, "should have 2 entries after modification");
 
-        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        let paths: Vec<&str> = entries.iter().map(|e| e.path()).collect();
         assert!(paths.contains(&"original.txt"));
         assert!(paths.contains(&"added.txt"));
     }

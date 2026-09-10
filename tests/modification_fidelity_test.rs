@@ -50,7 +50,7 @@ fn removing_one_of_two_duplicate_entries_commits() {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| (e.path.clone(), e.id))
+        .map(|e| (e.path().to_string(), e.id()))
         .collect();
     assert_eq!(
         listed,
@@ -75,7 +75,7 @@ fn removing_one_of_two_duplicate_entries_commits() {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     assert_eq!(paths, vec!["same.txt", "other.txt"]);
     assert_eq!(
@@ -147,8 +147,8 @@ fn directory_mode(archive: &std::path::Path, path: &str) -> Option<u32> {
         .list_files()
         .expect("list")
         .iter()
-        .find(|e| e.entry_type == EntryType::Directory && e.path.trim_end_matches('/') == path)
-        .and_then(|e| e.permissions)
+        .find(|e| e.entry_type() == EntryType::Directory && e.path().trim_end_matches('/') == path)
+        .and_then(|e| e.permissions())
 }
 
 /// The complementary half: with preservation turned off, the rewrite must
@@ -311,7 +311,7 @@ fn remove_entry_accepts_the_archived_separator_spelling() {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     assert_eq!(listed, vec!["dir/file.txt"]);
 

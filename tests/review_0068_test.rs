@@ -61,7 +61,7 @@ fn assert_recursive_layout(archive_path: &std::path::Path) {
     let reader = Archive::open(archive_path)
         .unwrap_or_else(|e| panic!("open {}: {:?}", archive_path.display(), e));
     let entries = reader.list_files().expect("list_files");
-    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    let paths: Vec<&str> = entries.iter().map(|e| e.path()).collect();
     assert!(
         paths
             .iter()
@@ -236,9 +236,9 @@ fn r0068_0081_open_at_offset_preserves_caller_path() {
     );
     let entries = opened.list_files().unwrap();
     assert!(
-        entries.iter().any(|e| e.path == "hello.txt"),
+        entries.iter().any(|e| e.path() == "hello.txt"),
         "embedded payload should still list cleanly: {:?}",
-        entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+        entries.iter().map(|e| e.path()).collect::<Vec<_>>()
     );
 
     common::cleanup(&temp);
@@ -371,7 +371,7 @@ fn r0068_0084_empty_directory_round_trip_tar() {
 
     let reader = Archive::open(&archive_path).unwrap();
     let entries = reader.list_files().unwrap();
-    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    let paths: Vec<&str> = entries.iter().map(|e| e.path()).collect();
     assert!(
         paths
             .iter()
@@ -563,21 +563,21 @@ fn r0068_0087_commit_changes_refuses_to_clobber_existing_backup() {
 fn r0068_0088_strip_progress_drops_callback_explicitly() {
     use std::ops::ControlFlow;
     let mut opts = CompressionOptions::for_writable(WritableFormat::ZIP);
-    opts.level = CompressionLevel::Fast;
-    opts.progress = Some(Box::new(|_processed: u64, _total: Option<u64>| {
+    opts = opts.with_level(CompressionLevel::Fast);
+    opts = opts.with_boxed_progress(Some(Box::new(|_processed: u64, _total: Option<u64>| {
         ControlFlow::Continue(())
-    }));
+    })));
 
-    assert!(opts.progress.is_some(), "test setup");
+    assert!(opts.has_progress(), "test setup");
     let stripped = opts.strip_progress();
     assert!(
-        stripped.progress.is_none(),
+        !stripped.has_progress(),
         "strip_progress must yield a value with no callback"
     );
-    assert_eq!(stripped.level, CompressionLevel::Fast);
+    assert_eq!(stripped.level(), CompressionLevel::Fast);
     assert_eq!(stripped.format(), ArchiveFormat::Zip);
     // Original keeps its callback — strip_progress doesn't mutate self.
-    assert!(opts.progress.is_some(), "original retains progress");
+    assert!(opts.has_progress(), "original retains progress");
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -587,9 +587,11 @@ fn r0068_0088_strip_progress_drops_callback_explicitly() {
 #[test]
 fn r0068_0089_compression_ratio_alias_matches_fraction() {
     use unified_archive::ArchiveEntry;
-    let mut entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
-    entry.size = Some(1000);
-    entry.compressed_size = Some(250);
+    let entry = ArchiveEntry::file("data.bin", 0)
+        .size(1000)
+        .compressed_size(250)
+        .build()
+        .unwrap();
 
     #[allow(deprecated)]
     let ratio = entry.compression_ratio();

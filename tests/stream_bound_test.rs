@@ -43,7 +43,7 @@ fn only_entry(archive: &Archive) -> (String, Option<u64>) {
         .iter()
         .find(|e| e.is_file())
         .expect("archive has a file entry");
-    (file.path.clone(), file.size)
+    (file.path().to_string(), file.size())
 }
 
 fn limits(max_file: Cap, max_total: Cap) -> ExtractionLimits {

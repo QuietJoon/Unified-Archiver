@@ -57,7 +57,7 @@ fn create_backup_writes_sidecar_before_atomic_rename() {
         .list_files()
         .unwrap()
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     assert!(backup_entries.iter().any(|p| p == "a.txt"));
     assert!(backup_entries.iter().any(|p| p == "b.txt"));
@@ -72,7 +72,7 @@ fn create_backup_writes_sidecar_before_atomic_rename() {
         .list_files()
         .unwrap()
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     assert!(new_entries.iter().any(|p| p == "c.txt"));
 }
@@ -188,9 +188,11 @@ fn commit_rejects_retained_vs_added_duplicate_path() {
 fn compression_fraction_and_expansion_ratio_are_inverses() {
     use unified_archive::ArchiveEntry;
 
-    let mut entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
-    entry.size = Some(1000);
-    entry.compressed_size = Some(250);
+    let entry = ArchiveEntry::file("data.bin", 0)
+        .size(1000)
+        .compressed_size(250)
+        .build()
+        .unwrap();
 
     let fraction = entry.compression_fraction().unwrap();
     let expansion = entry.expansion_ratio().unwrap();
@@ -209,9 +211,11 @@ fn compression_fraction_and_expansion_ratio_are_inverses() {
 fn expansion_ratio_handles_zero_compressed_size() {
     use unified_archive::ArchiveEntry;
 
-    let mut entry = ArchiveEntry::file("empty.bin", 0).build().unwrap();
-    entry.size = Some(100);
-    entry.compressed_size = Some(0);
+    let entry = ArchiveEntry::file("empty.bin", 0)
+        .size(100)
+        .compressed_size(0)
+        .build()
+        .unwrap();
     assert!(entry.expansion_ratio().is_none());
 }
 

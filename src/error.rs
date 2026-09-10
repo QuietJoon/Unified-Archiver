@@ -1108,19 +1108,22 @@ impl ArchiveWarning {
 
 /// Result type that includes warnings
 ///
-/// **Construction (OI-0076-005).** The struct is `#[non_exhaustive]`, so a
-/// struct literal no longer compiles outside this crate. Nothing is lost:
+/// **Construction (OI-0076-005).** The struct is `#[non_exhaustive]` and its
+/// fields are non-`pub` as of 0.5.0. Nothing is lost:
 /// [`ResultWithWarnings::ok`] and [`ResultWithWarnings::with_warnings`]
-/// between them set both fields, and in practice this is an *output* type —
-/// the crate builds it and the caller reads it. The fields stay `pub`, so
-/// reading and `.warnings.push(..)` are unaffected.
+/// between them set both fields, [`add_warning`](Self::add_warning) replaces
+/// `.warnings.push(..)`, and [`value`](Self::value) /
+/// [`warnings`](Self::warnings) / [`into_value`](Self::into_value) /
+/// [`into_parts`](Self::into_parts) cover the read and unwrap shapes. In
+/// practice this is an *output* type — the crate builds it and the caller
+/// reads it.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct ResultWithWarnings<T> {
     /// Operation result
-    pub value: T,
+    pub(crate) value: T,
     /// Warnings emitted during operation
-    pub warnings: Vec<ArchiveWarning>,
+    pub(crate) warnings: Vec<ArchiveWarning>,
 }
 
 impl<T> ResultWithWarnings<T> {

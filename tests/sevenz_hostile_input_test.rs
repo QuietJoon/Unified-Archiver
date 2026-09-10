@@ -127,7 +127,7 @@ fn short_lzma_properties_are_refused_not_panicked() {
     };
     for entry in entries.iter() {
         // This is the call that reached the out-of-bounds slice in 0.19.3.
-        let _ = archive.extract_to_memory(&entry.path);
+        let _ = archive.extract_to_memory(entry.path());
     }
     // `validate_integrity` lives behind the `integrity` feature; the panic this
     // test guards is reached through extraction regardless.

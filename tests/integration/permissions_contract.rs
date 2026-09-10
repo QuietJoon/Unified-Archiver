@@ -37,7 +37,7 @@ fn assert_permissions_unix_bits_only(archive: &Archive, label: &str, expected: O
 
     let mut with_permissions = 0usize;
     for entry in entries {
-        let Some(perms) = entry.permissions else {
+        let Some(perms) = entry.permissions() else {
             continue;
         };
         with_permissions += 1;
@@ -45,14 +45,17 @@ fn assert_permissions_unix_bits_only(archive: &Archive, label: &str, expected: O
             perms & !0o7777,
             0,
             "permissions field on {} carries non-Unix bits: {:o}",
-            entry.path,
+            entry.path(),
             perms
         );
         if let Some(expected) = expected {
             assert_eq!(
-                perms, expected,
+                perms,
+                expected,
                 "{label}: {} should carry mode {:o}, got {:o}",
-                entry.path, expected, perms
+                entry.path(),
+                expected,
+                perms
             );
         }
     }
@@ -140,12 +143,12 @@ fn rar_header_reports_unix_host_and_rar5_unp_ver() {
     let entries = archive.list_files().unwrap();
     let entry = entries
         .iter()
-        .find(|e| e.path.ends_with("test_file.txt"))
+        .find(|e| e.path().ends_with("test_file.txt"))
         .expect("the fixture holds test_file.txt");
     let specific = entry
-        .attributes
+        .attributes()
         .as_ref()
-        .and_then(|a| a.archive_specific.as_deref())
+        .and_then(|a| a.archive_specific())
         .expect("the RAR reader always records archive_specific metadata");
     assert!(
         specific.contains("host_os=3"),

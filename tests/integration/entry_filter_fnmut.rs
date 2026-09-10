@@ -26,7 +26,7 @@ fn entry_filter_supports_mutable_state() {
     let dest = std::env::temp_dir().join("entry_filter_fnmut_dest");
     let _ = std::fs::remove_dir_all(&dest);
     let mut opts = ExtractionOptions::new(&dest);
-    opts.filter = Some(filter);
+    opts = opts.with_boxed_filter(Some(filter));
 
     // The extract path takes `mut options` and consumes the filter.
     // Just confirm it runs without complaint — the type-system wins
@@ -40,7 +40,7 @@ fn entry_filter_from_fn_lifts_fn_closure() {
     // The compatibility shim takes a plain `Fn` closure and produces
     // the `FnMut`-typed alias, so callers don't have to relearn the
     // boxing ceremony when they want a stateless filter.
-    let filter = unified_archive::entry_filter_from_fn(|e| e.path.ends_with(".txt"));
+    let filter = unified_archive::entry_filter_from_fn(|e| e.path().ends_with(".txt"));
     // Fully type-annotated to confirm the alias resolves to FnMut.
     let _: EntryFilter = filter;
 }

@@ -16,9 +16,9 @@ fn test_7z_list_files() {
     let entries = archive.list_files().expect("Failed to list files");
 
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "test_file.txt");
-    assert_eq!(entries[0].entry_type, EntryType::File);
-    assert_eq!(entries[0].size, Some(18));
+    assert_eq!(entries[0].path(), "test_file.txt");
+    assert_eq!(entries[0].entry_type(), EntryType::File);
+    assert_eq!(entries[0].size(), Some(18));
 }
 
 #[test]
@@ -77,6 +77,6 @@ fn test_zip_find_entry() {
         .expect("Failed to find entry")
         .expect("Entry not found");
 
-    assert_eq!(entry.path, "test_file.txt");
-    assert_eq!(entry.size, Some(18));
+    assert_eq!(entry.path(), "test_file.txt");
+    assert_eq!(entry.size(), Some(18));
 }

@@ -32,8 +32,8 @@ fn test_rar5_list_files() {
     let entries = archive.list_files().expect("Failed to list files");
 
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "test_file.txt");
-    assert_eq!(entries[0].entry_type, EntryType::File);
+    assert_eq!(entries[0].path(), "test_file.txt");
+    assert_eq!(entries[0].entry_type(), EntryType::File);
 }
 
 #[cfg(feature = "rar-support")]
@@ -59,9 +59,9 @@ fn test_rar5_find_entry() {
         .expect("Failed to find entry")
         .expect("Entry not found");
 
-    assert_eq!(entry.path, "test_file.txt");
-    assert_eq!(entry.size, Some(18));
-    assert_eq!(entry.crc32, Some(0x054607BC));
+    assert_eq!(entry.path(), "test_file.txt");
+    assert_eq!(entry.size(), Some(18));
+    assert_eq!(entry.crc32(), Some(0x054607BC));
 
     // Try to find non-existent entry
     let not_found = archive
@@ -82,9 +82,9 @@ fn test_rar5_validate_integrity() {
         .validate_integrity()
         .expect("Failed to validate integrity");
 
-    assert_eq!(report.total_entries, 1);
-    assert_eq!(report.validated, 1);
-    assert!(report.failed.is_empty());
+    assert_eq!(report.total_entries(), 1);
+    assert_eq!(report.validated(), 1);
+    assert!(report.failed().is_empty());
 }
 
 #[cfg(feature = "rar-support")]
@@ -101,12 +101,12 @@ fn test_rar5_metadata_consistency() {
     let entry = &entries[0];
 
     // Verify all metadata fields are consistent
-    assert_eq!(entry.path, "test_file.txt");
-    assert_eq!(entry.entry_type, EntryType::File);
-    assert_eq!(entry.size, Some(18));
-    assert_eq!(entry.crc32, Some(0x054607BC));
-    assert!(entry.compressed_size.is_some());
-    assert!(entry.modified.is_some());
+    assert_eq!(entry.path(), "test_file.txt");
+    assert_eq!(entry.entry_type(), EntryType::File);
+    assert_eq!(entry.size(), Some(18));
+    assert_eq!(entry.crc32(), Some(0x054607BC));
+    assert!(entry.compressed_size().is_some());
+    assert!(entry.modified().is_some());
 }
 
 #[test]
@@ -157,9 +157,9 @@ fn test_api_consistency_rar_and_rar5() {
 
         // Both should have the same file
         assert_eq!(rar_entries.len(), rar5_entries.len());
-        assert_eq!(rar_entries[0].path, rar5_entries[0].path);
-        assert_eq!(rar_entries[0].size, rar5_entries[0].size);
-        assert_eq!(rar_entries[0].crc32, rar5_entries[0].crc32);
+        assert_eq!(rar_entries[0].path(), rar5_entries[0].path());
+        assert_eq!(rar_entries[0].size(), rar5_entries[0].size());
+        assert_eq!(rar_entries[0].crc32(), rar5_entries[0].crc32());
     }
 
     // Test entry_count consistency
@@ -191,7 +191,7 @@ fn test_api_consistency_rar_and_rar5() {
 
         let rar_report = rar_archive.validate_integrity().unwrap();
         let rar5_report = rar5_archive.validate_integrity().unwrap();
-        assert_eq!(rar_report.validated, rar5_report.validated);
+        assert_eq!(rar_report.validated(), rar5_report.validated());
     }
 }
 
@@ -213,10 +213,10 @@ fn test_tar_list_files() {
     assert!(!entries.is_empty());
     let file_entries: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == EntryType::File)
+        .filter(|e| e.entry_type() == EntryType::File)
         .collect();
     assert_eq!(file_entries.len(), 1);
-    assert_eq!(file_entries[0].path, "test_file.txt");
+    assert_eq!(file_entries[0].path(), "test_file.txt");
 }
 
 #[cfg(feature = "libarchive")]
@@ -235,8 +235,8 @@ fn test_tar_find_entry() {
         .find_entry("test_file.txt")
         .expect("Failed to find entry")
         .expect("Entry not found");
-    assert_eq!(entry.path, "test_file.txt");
-    assert_eq!(entry.size, Some(18));
+    assert_eq!(entry.path(), "test_file.txt");
+    assert_eq!(entry.size(), Some(18));
 }
 
 #[cfg(feature = "libarchive")]
@@ -267,10 +267,10 @@ fn test_tar_gz_list_files() {
     let entries = archive.list_files().expect("Failed to list files");
     let file_entries: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == EntryType::File)
+        .filter(|e| e.entry_type() == EntryType::File)
         .collect();
     assert_eq!(file_entries.len(), 1);
-    assert_eq!(file_entries[0].path, "test_file.txt");
+    assert_eq!(file_entries[0].path(), "test_file.txt");
 }
 
 #[cfg(feature = "libarchive")]
@@ -302,10 +302,10 @@ fn test_tar_bz2_list_files() {
     let entries = archive.list_files().expect("Failed to list files");
     let file_entries: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == EntryType::File)
+        .filter(|e| e.entry_type() == EntryType::File)
         .collect();
     assert_eq!(file_entries.len(), 1);
-    assert_eq!(file_entries[0].path, "test_file.txt");
+    assert_eq!(file_entries[0].path(), "test_file.txt");
 }
 
 #[cfg(feature = "libarchive")]
@@ -337,10 +337,10 @@ fn test_tar_xz_list_files() {
     let entries = archive.list_files().expect("Failed to list files");
     let file_entries: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == EntryType::File)
+        .filter(|e| e.entry_type() == EntryType::File)
         .collect();
     assert_eq!(file_entries.len(), 1);
-    assert_eq!(file_entries[0].path, "test_file.txt");
+    assert_eq!(file_entries[0].path(), "test_file.txt");
 }
 
 #[cfg(feature = "libarchive")]
@@ -382,7 +382,7 @@ fn test_gzip_extract_to_memory() {
     let entries = archive.list_files().expect("Failed to list files");
     assert!(!entries.is_empty());
     let data = archive
-        .extract_to_memory(&entries[0].path)
+        .extract_to_memory(entries[0].path())
         .expect("Failed to extract GZIP to memory");
     assert_eq!(String::from_utf8_lossy(&data), "Hello, RAR World!\n");
 }
@@ -411,7 +411,7 @@ fn test_bzip2_extract_to_memory() {
     let entries = archive.list_files().expect("Failed to list files");
     assert!(!entries.is_empty());
     let data = archive
-        .extract_to_memory(&entries[0].path)
+        .extract_to_memory(entries[0].path())
         .expect("Failed to extract BZIP2 to memory");
     assert_eq!(String::from_utf8_lossy(&data), "Hello, RAR World!\n");
 }
@@ -440,7 +440,7 @@ fn test_xz_extract_to_memory() {
     let entries = archive.list_files().expect("Failed to list files");
     assert!(!entries.is_empty());
     let data = archive
-        .extract_to_memory(&entries[0].path)
+        .extract_to_memory(entries[0].path())
         .expect("Failed to extract XZ to memory");
     assert_eq!(String::from_utf8_lossy(&data), "Hello, RAR World!\n");
 }
@@ -468,13 +468,13 @@ fn test_iso_list_files() {
     assert!(!entries.is_empty());
     let file_entries: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == EntryType::File)
+        .filter(|e| e.entry_type() == EntryType::File)
         .collect();
     assert_eq!(file_entries.len(), 1);
     assert!(
-        file_entries[0].path.ends_with("test_file.txt"),
+        file_entries[0].path().ends_with("test_file.txt"),
         "unexpected ISO entry path: {}",
-        file_entries[0].path
+        file_entries[0].path()
     );
 }
 
@@ -485,10 +485,10 @@ fn test_iso_extract_to_memory() {
     let entries = archive.list_files().expect("Failed to list files");
     let file_entry = entries
         .iter()
-        .find(|e| e.entry_type == EntryType::File)
+        .find(|e| e.entry_type() == EntryType::File)
         .expect("ISO should contain a file entry");
     let data = archive
-        .extract_to_memory(&file_entry.path)
+        .extract_to_memory(file_entry.path())
         .expect("Failed to extract ISO entry to memory");
     assert_eq!(String::from_utf8_lossy(&data), "Hello, RAR World!\n");
 }
@@ -541,7 +541,7 @@ fn test_single_stream_content_consistency() {
             .unwrap_or_else(|e| panic!("Failed to list {}: {}", path, e));
         assert!(!entries.is_empty(), "No entries for {}", path);
         let data = archive
-            .extract_to_memory(&entries[0].path)
+            .extract_to_memory(entries[0].path())
             .unwrap_or_else(|e| panic!("Failed to extract {}: {}", path, e));
         assert_eq!(data, expected, "Content mismatch for {}", path);
         results.push(data);
@@ -670,7 +670,7 @@ fn test_open_rar_bytes_with_zip_extension_routes_to_rar() {
     // Functional check: listing reports the embedded RAR entry.
     let entries = archive.list_files().expect("list");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "test_file.txt");
+    assert_eq!(entries[0].path(), "test_file.txt");
 }
 
 /// Heuristic case 2: 7z bytes carrying a `.zip` filename open as 7z.

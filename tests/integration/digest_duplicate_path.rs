@@ -67,7 +67,7 @@ fn duplicate_path_tar_digests_both_payloads_distinctly() {
         .list_files()
         .expect("list dup")
         .iter()
-        .filter(|e| e.path == "member.txt")
+        .filter(|e| e.path() == "member.txt")
         .count();
     assert_eq!(
         member_count, 2,

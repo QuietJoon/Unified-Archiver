@@ -138,7 +138,7 @@ fn both_entries_list() {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     assert_eq!(listed, vec!["first.txt", "second.txt"]);
 }

@@ -42,16 +42,17 @@ fn blake2_rar_entries_report_no_crc32() {
 
     let files: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == EntryType::File)
+        .filter(|e| e.entry_type() == EntryType::File)
         .collect();
     assert!(!files.is_empty(), "fixture must carry at least one file");
 
     for entry in files {
         assert_eq!(
-            entry.crc32, None,
+            entry.crc32(),
+            None,
             "entry '{}' is BLAKE2-hashed, so its CRC32 field aliases digest \
              bytes; publishing it would hand the caller a fictitious checksum",
-            entry.path
+            entry.path()
         );
     }
 }
@@ -68,17 +69,17 @@ fn crc32_rar_entries_still_report_their_checksum() {
 
     let files: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == EntryType::File)
+        .filter(|e| e.entry_type() == EntryType::File)
         .collect();
     assert!(!files.is_empty(), "fixture must carry at least one file");
 
     for entry in files {
         assert!(
-            entry.crc32.is_some(),
+            entry.crc32().is_some(),
             "entry '{}' is CRC32-hashed and must keep publishing its checksum \
              — the discriminator is the hash type, never the value (AD-0012 \
              keeps a genuine zero CRC valid)",
-            entry.path
+            entry.path()
         );
     }
 }

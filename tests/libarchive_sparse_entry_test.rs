@@ -215,7 +215,7 @@ fn sparse_entries_extract_to_their_full_declared_size() {
     for (tag, path, want) in cases {
         let archive = Archive::open(&path).unwrap_or_else(|e| panic!("open({tag}): {e}"));
 
-        let listed = archive.list_files().expect("list")[0].size;
+        let listed = archive.list_files().expect("list")[0].size();
         assert_eq!(
             listed,
             Some(want.len() as u64),
@@ -264,11 +264,11 @@ fn integrity_accepts_a_sparse_entry_that_ends_in_a_hole() {
         let archive = Archive::open(&path).unwrap_or_else(|e| panic!("open({tag}): {e}"));
         let report = archive.validate_integrity().expect("validate_integrity");
         assert!(
-            report.failed.is_empty(),
+            report.failed().is_empty(),
             "{tag}: healthy sparse entry reported as damaged: {:?}",
-            report.failed
+            report.failed()
         );
-        assert_eq!(report.validated, 1, "{tag}: the entry should validate");
+        assert_eq!(report.validated(), 1, "{tag}: the entry should validate");
     }
 }
 
@@ -306,7 +306,7 @@ fn a_sparse_run_the_decoder_cannot_fill_is_still_corruption() {
     {
         let report = archive.validate_integrity().expect("validate_integrity");
         assert_eq!(
-            report.failed,
+            report.failed(),
             vec!["f.bin".to_string()],
             "the integrity walk must flag it as well"
         );

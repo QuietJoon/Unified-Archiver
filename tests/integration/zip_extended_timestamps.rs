@@ -27,22 +27,22 @@ fn archive_open_surfaces_accessed_and_created_via_zip_metadata() {
     assert_eq!(entries.len(), 1);
     let entry = &entries[0];
 
-    assert_eq!(entry.path, "ts.txt");
+    assert_eq!(entry.path(), "ts.txt");
 
-    let modified = entry.modified.expect("0x5455 must populate modified");
+    let modified = entry.modified().expect("0x5455 must populate modified");
     assert_eq!(
         modified.duration_since(UNIX_EPOCH).unwrap().as_secs(),
         1_700_000_000,
         "0x5455 mod_time must override the DOS timestamp"
     );
 
-    let accessed = entry.accessed.expect("0x5455 must populate accessed");
+    let accessed = entry.accessed().expect("0x5455 must populate accessed");
     assert_eq!(
         accessed.duration_since(UNIX_EPOCH).unwrap().as_secs(),
         1_600_000_000
     );
 
-    let created = entry.created.expect("0x5455 must populate created");
+    let created = entry.created().expect("0x5455 must populate created");
     assert_eq!(
         created.duration_since(UNIX_EPOCH).unwrap().as_secs(),
         1_400_000_000
@@ -75,15 +75,15 @@ fn archive_open_returns_none_when_no_extended_timestamp_present() {
     assert_eq!(entries.len(), 1);
     let entry = &entries[0];
 
-    assert_eq!(entry.path, "plain.txt");
+    assert_eq!(entry.path(), "plain.txt");
     // Without 0x5455, accessed/created should remain absent. modified
     // can still come from the DOS timestamp, so we don't assert on it.
     assert!(
-        entry.accessed.is_none(),
+        entry.accessed().is_none(),
         "no extended timestamp ⇒ accessed should be None"
     );
     assert!(
-        entry.created.is_none(),
+        entry.created().is_none(),
         "no extended timestamp ⇒ created should be None"
     );
 }

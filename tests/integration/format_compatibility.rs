@@ -112,13 +112,13 @@ fn test_list_files_consistency() {
         // Verify each entry has consistent fields
         for entry in entries {
             // Path should always be populated
-            assert!(!entry.path.is_empty(), "Entry path should not be empty");
+            assert!(!entry.path().is_empty(), "Entry path should not be empty");
 
             // Entry type should be set
             // (File or Directory)
             assert!(
                 matches!(
-                    entry.entry_type,
+                    entry.entry_type(),
                     unified_archive::EntryType::File
                         | unified_archive::EntryType::Directory
                         | unified_archive::EntryType::Symlink
@@ -127,12 +127,12 @@ fn test_list_files_consistency() {
             );
 
             // Files should have size information
-            if entry.entry_type == unified_archive::EntryType::File {
+            if entry.entry_type() == unified_archive::EntryType::File {
                 // Note: Some formats may not provide all metadata
                 // We just verify the fields exist and are accessible
-                let _ = entry.size;
-                let _ = entry.compressed_size;
-                let _ = entry.crc32;
+                let _ = entry.size();
+                let _ = entry.compressed_size();
+                let _ = entry.crc32();
             }
         }
     }
@@ -201,7 +201,7 @@ fn test_find_entry_consistency() {
             filename
         );
 
-        let first_entry_path = &entries[0].path;
+        let first_entry_path = &entries[0].path();
 
         // Try to find the entry
         let found = archive
@@ -217,7 +217,8 @@ fn test_find_entry_consistency() {
 
         let found_entry = found.unwrap();
         assert_eq!(
-            found_entry.path, *first_entry_path,
+            found_entry.path(),
+            *first_entry_path,
             "Found entry path should match"
         );
     }
@@ -278,14 +279,15 @@ fn test_validate_integrity_consistency() {
             .unwrap_or_else(|_| panic!("Failed to get entry count for {}", filename));
 
         assert_eq!(
-            report.total_entries, entry_count,
+            report.total_entries(),
+            entry_count,
             "ValidationReport.total_entries should match entry_count() for {}",
             filename
         );
 
         // Validated + failed should not exceed total
         assert!(
-            report.validated + report.failed.len() <= report.total_entries,
+            report.validated() + report.failed().len() <= report.total_entries(),
             "Validated + failed should not exceed total entries for {}",
             filename
         );
@@ -467,7 +469,7 @@ fn test_unified_api_cross_format() {
         assert_eq!(count, entries.len());
 
         // 6. Find entry (entries is non-empty per the assertion in step 4)
-        let first_path = &entries[0].path;
+        let first_path = &entries[0].path();
         let found = archive
             .find_entry(first_path)
             .unwrap_or_else(|_| panic!("Failed to find entry in {}", filename));
@@ -482,7 +484,7 @@ fn test_unified_api_cross_format() {
         let report = archive
             .validate_integrity()
             .unwrap_or_else(|_| panic!("Failed to validate integrity of {}", filename));
-        assert_eq!(report.total_entries, count);
+        assert_eq!(report.total_entries(), count);
 
         // 9. Calculate archive CRC
         let _ = archive

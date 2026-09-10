@@ -37,11 +37,11 @@ fn a_mode_000_file_reports_its_permissions() {
     let entries = archive.list_files().expect("list");
     let entry = entries
         .iter()
-        .find(|e| e.path == "locked.txt")
+        .find(|e| e.path() == "locked.txt")
         .expect("entry");
 
     assert_eq!(
-        entry.permissions,
+        entry.permissions(),
         Some(0),
         "a regular file recorded with no permission bits must report Some(0), \
          not None — None means 'this archive carries no Unix mode', which is a \
@@ -76,10 +76,11 @@ fn an_archive_without_a_unix_mode_still_reports_none() {
     let entries = archive.list_files().expect("list");
     let entry = entries
         .iter()
-        .find(|e| e.path == "plain.txt")
+        .find(|e| e.path() == "plain.txt")
         .expect("entry");
     assert_eq!(
-        entry.permissions, None,
+        entry.permissions(),
+        None,
         "a Windows-created archive carries no Unix mode and must not be given \
          a synthetic one (R0079-0019)"
     );
@@ -95,9 +96,9 @@ fn an_ordinary_mode_is_unchanged() {
     let entries = archive.list_files().expect("list");
     let entry = entries
         .iter()
-        .find(|e| e.path == "normal.txt")
+        .find(|e| e.path() == "normal.txt")
         .expect("entry");
-    assert_eq!(entry.permissions, Some(0o644));
+    assert_eq!(entry.permissions(), Some(0o644));
 }
 
 /// R0002-0023: a *directory* named like a volume is not a volume.
@@ -137,9 +138,9 @@ fn a_directory_named_like_a_volume_is_not_a_volume() {
         .list_files()
         .expect("a directory named like a volume must not be joined to the set");
     assert!(
-        entries.iter().any(|e| e.path == "only.txt"),
+        entries.iter().any(|e| e.path() == "only.txt"),
         "expected the archive's own entry, got {:?}",
-        entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+        entries.iter().map(|e| e.path()).collect::<Vec<_>>()
     );
 
     // The inspection path must agree — one helper, one answer.

@@ -51,8 +51,12 @@ fn test_validation_binary_files() {
     let archive = Archive::open(&zip_path).expect("Open binary ZIP");
     let report = archive.validate_integrity().expect("Validate binary ZIP");
 
-    assert_eq!(report.failed.len(), 0, "Binary files should validate");
-    assert_eq!(report.validated, 1, "Should validate the one binary member");
+    assert_eq!(report.failed().len(), 0, "Binary files should validate");
+    assert_eq!(
+        report.validated(),
+        1,
+        "Should validate the one binary member"
+    );
 
     common::cleanup(&temp_dir);
 }
@@ -79,8 +83,8 @@ fn test_validation_text_files_various_encodings() {
     let archive = Archive::open(&zip_path).expect("Open text ZIP");
     let report = archive.validate_integrity().expect("Validate text ZIP");
 
-    assert_eq!(report.failed.len(), 0, "Text files should validate");
-    assert_eq!(report.validated, 3, "Should validate 3 text files");
+    assert_eq!(report.failed().len(), 0, "Text files should validate");
+    assert_eq!(report.validated(), 3, "Should validate 3 text files");
 
     common::cleanup(&temp_dir);
 }
@@ -106,8 +110,8 @@ fn test_validation_mixed_file_types() {
     let archive = Archive::open(&zip_path).expect("Open mixed ZIP");
     let report = archive.validate_integrity().expect("Validate mixed ZIP");
 
-    assert_eq!(report.failed.len(), 0, "Mixed files should all validate");
-    assert_eq!(report.validated, 3, "Should validate all 3 files");
+    assert_eq!(report.failed().len(), 0, "Mixed files should all validate");
+    assert_eq!(report.validated(), 3, "Should validate all 3 files");
 
     common::cleanup(&temp_dir);
 }
@@ -137,11 +141,11 @@ fn test_validation_nested_directories() {
     let archive = Archive::open(&zip_path).expect("Open nested ZIP");
     let report = archive.validate_integrity().expect("Validate nested ZIP");
 
-    assert_eq!(report.failed.len(), 0, "Nested files should validate");
+    assert_eq!(report.failed().len(), 0, "Nested files should validate");
     assert!(
-        report.validated >= 2,
+        report.validated() >= 2,
         "Should validate files in nested structure, got {}",
-        report.validated
+        report.validated()
     );
     // The nested member really is present under its full path, so the
     // "nested" in this lane's name is load-bearing.
@@ -149,9 +153,9 @@ fn test_validation_nested_directories() {
     assert!(
         listed
             .iter()
-            .any(|e| e.path == "dir1/dir2/dir3/deep_file.txt"),
+            .any(|e| e.path() == "dir1/dir2/dir3/deep_file.txt"),
         "nested member missing from the listing: {:?}",
-        listed.iter().map(|e| &e.path).collect::<Vec<_>>()
+        listed.iter().map(|e| e.path()).collect::<Vec<_>>()
     );
 
     common::cleanup(&temp_dir);
@@ -181,14 +185,14 @@ fn test_validation_long_filename() {
         .validate_integrity()
         .expect("Validate long filename ZIP");
 
-    assert_eq!(report.failed.len(), 0, "Long filename should validate");
-    assert_eq!(report.validated, 1, "the long-named member must validate");
+    assert_eq!(report.failed().len(), 0, "Long filename should validate");
+    assert_eq!(report.validated(), 1, "the long-named member must validate");
     assert!(
         archive
             .list_files()
             .expect("list long filename ZIP")
             .iter()
-            .any(|e| e.path == long_name),
+            .any(|e| e.path() == long_name),
         "the 200-character name must survive the round trip intact"
     );
 
@@ -220,9 +224,13 @@ fn test_validation_unicode_filename() {
     let archive = Archive::open(&zip_path).expect("Open Unicode ZIP");
     let report = archive.validate_integrity().expect("Validate Unicode ZIP");
 
-    assert_eq!(report.failed.len(), 0, "Unicode filenames should validate");
     assert_eq!(
-        report.validated,
+        report.failed().len(),
+        0,
+        "Unicode filenames should validate"
+    );
+    assert_eq!(
+        report.validated(),
         unicode_names.len(),
         "every Unicode-named member must validate"
     );
@@ -231,9 +239,9 @@ fn test_validation_unicode_filename() {
     let listed = archive.list_files().expect("list Unicode ZIP");
     for name in &unicode_names {
         assert!(
-            listed.iter().any(|e| e.path == *name),
+            listed.iter().any(|e| e.path() == *name),
             "{name} missing from the listing: {:?}",
-            listed.iter().map(|e| &e.path).collect::<Vec<_>>()
+            listed.iter().map(|e| e.path()).collect::<Vec<_>>()
         );
     }
 
@@ -261,10 +269,10 @@ fn test_validation_repeated_on_corrupted() {
         println!(
             "Validation {}: {} validated, {} failed",
             i,
-            report.validated,
-            report.failed.len()
+            report.validated(),
+            report.failed().len()
         );
-        results.push((report.validated, report.failed.clone()));
+        results.push((report.validated(), report.failed().to_vec()));
     }
 
     // Results should be consistent across calls
@@ -305,15 +313,15 @@ fn test_validation_large_file_stress() {
     let archive = Archive::open(&zip_path).expect("Open large ZIP");
     let report = archive.validate_integrity().expect("Validate large ZIP");
 
-    assert_eq!(report.failed.len(), 0, "Large file (5MB) should validate");
-    assert_eq!(report.validated, 1, "the 5 MB member must validate");
+    assert_eq!(report.failed().len(), 0, "Large file (5MB) should validate");
+    assert_eq!(report.validated(), 1, "the 5 MB member must validate");
     assert_eq!(
         archive
             .list_files()
             .expect("list large ZIP")
             .iter()
-            .find(|e| e.path == "large_5mb.bin")
-            .and_then(|e| e.size),
+            .find(|e| e.path() == "large_5mb.bin")
+            .and_then(|e| e.size()),
         Some(large_data.len() as u64),
         "the declared size must match the payload actually stored"
     );
@@ -346,8 +354,12 @@ fn test_validation_many_small_files_stress() {
         .validate_integrity()
         .expect("Validate many files ZIP");
 
-    assert_eq!(report.failed.len(), 0, "All 50 files should validate");
-    assert_eq!(report.validated, COUNT, "Should validate exactly 50 files");
+    assert_eq!(report.failed().len(), 0, "All 50 files should validate");
+    assert_eq!(
+        report.validated(),
+        COUNT,
+        "Should validate exactly 50 files"
+    );
 
     common::cleanup(&temp_dir);
 }
@@ -371,8 +383,8 @@ fn test_validation_zip_compression_methods() {
     common::build_zip(&zip_store, &[ZipMember::File("test.txt", &payload)], true);
     let stored = Archive::open(&zip_store).expect("Open stored ZIP");
     let report = stored.validate_integrity().expect("Validate stored ZIP");
-    assert_eq!(report.failed.len(), 0, "Stored ZIP should validate");
-    assert_eq!(report.validated, 1, "stored member must validate");
+    assert_eq!(report.failed().len(), 0, "Stored ZIP should validate");
+    assert_eq!(report.validated(), 1, "stored member must validate");
 
     // DEFLATE (the old `-9`).
     let zip_deflate = temp_dir.join("deflated.zip");
@@ -385,8 +397,8 @@ fn test_validation_zip_compression_methods() {
     let report = deflated
         .validate_integrity()
         .expect("Validate deflated ZIP");
-    assert_eq!(report.failed.len(), 0, "Deflated ZIP should validate");
-    assert_eq!(report.validated, 1, "deflated member must validate");
+    assert_eq!(report.failed().len(), 0, "Deflated ZIP should validate");
+    assert_eq!(report.validated(), 1, "deflated member must validate");
 
     // The two really are different methods, not one method twice: the
     // DEFLATE archive must be the smaller file on this payload.
@@ -444,11 +456,13 @@ fn test_validation_error_recovery() {
     let report2 = archive.validate_integrity().expect("Second validation");
 
     assert_eq!(
-        report1.validated, report2.validated,
+        report1.validated(),
+        report2.validated(),
         "Validation results should be consistent"
     );
     assert_eq!(
-        report1.failed, report2.failed,
+        report1.failed(),
+        report2.failed(),
         "Failed lists should be identical"
     );
 

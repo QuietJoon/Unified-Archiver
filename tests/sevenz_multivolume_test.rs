@@ -93,13 +93,13 @@ fn split_set_lists_exactly_like_the_unsplit_archive() {
         .list_files()
         .expect("list the split set")
         .iter()
-        .map(|e| (e.path.clone(), e.size))
+        .map(|e| (e.path().to_string(), e.size()))
         .collect();
     let mut whole_entries: Vec<(String, Option<u64>)> = whole
         .list_files()
         .expect("list the unsplit archive")
         .iter()
-        .map(|e| (e.path.clone(), e.size))
+        .map(|e| (e.path().to_string(), e.size()))
         .collect();
     split_entries.sort();
     whole_entries.sort();
@@ -134,14 +134,15 @@ fn split_set_extracts_the_same_bytes_as_the_unsplit_archive() {
         .expect("extract the unsplit archive");
 
     for entry in split.list_files().expect("list") {
-        let from_split = fs::read(split_dest.join(&entry.path))
-            .unwrap_or_else(|e| panic!("read {} from the split extraction: {e}", entry.path));
-        let from_whole = fs::read(whole_dest.join(&entry.path))
-            .unwrap_or_else(|e| panic!("read {} from the unsplit extraction: {e}", entry.path));
+        let from_split = fs::read(split_dest.join(entry.path()))
+            .unwrap_or_else(|e| panic!("read {} from the split extraction: {e}", entry.path()));
+        let from_whole = fs::read(whole_dest.join(entry.path()))
+            .unwrap_or_else(|e| panic!("read {} from the unsplit extraction: {e}", entry.path()));
         assert_eq!(
-            from_split, from_whole,
+            from_split,
+            from_whole,
             "{} differs between the split and unsplit extractions",
-            entry.path
+            entry.path()
         );
     }
 
@@ -169,12 +170,12 @@ fn split_set_validates_as_one_archive() {
     let report = archive
         .validate_integrity()
         .expect("validate the split set");
-    assert!(report.total_entries >= 2);
-    assert_eq!(report.validated, report.total_entries);
+    assert!(report.total_entries() >= 2);
+    assert_eq!(report.validated(), report.total_entries());
     assert!(
-        report.failed.is_empty(),
+        report.failed().is_empty(),
         "a complete set must validate clean: {:?}",
-        report.failed
+        report.failed()
     );
     common::cleanup(&dir);
 }

@@ -60,7 +60,7 @@ fn a_genuine_raw_payload_is_named_from_its_stem() {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     assert_eq!(
         listed,
@@ -109,7 +109,7 @@ fn a_tar_misnamed_with_a_gz_suffix_keeps_its_data_member() {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     assert!(
         listed.iter().any(|p| p == "data"),
@@ -158,14 +158,14 @@ fn a_staged_raw_payload_is_named_stably() {
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
     let second: Vec<String> = Archive::open_at_offset(&combined, stub.len() as u64)
         .expect("open at offset again")
         .list_files()
         .expect("list")
         .iter()
-        .map(|e| e.path.clone())
+        .map(|e| e.path().to_string())
         .collect();
 
     assert_eq!(

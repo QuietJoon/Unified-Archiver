@@ -216,7 +216,7 @@ type EntryFacts = (String, Option<u64>, Option<u32>, unified_archive::EntryType)
 fn entry_facts(entries: &[unified_archive::ArchiveEntry]) -> Vec<EntryFacts> {
     entries
         .iter()
-        .map(|e| (e.path.clone(), e.size, e.crc32, e.entry_type))
+        .map(|e| (e.path().to_string(), e.size(), e.crc32(), e.entry_type()))
         .collect()
 }
 

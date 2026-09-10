@@ -44,7 +44,7 @@ fn libarchive_listing_is_frozen_at_first_observation() {
     let archive = Archive::open(&archive_path).expect("open tar.gz");
     let listing_first = archive.list_files().expect("list_files first");
     assert_eq!(listing_first.len(), 1);
-    assert_eq!(listing_first[0].path, "alpha.txt");
+    assert_eq!(listing_first[0].path(), "alpha.txt");
 
     // Replace the archive on disk with one that has a different entry.
     // Under lazy-reopen semantics this would surface as a different
@@ -63,7 +63,8 @@ fn libarchive_listing_is_frozen_at_first_observation() {
         "cached listing must still report a single entry"
     );
     assert_eq!(
-        listing_second[0].path, "alpha.txt",
+        listing_second[0].path(),
+        "alpha.txt",
         "cached listing must keep the first observation, not the on-disk replacement"
     );
 
@@ -73,7 +74,8 @@ fn libarchive_listing_is_frozen_at_first_observation() {
     let listing_fresh = fresh.list_files().expect("list_files on fresh handle");
     assert_eq!(listing_fresh.len(), 1);
     assert_eq!(
-        listing_fresh[0].path, "beta.txt",
+        listing_fresh[0].path(),
+        "beta.txt",
         "reopening the archive must observe the on-disk replacement"
     );
 }
@@ -99,7 +101,7 @@ fn zip_listing_is_frozen_at_first_observation() {
     let archive = Archive::open(&zip_path).expect("open zip");
     let listing_first = archive.list_files().expect("list zip first");
     assert_eq!(listing_first.len(), 1);
-    assert_eq!(listing_first[0].path, "alpha.txt");
+    assert_eq!(listing_first[0].path(), "alpha.txt");
 
     // Replace with a different ZIP. The sole `zip`-crate backend caches its
     // open handle for the handle lifetime; AD 0065 also pins the parsed
@@ -121,7 +123,8 @@ fn zip_listing_is_frozen_at_first_observation() {
     let listing_second = archive.list_files().expect("list zip second");
     assert_eq!(listing_second.len(), 1);
     assert_eq!(
-        listing_second[0].path, "alpha.txt",
+        listing_second[0].path(),
+        "alpha.txt",
         "ZIP listing must stay pinned to first observation"
     );
 }

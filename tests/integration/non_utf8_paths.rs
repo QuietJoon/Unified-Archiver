@@ -115,7 +115,7 @@ fn libarchive_path_roundtrips_through_non_utf8_archive_name() {
         1,
         "list_files() should return one entry from non-UTF-8-named archive"
     );
-    assert_eq!(entries[0].path, "hello.txt");
+    assert_eq!(entries[0].path(), "hello.txt");
 
     // Archive::path() preserves the PathBuf bytes (this layer was
     // already correct, but assert it for paranoia).
@@ -237,7 +237,7 @@ fn add_file_from_path_as_accepts_non_utf8_source_with_explicit_name() {
     let opened = Archive::open(&archive_path).unwrap();
     let entries = opened.list_files().unwrap();
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "explicit_name.txt");
+    assert_eq!(entries[0].path(), "explicit_name.txt");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -36,11 +36,11 @@ fn main() {
     match extract_stream_checksum(file_path) {
         Ok(checksum) => {
             println!("=== Stream Checksum Information ===");
-            println!("Check Type: {:?}", checksum.check_type);
+            println!("Check Type: {:?}", checksum.check_type());
 
-            match checksum.check_type {
+            match checksum.check_type() {
                 CheckType::Crc32 => {
-                    if let Some(crc32) = checksum.crc32 {
+                    if let Some(crc32) = checksum.crc32_raw() {
                         println!("CRC32: {:08X}", crc32);
                         println!("      (decimal: {})", crc32);
                     } else {
@@ -65,7 +65,7 @@ fn main() {
                 }
             }
 
-            if let Some(size) = checksum.uncompressed_size {
+            if let Some(size) = checksum.uncompressed_size() {
                 println!("\nUncompressed Size: {} bytes", size);
             }
 

@@ -33,7 +33,7 @@ fn test_hardlink_skip_during_extraction() {
         entries.len(),
         2,
         "fixture must list regular.txt + hardlink.txt, got {:?}",
-        entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+        entries.iter().map(|e| e.path()).collect::<Vec<_>>()
     );
 
     // Extract - hard links should be silently skipped
@@ -82,10 +82,10 @@ fn test_hardlink_entry_detection() {
 
     let hardlink_entry = entries
         .iter()
-        .find(|e| e.path.ends_with("hardlink.txt"))
+        .find(|e| e.path().ends_with("hardlink.txt"))
         .expect("hardlink.txt entry should be listed");
     assert_eq!(
-        hardlink_entry.entry_type,
+        hardlink_entry.entry_type(),
         EntryType::HardLink,
         "hardlink.txt should be detected as a hard link"
     );
@@ -95,11 +95,10 @@ fn test_hardlink_entry_detection() {
     );
     assert!(
         hardlink_entry
-            .link_target
-            .as_deref()
+            .link_target()
             .is_some_and(|t| t.ends_with("regular.txt")),
         "hard link target should point at regular.txt, got {:?}",
-        hardlink_entry.link_target
+        hardlink_entry.link_target()
     );
 }
 
@@ -108,17 +107,18 @@ fn test_entry_is_hardlink_method() {
     // Test the is_hardlink() helper method on ArchiveEntry
     use unified_archive::entry::{ArchiveEntry, EntryType};
 
-    let mut entry = ArchiveEntry::file("test.txt", 0).build().unwrap();
-    entry.entry_type = EntryType::HardLink;
-
+    let hardlink = ArchiveEntry::hardlink_at("test.txt", 0, "orig.txt")
+        .build()
+        .unwrap();
+    assert_eq!(hardlink.entry_type(), EntryType::HardLink);
     assert!(
-        entry.is_hardlink(),
+        hardlink.is_hardlink(),
         "is_hardlink() should return true for HardLink type"
     );
 
-    entry.entry_type = EntryType::File;
+    let file = ArchiveEntry::file("test.txt", 0).build().unwrap();
     assert!(
-        !entry.is_hardlink(),
+        !file.is_hardlink(),
         "is_hardlink() should return false for File type"
     );
 }

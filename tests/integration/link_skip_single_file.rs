@@ -36,7 +36,7 @@ fn build_zip_with_symlink(archive_path: &Path) {
          nothing: {:?}",
         listed
             .iter()
-            .map(|e| (&e.path, e.entry_type))
+            .map(|e| (e.path(), e.entry_type()))
             .collect::<Vec<_>>()
     );
 }

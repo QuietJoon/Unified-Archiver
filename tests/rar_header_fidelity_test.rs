@@ -34,15 +34,15 @@ fn a_long_entry_name_is_not_truncated() {
     let entry = entries.first().expect("the fixture holds one entry");
 
     assert!(
-        entry.path.len() > 1023,
+        entry.path().len() > 1023,
         "the fixture must exceed the fixed FileNameW field, or it tests nothing \
          (got {} characters)",
-        entry.path.len()
+        entry.path().len()
     );
     assert!(
-        entry.path.ends_with("/leaf.txt") || entry.path.ends_with("/test_file.txt"),
+        entry.path().ends_with("/leaf.txt") || entry.path().ends_with("/test_file.txt"),
         "the tail of the path must survive — a truncated name loses it: {:?}",
-        &entry.path[entry.path.len().saturating_sub(30)..]
+        &entry.path()[entry.path().len().saturating_sub(30)..]
     );
 
     // The name must also be *usable*, not merely reported: a listing path that
@@ -55,7 +55,7 @@ fn a_long_entry_name_is_not_truncated() {
     // layer's. What matters here is that the name resolved: the single-entry
     // gate found the entry and got as far as building a path for it, rather
     // than reporting that no such entry exists.
-    match archive.extract_to_memory(&entry.path) {
+    match archive.extract_to_memory(entry.path()) {
         Ok(bytes) => assert!(!bytes.is_empty()),
         Err(e) => {
             let shown = format!("{e}");
@@ -88,13 +88,13 @@ fn a_mode_000_entry_extracts_to_memory() {
     let entry = entries.first().expect("the fixture holds one entry");
 
     assert_eq!(
-        entry.permissions,
+        entry.permissions(),
         Some(0),
         "the fixture must actually carry mode 000, or this tests nothing"
     );
 
     let bytes = archive
-        .extract_to_memory(&entry.path)
+        .extract_to_memory(entry.path())
         .expect("a mode-000 entry's bytes must be readable");
     assert_eq!(bytes, b"nobody may read me\n");
 }
@@ -109,7 +109,7 @@ fn disk_extraction_still_preserves_the_archived_mode() {
     let temp = tempfile::tempdir().expect("tempdir");
     let archive = Archive::open(fixture("test_mode000.rar")).expect("open");
     let entries = archive.list_files().expect("list");
-    let name = entries.first().expect("one entry").path.clone();
+    let name = entries.first().expect("one entry").path().to_string();
 
     let dest = temp.path().join("out");
     archive
@@ -147,18 +147,18 @@ fn the_committed_fixture_reports_its_real_mode() {
     let entries = archive.list_files().expect("list");
     let files: Vec<_> = entries
         .iter()
-        .filter(|e| e.entry_type == unified_archive::EntryType::File)
+        .filter(|e| e.entry_type() == unified_archive::EntryType::File)
         .collect();
     assert!(!files.is_empty());
     for entry in files {
         let mode = entry
-            .permissions
-            .unwrap_or_else(|| panic!("'{}' should carry a Unix mode", entry.path));
+            .permissions()
+            .unwrap_or_else(|| panic!("'{}' should carry a Unix mode", entry.path()));
         assert!(
             mode & 0o400 != 0,
             "'{}' reported mode {mode:o}; a mode read through the old RAR4 shift \
              collapsed to zero and then to None",
-            entry.path
+            entry.path()
         );
     }
 }

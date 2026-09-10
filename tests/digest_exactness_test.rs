@@ -108,7 +108,7 @@ fn truncated_tar_entry_makes_the_digest_report_corruption() {
     let declared = entries
         .iter()
         .find(|e| e.is_file())
-        .and_then(|e| e.size)
+        .and_then(|e| e.size())
         .expect("TAR declares its entry size");
     assert_eq!(declared, 4096);
 
@@ -180,7 +180,7 @@ fn healthy_tar_digest_value_is_unchanged() {
 fn unknown_size_entry_still_digests_and_reports_an_incomplete_total() {
     let archive = Archive::open(common::fixture("test.gz")).expect("open gz");
     let entries = archive.list_files().expect("list");
-    let declared = entries.iter().find(|e| e.is_file()).and_then(|e| e.size);
+    let declared = entries.iter().find(|e| e.is_file()).and_then(|e| e.size());
     assert_eq!(
         declared, None,
         "the raw gzip reader declares no uncompressed size"
@@ -297,9 +297,9 @@ fn sparse_tar_entry_digests_and_streams_to_clean_eof() {
         .iter()
         .find(|e| e.is_file())
         .expect("sparse member present");
-    let declared = entry.size.expect("TAR declares the logical size");
+    let declared = entry.size().expect("TAR declares the logical size");
     assert_eq!(declared, 1024 * 1024, "the declaration is the logical size");
-    let entry_path = entry.path.clone();
+    let entry_path = entry.path().to_string();
 
     // The stream bound is the same machinery the digest now uses, so pin
     // both: a clean EOF at the logical extent, and a successful digest.

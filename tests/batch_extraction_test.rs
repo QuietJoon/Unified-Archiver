@@ -69,10 +69,10 @@ fn test_extract_files_by_path_array_rar() {
     );
 
     // Extract first file by its actual path
-    let file_path = &entries[0].path;
+    let file_path = entries[0].path();
     archive
         .extract_files(
-            &[file_path.as_str()],
+            &[file_path],
             common::default_extraction_options(temp_dir.clone()),
         )
         .expect("Failed to extract files");
@@ -131,7 +131,7 @@ fn test_extract_by_ids_zip() {
 
     // Verify IDs are sequential
     for (i, entry) in entries.iter().enumerate() {
-        assert_eq!(entry.id, i, "Entry ID should match its position");
+        assert_eq!(entry.id(), i, "Entry ID should match its position");
     }
 
     // Extract first 2 files by ID
@@ -144,8 +144,8 @@ fn test_extract_by_ids_zip() {
 
     // Verify extracted files exist
     if entries.len() >= 2 {
-        let path0 = temp_dir.join(&entries[0].path);
-        let path1 = temp_dir.join(&entries[1].path);
+        let path0 = temp_dir.join(entries[0].path());
+        let path1 = temp_dir.join(entries[1].path());
 
         if entries[0].is_file() {
             assert!(path0.exists(), "File with ID 0 should be extracted");
@@ -171,7 +171,7 @@ fn test_extract_by_ids_rar() {
 
     // Verify IDs are sequential
     for (i, entry) in entries.iter().enumerate() {
-        assert_eq!(entry.id, i, "Entry ID should match its position");
+        assert_eq!(entry.id(), i, "Entry ID should match its position");
     }
 
     // Extract by ID 0
@@ -182,7 +182,7 @@ fn test_extract_by_ids_rar() {
 
         // Verify extracted file exists
         if entries[0].is_file() {
-            let path = temp_dir.join(&entries[0].path);
+            let path = temp_dir.join(entries[0].path());
             assert!(path.exists(), "File with ID 0 should be extracted");
         }
     }
@@ -202,7 +202,7 @@ fn test_extract_by_ids_7z() {
 
     // Verify IDs are sequential
     for (i, entry) in entries.iter().enumerate() {
-        assert_eq!(entry.id, i, "Entry ID should match its position");
+        assert_eq!(entry.id(), i, "Entry ID should match its position");
     }
 
     // Extract first file by ID
@@ -213,7 +213,7 @@ fn test_extract_by_ids_7z() {
 
         // Verify extracted file exists
         if entries[0].is_file() {
-            let path = temp_dir.join(&entries[0].path);
+            let path = temp_dir.join(entries[0].path());
             assert!(path.exists(), "File with ID 0 should be extracted");
         }
     }
@@ -287,7 +287,7 @@ fn test_extract_by_ids_multiple_files() {
         // Verify all extracted files exist
         for (i, entry) in entries.iter().enumerate().take(3) {
             if entry.is_file() {
-                let path = temp_dir.join(&entry.path);
+                let path = temp_dir.join(entry.path());
                 assert!(path.exists(), "File with ID {} should be extracted", i);
             }
         }
@@ -312,7 +312,7 @@ fn test_extract_files_batch() {
             .iter()
             .filter(|e| e.is_file())
             .take(4)
-            .map(|e| e.path.as_str())
+            .map(|e| e.path())
             .collect();
 
         if paths.len() >= 4 {
@@ -375,9 +375,13 @@ fn test_id_consistency_across_formats() {
         // Verify IDs are 0-based and sequential
         for (i, entry) in entries.iter().enumerate() {
             assert_eq!(
-                entry.id, i,
+                entry.id(),
+                i,
                 "{} format: Entry {} should have ID {}, got {}",
-                format, entry.path, i, entry.id
+                format,
+                entry.path(),
+                i,
+                entry.id()
             );
         }
         checked += 1;

@@ -22,7 +22,7 @@ fn contract_list_files_zip() {
     let entries = archive.list_files().unwrap();
     assert!(!entries.is_empty(), "ZIP should contain entries");
     for entry in entries {
-        assert!(!entry.path.is_empty(), "Entry path should not be empty");
+        assert!(!entry.path().is_empty(), "Entry path should not be empty");
     }
 }
 
@@ -91,11 +91,11 @@ fn contract_metadata_size_present_for_files() {
     let archive = Archive::open(fixture("test.zip")).unwrap();
     let entries = archive.list_files().unwrap();
     for entry in entries {
-        if entry.entry_type == unified_archive::EntryType::File {
+        if entry.entry_type() == unified_archive::EntryType::File {
             assert!(
-                entry.size.is_some(),
+                entry.size().is_some(),
                 "File entry '{}' should have a size",
-                entry.path
+                entry.path()
             );
         }
     }
@@ -108,8 +108,8 @@ fn contract_metadata_crc32_present_for_zip() {
     // ZIP format generally provides CRC32 for all entries
     let has_crc = entries
         .iter()
-        .filter(|e| e.entry_type == unified_archive::EntryType::File)
-        .any(|e| e.crc32.is_some());
+        .filter(|e| e.entry_type() == unified_archive::EntryType::File)
+        .any(|e| e.crc32().is_some());
     assert!(has_crc, "ZIP files should have CRC32 checksums");
 }
 
@@ -118,7 +118,7 @@ fn contract_metadata_modified_time_present() {
     let archive = Archive::open(fixture("test.zip")).unwrap();
     let entries = archive.list_files().unwrap();
     // Most formats provide modification time
-    let has_mtime = entries.iter().any(|e| e.modified.is_some());
+    let has_mtime = entries.iter().any(|e| e.modified().is_some());
     assert!(has_mtime, "Entries should have modification timestamps");
 }
 
@@ -134,9 +134,12 @@ fn contract_metadata_entry_ids_sequential() {
     );
     for (i, entry) in entries.iter().enumerate() {
         assert_eq!(
-            entry.id, i,
+            entry.id(),
+            i,
             "Entry IDs should be sequential 0-based, entry '{}' has id {} at index {}",
-            entry.path, entry.id, i
+            entry.path(),
+            entry.id(),
+            i
         );
     }
 }
@@ -163,12 +166,12 @@ fn contract_metadata_consistent_across_formats() {
     // File entries should have non-None sizes
     for entry in zip_entries
         .iter()
-        .filter(|e| e.entry_type == unified_archive::EntryType::File)
+        .filter(|e| e.entry_type() == unified_archive::EntryType::File)
     {
         assert!(
-            entry.size.is_some(),
+            entry.size().is_some(),
             "ZIP entry '{}' missing size",
-            entry.path
+            entry.path()
         );
     }
 }
@@ -200,18 +203,18 @@ fn contract_enhanced_metadata_entry_type() {
     );
     for entry in entries {
         assert!(
-            matches!(entry.entry_type, EntryType::File | EntryType::Directory),
+            matches!(entry.entry_type(), EntryType::File | EntryType::Directory),
             "test.zip carries only regular files and directories; '{}' came back as {:?}",
-            entry.path,
-            entry.entry_type
+            entry.path(),
+            entry.entry_type()
         );
     }
     assert!(
-        entries.iter().any(|e| e.entry_type == EntryType::File),
+        entries.iter().any(|e| e.entry_type() == EntryType::File),
         "at least one member must classify as a regular file: {:?}",
         entries
             .iter()
-            .map(|e| (&e.path, e.entry_type))
+            .map(|e| (e.path(), e.entry_type()))
             .collect::<Vec<_>>()
     );
 }
@@ -228,7 +231,7 @@ fn contract_enhanced_metadata_is_encrypted_field() {
     );
     for entry in entries {
         assert!(
-            !entry.is_encrypted,
+            !entry.is_encrypted(),
             "Non-encrypted archive entries should have is_encrypted=false"
         );
     }
@@ -242,7 +245,7 @@ fn contract_list_files_caching_stable() {
     let entries1 = archive.list_files().unwrap();
     let first_snapshot: Vec<_> = entries1
         .iter()
-        .map(|e| (e.path.clone(), e.size, e.crc32))
+        .map(|e| (e.path().to_string(), e.size(), e.crc32()))
         .collect();
 
     // OI-0056-010 vacuity floor: two empty listings are trivially "stable",
@@ -259,9 +262,9 @@ fn contract_list_files_caching_stable() {
         "Cached list_files() must not change length between calls",
     );
     for (entry, (path, size, crc)) in entries2.iter().zip(first_snapshot.iter()) {
-        assert_eq!(&entry.path, path, "Cached entry path must be stable");
-        assert_eq!(entry.size, *size, "Cached entry size must be stable");
-        assert_eq!(entry.crc32, *crc, "Cached entry crc32 must be stable");
+        assert_eq!(entry.path(), path, "Cached entry path must be stable");
+        assert_eq!(entry.size(), *size, "Cached entry size must be stable");
+        assert_eq!(entry.crc32(), *crc, "Cached entry crc32 must be stable");
     }
 }
 
@@ -300,9 +303,9 @@ fn contract_validate_integrity_valid_zip() {
     let archive = Archive::open(fixture("test.zip")).unwrap();
     let report = archive.validate_integrity().unwrap();
     assert!(
-        report.failed.is_empty(),
+        report.failed().is_empty(),
         "Valid ZIP should pass integrity check. Failed entries: {:?}",
-        report.failed
+        report.failed()
     );
 }
 
@@ -317,7 +320,7 @@ fn contract_validate_integrity_corrupted_zip() {
                 Ok(report) => {
                     // Corrupted archive should be detected
                     assert!(
-                        !report.failed.is_empty() || report.validated < report.total_entries,
+                        !report.failed().is_empty() || report.validated() < report.total_entries(),
                         "Corrupted archive should fail integrity check"
                     );
                 }
@@ -339,9 +342,9 @@ fn contract_validate_integrity_valid_7z() {
     let archive = Archive::open(fixture("test.7z")).unwrap();
     let report = archive.validate_integrity().unwrap();
     assert!(
-        report.failed.is_empty(),
+        report.failed().is_empty(),
         "Valid 7z should pass integrity check. Failed: {:?}",
-        report.failed
+        report.failed()
     );
 }
 
@@ -385,7 +388,7 @@ fn contract_list_files_performance() {
 fn contract_find_entry_existing() {
     let archive = Archive::open(fixture("test.zip")).unwrap();
     let entries = archive.list_files().unwrap();
-    let first_path = &entries[0].path;
+    let first_path = &entries[0].path();
 
     let found = archive.find_entry(first_path).unwrap();
     assert!(
@@ -393,7 +396,7 @@ fn contract_find_entry_existing() {
         "Should find existing entry '{}'",
         first_path
     );
-    assert_eq!(found.unwrap().path, *first_path);
+    assert_eq!(found.unwrap().path(), *first_path);
 }
 
 #[test]

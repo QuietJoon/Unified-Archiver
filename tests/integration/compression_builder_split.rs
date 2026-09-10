@@ -48,7 +48,7 @@ fn zip_compression_options_round_trips() {
     let read = Archive::open(&archive_path).expect("open");
     let entries = read.list_files().expect("list_files");
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].path, "hi.txt");
+    assert_eq!(entries[0].path(), "hi.txt");
 
     let _ = std::fs::remove_file(&archive_path);
 }

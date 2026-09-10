@@ -111,17 +111,18 @@ fn ae2_duplicate_after_normalization_zip_digests_each_payload() {
     // the entries really are CRC-less — otherwise the assertions below
     // would pass without touching the dispatch under test.
     let entries = archive.list_files().expect("list AE-2 zip");
-    let collisions: Vec<_> = entries.iter().filter(|e| e.path == "sub/a.txt").collect();
+    let collisions: Vec<_> = entries.iter().filter(|e| e.path() == "sub/a.txt").collect();
     assert_eq!(
         collisions.len(),
         2,
         "fixture must list sub/a.txt twice (raw names differ, normalized names collide), got {:?}",
-        entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+        entries.iter().map(|e| e.path()).collect::<Vec<_>>()
     );
     for entry in &collisions {
-        assert!(entry.is_encrypted, "AE-2 entries list as encrypted");
+        assert!(entry.is_encrypted(), "AE-2 entries list as encrypted");
         assert_eq!(
-            entry.crc32, None,
+            entry.crc32(),
+            None,
             "an AE-2 entry's placeholder CRC must not be listed as a checksum (DCR-012)"
         );
     }

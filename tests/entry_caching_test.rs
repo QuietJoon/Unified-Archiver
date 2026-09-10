@@ -103,7 +103,7 @@ fn test_caching_resolves_unrar_limitation() {
     assert!(found.is_some());
 
     let report = archive.validate_integrity().expect("Failed to validate");
-    assert_eq!(report.total_entries, 1);
+    assert_eq!(report.total_entries(), 1);
 
     // All operations above used the same cached entries (verified by no errors)
     // Before Phase 1, this would have required reopening archive 4 times
