@@ -448,3 +448,40 @@ documented arm with this reasoning attached.
   `TarGzip`, taken from the detected payload signature); the entry listing is
   correct because libarchive bids tar-under-gzip itself. That is a separate,
   smaller wart and is not addressed here.
+
+## Amendment (2026-09-10, ticgit `3fdead` — the multi-volume claim is verified, and bounded)
+
+The 2026-09-02 amendment downgraded the "Gained" paragraph's multi-volume claim to a plausible
+consequence because nothing tested it. It is now tested, in
+`tests/rar_sfx_multivolume_test.rs`, and **the claim holds** — with a boundary the original
+paragraph did not state and could not have stated without measuring.
+
+**What was measured.** Volume 1 of the shipped `test_multivol.part*.rar` set was wrapped in an MZ
+stub and opened through `Archive::open_at_offset`, with volumes 2 and 3 placed beside it. Named
+`installer.part1.exe` + `installer.part2.rar` + `installer.part3.rar` — which is the layout WinRAR
+produces for a multi-volume SFX set — the handle reports `PayloadAccess::InPlace`, lists the set's
+one entry, and extracts a payload spanning all three volumes that is byte-for-byte identical to the
+same set opened as plain `.rar`. The comparison is against this crate's own extraction of the plain
+set, computed in the test, rather than against a size written down once.
+
+**The boundary, and it is sharper than "it works".** UnRAR derives the next volume's name from the
+name of the file it opened, arithmetically. Two shapes therefore do not resolve, and both are shapes
+a caller can plausibly produce:
+
+* **A first volume with no `.partN.` component.** Given `installer.exe` the SDK finds no volume
+  number to increment and falls back to incrementing the *first character of the stem*: it asks for
+  `jnstaller.rar`. This was not inferred — the requested name was read out of the
+  `UCM_CHANGEVOLUMEW` callback under temporary instrumentation, and confirmed by creating a file
+  called `jnstaller.rar`, at which point the SDK asked for `knstaller.rar`.
+* **Later volumes that keep the executable extension.** From `installer.part1.exe` the SDK asks for
+  `installer.part2.rar`. A set whose volumes 2+ are `.part2.exe` does not resolve.
+
+Neither is specific to in-place opening — they are the SDK's own naming rules — but they decide
+whether the in-place path has anything to find, so they are pinned as tests beside the capability
+rather than left as folklore.
+
+**What this does not say.** The `parse_volume_name` derivation in `src/format/multipart.rs` is not
+what resolves these; UnRAR resolves them itself. The ticket named the typed parser as the half most
+likely to fail, and it turned out not to be involved on this path at all — the failing half was the
+SDK's arithmetic on the outer filename, which no code in this crate influences.
+

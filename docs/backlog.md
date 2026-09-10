@@ -217,29 +217,10 @@ this section held before that — the `ArchiveEntry` builder work, filed here th
 days under a heading that said "blocked" — was implemented the same day under ticgit `c1296744` and
 is discharged below.
 
-**`32ae28` is discharged below (2026-09-10).** It was taken first because it was the reopen path
-that did not follow the in-place work the other three backends already took, and because everything
-downstream of it reads more cleanly once it is done. The four that remain are ordered smallest
-first: `3fdead` is a test to write against fixtures that already exist; `19bf87` reuses a
-measurement harness that already exists; `05e2de` and `9448d8` are both larger than a session and
-are marked so in their entries. None is blocked and none owes a decision, which is the only thing
-Type 1 asserts.
-
-### Prove (or disprove) that a multi-volume RAR SFX chain resolves in place (ticgit `3fdead`)
-- **Type:** 1
-- **Verified:** yes — 2026-09-10, from the ticket, DCR-015's 2026-09-02 amendment, and the fixtures
-  on disk (`tests/fixtures/test_multivol.part{1,2,3}.rar` exist)
-- **Sources:** ticgit:3fdead, DCR-015, src/format/multipart.rs, scripts/generate-rar-fixtures.sh
-- **First seen:** 2026-09-10 (registered here; the ticket predates it by three days)
-- **Description:** DCR-015 claims in-place opening makes multi-volume RAR SFX chains resolve, where
-  the staging path broke them structurally. Nothing tests it, and the record's own amendment already
-  downgrades the claim to "plausible consequence, not shipped guarantee". Write the test, or record
-  the finding that it does not hold.
-- **Background:** Type 1 because nothing is undecided and nothing is blocked — the acceptance
-  criterion names the fixtures to use and forbids invoking the `rar` binary from a test, and the
-  outcome is allowed to be either answer. The two things that must hold beyond the offset arithmetic
-  are named in the ticket: volume-name derivation when the outer file is `installer.exe` rather than
-  `archive.part1.rar`, and the executable-extension gate that every in-place arm requires.
+**`32ae28` and `3fdead` are discharged below (both 2026-09-10).** The three that remain are ordered
+smallest first: `19bf87` reuses a measurement harness that already exists; `05e2de` and `9448d8` are
+both larger than a session and are marked so in their entries. None is blocked and none owes a
+decision, which is the only thing Type 1 asserts.
 
 ### Offset-aware libarchive opening via client callbacks (ticgit `05e2de`, DEF-001)
 - **Type:** 1
@@ -830,6 +811,51 @@ account of what changed and in which direction.
   exit 0. **Residual:** none owed by this entry. The `manual/` bundle's snippets go stale against
   the renamed setters and the removed field access; that is a `write-diataxis-manual` sync job,
   recorded on OI-0076-005 and not hand-patchable.
+
+### Prove (or disprove) that a multi-volume RAR SFX chain resolves in place (ticgit `3fdead`)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10, from the ticket, DCR-015's 2026-09-02 amendment, and the fixtures
+  on disk (`tests/fixtures/test_multivol.part{1,2,3}.rar` exist)
+- **Sources:** ticgit:3fdead, DCR-015, src/format/multipart.rs, scripts/generate-rar-fixtures.sh
+- **First seen:** 2026-09-10 (registered here; the ticket predates it by three days)
+- **Description:** DCR-015 claims in-place opening makes multi-volume RAR SFX chains resolve, where
+  the staging path broke them structurally. Nothing tests it, and the record's own amendment already
+  downgrades the claim to "plausible consequence, not shipped guarantee". Write the test, or record
+  the finding that it does not hold.
+- **Background:** Type 1 because nothing is undecided and nothing is blocked — the acceptance
+  criterion names the fixtures to use and forbids invoking the `rar` binary from a test, and the
+  outcome is allowed to be either answer. The two things that must hold beyond the offset arithmetic
+  are named in the ticket: volume-name derivation when the outer file is `installer.exe` rather than
+  `archive.part1.rar`, and the executable-extension gate that every in-place arm requires.
+
+
+- **DISCHARGED 2026-09-10 — measured, and the claim holds with a boundary it did not state.**
+  `tests/rar_sfx_multivolume_test.rs`. Volume 1 of the shipped `test_multivol.part*.rar` set wrapped
+  in an MZ stub and opened through `Archive::open_at_offset`, with volumes 2 and 3 beside it: named
+  `installer.part1.exe` + `installer.part2.rar` + `installer.part3.rar` — WinRAR's own layout for a
+  multi-volume SFX set — the handle reports `InPlace`, lists the set's one entry, and extracts a
+  payload spanning all three volumes **byte-for-byte identical** to the same set opened as plain
+  `.rar`. The comparison is against this crate's own extraction of the plain set, computed in the
+  test, not against a size written down once.
+
+  **Two shapes do not resolve, and both are pinned as tests rather than left as folklore.** UnRAR
+  derives the next volume's name from the file it opened, arithmetically. A first volume with no
+  `.partN.` component gives it nothing to increment, so it increments the *first character of the
+  stem* — `installer.exe` makes it ask for `jnstaller.rar`. And from `installer.part1.exe` it asks
+  for `installer.part2.rar`, so a set whose later volumes kept `.exe` is not found.
+
+  **The requested names were read, not inferred.** Temporary instrumentation on the
+  `UCM_CHANGEVOLUMEW` callback printed them; `jnstaller.rar` was then confirmed by creating that
+  file, at which point the SDK asked for `knstaller.rar`. The instrumentation is reverted.
+
+  **The ticket's own risk assessment was wrong, which is worth keeping.** It named
+  `parse_volume_name` in `src/format/multipart.rs` as "the half most likely to fail". That parser is
+  not involved on this path at all — UnRAR resolves the chain itself, and the half that fails is the
+  SDK's arithmetic on the outer filename, which no code in this crate influences. DCR-015 carries
+  the amendment; its 2026-09-02 hedge is discharged.
+
+  Gate: 2231 passed, 0 failed, 11 ignored, `CARGO_EXIT=0`.
+
 
 ### Offset-aware encrypted reopen (ticgit `32ae28`, DEF-001)
 - **Type:** 1
