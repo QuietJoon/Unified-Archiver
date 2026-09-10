@@ -382,27 +382,64 @@ reinterpreted as response files).
 
   *Migration.* Unlike the other five, this one did get a constructor, because it needed one.
   `ExtractionOptions::new(destination)` yields the defaults with the destination filled in, and
-  every remaining field has a consuming setter that chains off it, in the style of the pre-existing
-  `.password(…)`: `.overwrite(bool)`, `.preserve_permissions(bool)`, `.preserve_times(bool)`,
-  `.verify_crc32(bool)`, `.limits(ExtractionLimits)`, `.filter(…)` and `.progress(…)`. The last two
-  box internally — pass the closure or the callback itself, with no `Some` and no `Box::new` around
-  it. *The common shape, before and after:*
+  every remaining field has a consuming `with_`-prefixed setter that chains off it:
+  `.with_password(…)`, `.with_overwrite(bool)`, `.with_preserve_permissions(bool)`,
+  `.with_preserve_times(bool)`, `.with_verify_crc32(bool)`, `.with_limits(ExtractionLimits)`,
+  `.with_filter(…)` and `.with_progress(…)`. The last two box internally — pass the closure or the
+  callback itself, with no `Some` and no `Box::new` around it. *The common shape, before and after:*
   `ExtractionOptions { destination: dest, overwrite: true, ..Default::default() }` becomes
-  `ExtractionOptions::new(&dest).overwrite(true)`.
+  `ExtractionOptions::new(&dest).with_overwrite(true)`.
 
-  *Two cases stay field assignment, and no setter is owed for either.* An **already-boxed**
-  `Box<dyn ProgressCallback>` does not satisfy `.progress(impl ProgressCallback + 'static)` —
-  there is no impl of the trait for the box — so hold a `let mut` binding and write
-  `opts.progress = Some(the_box);`. And **clearing an `Option` back to `None`** has no setter
-  spelling at all: `opts.progress = None;`, `opts.filter = None;`. A *plain closure* needs neither
-  workaround and should go through `.progress(…)`: `ProgressCallback` has a blanket impl for
-  `FnMut(u64, Option<u64>) -> ControlFlow<()> + Send`.
+  *(An earlier draft of this entry listed the setters under the field's bare name —
+  `.overwrite(bool)` and so on. They were renamed before 0.5.0 shipped, so no released spelling
+  changed, and the entry is corrected here rather than gaining a second one. The reason is in the
+  next item: the bare names are the read accessors', and one name cannot be both.)*
 
   *What it buys is the same thing the other five bought* — a field can be added to
   `ExtractionOptions` without a major bump — and it enforces no invariant, since the nine fields
-  remain `pub` and assignable. `ExtractionLimits`, reachable through `.limits(…)`, is still the
+  remain `pub` and assignable. `ExtractionLimits`, reachable through `.with_limits(…)`, is still the
   place the numeric invariants are enforced, and it has had private fields and a builder since
   Innovation I1.
+
+- **`ExtractionOptions` setters moved to `with_` names, and both option types gained the accessors
+  their field demotion was waiting on** (OI-0076-005, ticgit `c1296744`). Nothing here is a break
+  against a *released* API: the setters this renames landed after 0.4.0 was tagged.
+
+  `ExtractionOptions` now has one read accessor per field — `destination_ref()`, `password_ref()`,
+  `overwrite()`, `preserve_permissions()`, `preserve_times()`, `verify_crc32()`, `limits_ref()`,
+  `has_filter()`, `has_progress()` — and it had none before, which is precisely why its fields could
+  not be demoted: taking away `opts.overwrite` with nothing to replace it is a worse break than the
+  `#[non_exhaustive]` one that just landed. The naming follows `CompressionOptions`, which has
+  carried its accessors since the 0.4 line: bare name for a `Copy` value, `_ref` where a reference
+  comes back, `has_` for a boxed callback.
+
+  That is what forced the rename. Getter and setter compete for one name and one of them had to
+  move: `CompressionOptions::level` was already a *getter*, so that type's level setter could never
+  be `level`; `ExtractionOptions::overwrite` was already a *setter*, so this type's getter could
+  never be `overwrite`. The getters are the half that is already released on one of the two types,
+  and the half every external reader will use once the fields go non-`pub`, so the setters moved.
+
+  `CompressionOptions` gains the `.with_level(…)` / `.with_progress(…)` pair its own encapsulation
+  timeline named as the blocker on demoting its fields. Its `.password(…)` setter keeps its bare
+  name: it is deprecated and deliberately carries no removal version (MADR-0027 / OI-0081-006), so
+  renaming it would churn a released spelling that callers are already being told not to use.
+
+  *The two shapes that used to be field assignment now have setters, and the earlier claim that
+  "no setter is owed for either" is withdrawn.* It was written when the fields were staying `pub`;
+  under the demotion it would have meant deleting two capabilities. Moving an **already-boxed**
+  `Box<dyn ProgressCallback>` and **clearing one back to `None`** both go through
+  `.with_boxed_progress(Option<Box<dyn ProgressCallback>>)`, and the filter equivalent is
+  `.with_boxed_filter(Option<EntryFilter>)`. A *plain closure* still needs neither and should go
+  through `.with_progress(…)`: `ProgressCallback` has a blanket impl for
+  `FnMut(u64, Option<u64>) -> ControlFlow<()> + Send`.
+
+  Neither type's fields are demoted yet — that is the remaining half of `c1296744`, and it now has
+  nothing left blocking it.
+
+  *Typed builders are untouched.* `ZipCompressionOptions`, `SevenZCompressionOptions` and
+  `LibarchiveCompressionOptions` keep their bare `.level(…)` / `.progress(…)` setters. Every method
+  on a builder is a setter, so nothing competes for a name there and there is no reason to churn a
+  released surface.
 
 - **Creating or modifying an archive now refuses entry names it used to accept.** This is the
   break most likely to bite, and it has a case with no escape hatch, so it is worth reading in

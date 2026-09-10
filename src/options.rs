@@ -45,9 +45,34 @@ where
 /// use unified_archive::ExtractionOptions;
 ///
 /// let options = ExtractionOptions::new("./output")
-///     .overwrite(true)
-///     .verify_crc32(true);
+///     .with_overwrite(true)
+///     .with_verify_crc32(true);
+///
+/// assert!(options.overwrite());
 /// ```
+///
+/// # Naming rule
+///
+/// Setters are consuming and `with_`-prefixed; read accessors take the
+/// field's bare name when the value is `Copy`, the `_ref` suffix when a
+/// reference is returned, and `has_` when the field is a boxed callback
+/// that cannot be handed out ([`Self::has_progress`] records why).
+///
+/// The two halves compete for one name and one of them had to move.
+/// [`CompressionOptions::level`](method@CompressionOptions::level) was
+/// already a *getter*, so that type's level setter could never be
+/// `level`; `ExtractionOptions::overwrite` was already a *setter*, so
+/// this type's getter could never be `overwrite`. The getters are the
+/// half that is released on [`CompressionOptions`] and the half every
+/// external reader will use once the fields are demoted, so the setters
+/// moved. They had shipped in no release when they did (they landed
+/// after 0.4.0), which is why this costs nothing outside the crate.
+///
+/// The typed builders — [`ZipCompressionOptions`],
+/// [`SevenZCompressionOptions`], [`LibarchiveCompressionOptions`] — are
+/// deliberately left alone. Every method on a builder is a setter, so
+/// nothing competes for a name there and there is no reason to churn a
+/// released surface.
 ///
 /// [`Default`] is still implemented and still compiles outside this
 /// crate, but its `destination` is the process working directory. Prefer
@@ -72,17 +97,16 @@ where
 ///   `destination` is made mandatory by [`new`](method@Self::new)'s
 ///   signature, [`Password`] is UTF-8 by construction, and
 ///   [`ExtractionLimits`] validates its own numbers in its own builder.
-/// - **0.5.0, still owed** — read accessors. This type has none, so
-///   demoting the fields today would leave every one of them *unreadable*
-///   from outside the crate — a strictly worse break than the one that
-///   just landed. [`CompressionOptions`] spent the 0.4 line growing its
-///   accessors before its own demotion became schedulable; this type has
-///   not started.
-/// - **0.6.0** — the fields become non-`pub`, once those accessors exist.
-///   Unlike [`CompressionOptions`], no field here carries an invariant
-///   that assignment can break, so that demotion buys freedom to change
-///   the representation, not safety. Worth stating plainly: neither half
-///   of this timeline makes the type safer than it was.
+/// - **0.5.0, landed** — the read accessors exist, one per field, and the
+///   setters moved to `with_`-prefixed names to make room for them. This
+///   is the half the demotion was waiting on: until it landed, demoting
+///   the fields would have left every one of them *unreadable* from
+///   outside the crate — a strictly worse break than `#[non_exhaustive]`.
+/// - **0.5.0, still owed** — the fields become non-`pub`. Unlike
+///   [`CompressionOptions`], no field here carries an invariant that
+///   assignment can break, so that demotion buys freedom to change the
+///   representation, not safety. Worth stating plainly: no half of this
+///   timeline makes the type safer than it was.
 #[non_exhaustive]
 pub struct ExtractionOptions {
     /// Destination directory
@@ -172,8 +196,8 @@ impl ExtractionOptions {
     /// ```
     /// use unified_archive::ExtractionOptions;
     ///
-    /// let options = ExtractionOptions::new("./output").overwrite(true);
-    /// assert!(options.overwrite);
+    /// let options = ExtractionOptions::new("./output").with_overwrite(true);
+    /// assert!(options.overwrite());
     /// ```
     pub fn new(destination: impl Into<PathBuf>) -> Self {
         Self {
@@ -182,14 +206,17 @@ impl ExtractionOptions {
         }
     }
 
+    // ── Setters ──────────────────────────────────────────────────────────
+    //
+    // Consuming and `with_`-prefixed; see the naming rule on the type.
+
     /// Set the password used to open an encrypted archive during
     /// extraction, consuming and returning `self` for chaining off
     /// [`new`](method@Self::new) or [`ExtractionOptions::default`].
     ///
     /// The password is stored as a [`Password`], which is UTF-8 by
-    /// construction and redacts itself in `Debug`/`Display`. Prefer this
-    /// over assigning the public `password` field directly.
-    pub fn password(mut self, password: impl Into<String>) -> Self {
+    /// construction and redacts itself in `Debug`/`Display`.
+    pub fn with_password(mut self, password: impl Into<String>) -> Self {
         self.password = Some(Password::new(password));
         self
     }
@@ -198,7 +225,7 @@ impl ExtractionOptions {
     ///
     /// Takes a `bool` rather than coming as a `with_`/`without_` pair
     /// because an explicit `false` is a case callers exercise on purpose.
-    pub fn overwrite(mut self, overwrite: bool) -> Self {
+    pub fn with_overwrite(mut self, overwrite: bool) -> Self {
         self.overwrite = overwrite;
         self
     }
@@ -207,7 +234,7 @@ impl ExtractionOptions {
     ///
     /// See the `preserve_permissions` field for the per-backend
     /// behaviour, which differs — for RAR this flag is an opt-*out*.
-    pub fn preserve_permissions(mut self, preserve: bool) -> Self {
+    pub fn with_preserve_permissions(mut self, preserve: bool) -> Self {
         self.preserve_permissions = preserve;
         self
     }
@@ -215,7 +242,7 @@ impl ExtractionOptions {
     /// Preserve modification times on extracted files.
     ///
     /// See the `preserve_times` field for the per-backend behaviour.
-    pub fn preserve_times(mut self, preserve: bool) -> Self {
+    pub fn with_preserve_times(mut self, preserve: bool) -> Self {
         self.preserve_times = preserve;
         self
     }
@@ -226,13 +253,13 @@ impl ExtractionOptions {
     /// unconditional and this flag only records the caller's intent, and
     /// for the libarchive-backed formats `true` is an error rather than a
     /// no-op.
-    pub fn verify_crc32(mut self, verify: bool) -> Self {
+    pub fn with_verify_crc32(mut self, verify: bool) -> Self {
         self.verify_crc32 = verify;
         self
     }
 
     /// Install a configured [`ExtractionLimits`] (zip-bomb protection).
-    pub fn limits(mut self, limits: ExtractionLimits) -> Self {
+    pub fn with_limits(mut self, limits: ExtractionLimits) -> Self {
         self.limits = limits;
         self
     }
@@ -246,10 +273,27 @@ impl ExtractionOptions {
     /// [`entry_filter_from_fn`] remains for callers who need the boxed
     /// alias as a *value* rather than as an argument.
     ///
-    /// Clearing a filter is assignment-only, by design:
-    /// `options.filter = None`.
-    pub fn filter(mut self, filter: impl FnMut(&ArchiveEntry) -> bool + Send + 'static) -> Self {
+    /// Clearing a filter, or installing an already-boxed
+    /// [`EntryFilter`], goes through [`Self::with_boxed_filter`].
+    pub fn with_filter(
+        mut self,
+        filter: impl FnMut(&ArchiveEntry) -> bool + Send + 'static,
+    ) -> Self {
         self.filter = Some(Box::new(filter));
+        self
+    }
+
+    /// Install an already-boxed [`EntryFilter`], or clear the filter with
+    /// `None`.
+    ///
+    /// [`Self::with_filter`] takes a closure and boxes it, which cannot
+    /// express either of these: a `Box<dyn FnMut…>` does not itself
+    /// implement `FnMut`, and there is no closure that means "no filter".
+    /// Both used to be field assignment (`options.filter = None`), so
+    /// this is the spelling that replaces it under the OI-0076-005 field
+    /// demotion rather than a new capability.
+    pub fn with_boxed_filter(mut self, filter: Option<EntryFilter>) -> Self {
+        self.filter = filter;
         self
     }
 
@@ -261,11 +305,105 @@ impl ExtractionOptions {
     ///
     /// An *already boxed* `Box<dyn ProgressCallback>` does not satisfy
     /// this bound — there is no impl of the trait for the box — so moving
-    /// a boxed callback between values stays field assignment, as does
-    /// clearing one with `options.progress = None`.
-    pub fn progress(mut self, callback: impl ProgressCallback + 'static) -> Self {
+    /// a boxed callback between values, and clearing one, both go through
+    /// [`Self::with_boxed_progress`].
+    pub fn with_progress(mut self, callback: impl ProgressCallback + 'static) -> Self {
         self.progress = Some(Box::new(callback));
         self
+    }
+
+    /// Install an already-boxed progress callback, or clear it with
+    /// `None`.
+    ///
+    /// The counterpart to [`Self::with_boxed_filter`], and for the same
+    /// reason: `options.progress = None` and moving a box between values
+    /// were both field assignment, which the OI-0076-005 demotion
+    /// removes. This is their replacement spelling.
+    pub fn with_boxed_progress(mut self, callback: Option<Box<dyn ProgressCallback>>) -> Self {
+        self.progress = callback;
+        self
+    }
+
+    // ── Read accessors ───────────────────────────────────────────────────
+    //
+    // One per field, so that demoting the fields (OI-0076-005) does not
+    // take anything away. Bare name for `Copy` values, `_ref` where a
+    // reference is returned, `has_` for the two boxed callbacks.
+
+    /// The directory extraction writes into.
+    pub fn destination_ref(&self) -> &std::path::Path {
+        &self.destination
+    }
+
+    /// The configured password, if any.
+    ///
+    /// [`Password`] redacts itself in `Debug`/`Display`; reach the
+    /// plaintext through its own accessor, which is the single audited
+    /// point where it is exposed.
+    pub fn password_ref(&self) -> Option<&Password> {
+        self.password.as_ref()
+    }
+
+    /// Whether existing destination files are overwritten.
+    pub fn overwrite(&self) -> bool {
+        self.overwrite
+    }
+
+    /// Whether Unix mode bits are applied to extracted files.
+    pub fn preserve_permissions(&self) -> bool {
+        self.preserve_permissions
+    }
+
+    /// Whether archived modification times are restored.
+    pub fn preserve_times(&self) -> bool {
+        self.preserve_times
+    }
+
+    /// Whether per-entry CRC32 verification was requested.
+    ///
+    /// This is the caller's *request*, not a statement about what the
+    /// backend does: 7z and RAR verify unconditionally, and the
+    /// libarchive-backed formats reject `true` outright. See the field.
+    pub fn verify_crc32(&self) -> bool {
+        self.verify_crc32
+    }
+
+    /// The resource limits applied by the pre-extraction safety gate.
+    pub fn limits_ref(&self) -> &ExtractionLimits {
+        &self.limits
+    }
+
+    /// Whether a selective-extraction filter is installed.
+    ///
+    /// Presence only, deliberately. See [`Self::has_progress`] for why
+    /// neither callback is handed out.
+    pub fn has_filter(&self) -> bool {
+        self.filter.is_some()
+    }
+
+    /// Whether a progress callback is installed.
+    ///
+    /// Presence only, and this is a decision rather than an oversight
+    /// (OI-0076-005). Both `filter` and `progress` are `FnMut` trait
+    /// objects holding caller-owned state, so there are three shapes an
+    /// accessor could take and all three are worse than `bool`:
+    ///
+    /// * `&Box<dyn …>` is useless — the trait's only method takes
+    ///   `&mut self`, so a shared reference cannot call it.
+    /// * `&mut Box<dyn …>` lets a caller drive the callback outside any
+    ///   extraction, so a progress report can describe bytes nobody
+    ///   moved and a filter's accumulator can be advanced behind the
+    ///   extractor's back.
+    /// * `take`/`into_inner` hands back the box and leaves the options
+    ///   value silently no longer reporting — the exact failure the
+    ///   removed `Clone` impl caused (R0070-0068), reintroduced through
+    ///   a different door.
+    ///
+    /// A caller who needs the callback back should keep its own handle
+    /// (an `Arc<Mutex<_>>` capture is the usual shape); the options value
+    /// owns the box for the duration of the extraction it configures.
+    pub fn has_progress(&self) -> bool {
+        self.progress.is_some()
     }
 }
 
@@ -357,11 +495,12 @@ pub enum CompressionLevel {
 ///   reassigning it after construction is exactly what defeats the
 ///   [`WritableFormat`] invariant [`Self::for_writable`] and
 ///   [`Self::try_new`] establish. `level` and `progress` carry no
-///   cross-field invariant and are demoted only for uniformity. This half
-///   is split out because it cannot land as-is: no constructor or setter
-///   on this type takes a `level` or a `progress`, so demoting the fields
-///   today would leave both unreachable from outside the crate. It needs
-///   that setter pair (or a full builder) designed first — OI-0076-005.
+///   cross-field invariant and are demoted only for uniformity. The
+///   setter pair this half was blocked on has landed:
+///   [`Self::with_level`], [`Self::with_progress`] and
+///   [`Self::with_boxed_progress`], the last covering the two shapes
+///   assignment used to be the only spelling for — clearing the callback
+///   and moving an already-boxed one between values.
 /// - **0.6.0** — [`Self::new`] is removed; construct through
 ///   [`Self::for_writable`], [`Self::try_new`], or a typed builder.
 #[non_exhaustive]
@@ -677,6 +816,51 @@ impl CompressionOptions {
     /// observable, which is also all `Debug` reports.
     pub fn has_progress(&self) -> bool {
         self.progress.is_some()
+    }
+
+    /// Set the compression level, consuming and returning `self`.
+    ///
+    /// Named `with_level` because [`Self::level`] is the getter and one
+    /// name cannot be both; see the naming rule on
+    /// [`ExtractionOptions`]. The typed builders keep a bare `level`
+    /// setter — they have no getter to collide with.
+    ///
+    /// Carries no cross-field invariant: every
+    /// [`CompressionLevel`] is representable for every writable format,
+    /// and a backend that cannot honour a level maps it to the nearest
+    /// one it has rather than failing. Nothing here can produce a value
+    /// [`Self::validate_for_format`] refuses.
+    pub fn with_level(mut self, level: CompressionLevel) -> Self {
+        self.level = level;
+        self
+    }
+
+    /// Report creation progress through `callback`, consuming and
+    /// returning `self`.
+    ///
+    /// The callback is boxed here, so a bare closure needs no
+    /// `Box::new`. An *already boxed* `Box<dyn ProgressCallback>` does
+    /// not satisfy the bound — there is no impl of the trait for the box
+    /// — so use [`Self::with_boxed_progress`] to move one between values.
+    ///
+    /// This type does not implement [`Clone`], because the box cannot be
+    /// deep-cloned; [`Self::strip_progress`] produces a fresh value
+    /// without the callback (R0070-0068).
+    pub fn with_progress(mut self, callback: impl ProgressCallback + 'static) -> Self {
+        self.progress = Some(Box::new(callback));
+        self
+    }
+
+    /// Install an already-boxed progress callback.
+    ///
+    /// The only spelling that can move a `Box<dyn ProgressCallback>`
+    /// between values, because the box does not itself implement the
+    /// trait. Passing `None` clears the callback — which field
+    /// assignment used to be the only way to do, and which the field
+    /// demotion of OI-0076-005 would otherwise have removed outright.
+    pub fn with_boxed_progress(mut self, callback: Option<Box<dyn ProgressCallback>>) -> Self {
+        self.progress = callback;
+        self
     }
 
     /// Set the encryption password, consuming and returning `self`.
@@ -1242,11 +1426,99 @@ mod tests {
 
     #[test]
     fn test_extraction_options_password_builder() {
-        let opts = ExtractionOptions::default().password("open-pw");
+        let opts = ExtractionOptions::default().with_password("open-pw");
+        assert_eq!(opts.password_ref().map(Password::as_str), Some("open-pw"));
+    }
+
+    /// Every `ExtractionOptions` field is readable through an accessor.
+    ///
+    /// This is the property the field demotion of OI-0076-005 depends on:
+    /// demoting a field whose only reader was `opts.field` would take the
+    /// value away rather than encapsulate it. The test asserts coverage
+    /// field by field, so adding a tenth field without an accessor fails
+    /// here rather than at the demotion.
+    #[test]
+    fn extraction_options_expose_every_field_through_an_accessor() {
+        let limits = ExtractionLimits::builder()
+            .max_entry_count(crate::security::Cap::Limited(7))
+            .build();
+        let opts = ExtractionOptions::new("/tmp/dest")
+            .with_password("pw")
+            .with_overwrite(true)
+            .with_preserve_permissions(false)
+            .with_preserve_times(false)
+            .with_verify_crc32(true)
+            .with_limits(limits)
+            .with_filter(|e: &ArchiveEntry| e.path.ends_with(".txt"))
+            .with_progress(|_: u64, _: Option<u64>| std::ops::ControlFlow::Continue(()));
+
+        assert_eq!(opts.destination_ref(), std::path::Path::new("/tmp/dest"));
+        assert_eq!(opts.password_ref().map(Password::as_str), Some("pw"));
+        assert!(opts.overwrite());
+        assert!(!opts.preserve_permissions());
+        assert!(!opts.preserve_times());
+        assert!(opts.verify_crc32());
         assert_eq!(
-            opts.password.as_ref().map(Password::as_str),
-            Some("open-pw")
+            opts.limits_ref().max_entry_count(),
+            crate::security::Cap::Limited(7)
         );
+        assert!(opts.has_filter());
+        assert!(opts.has_progress());
+    }
+
+    /// The accessors report the defaults, not just what a setter last
+    /// wrote — a getter that returned its own argument would pass the
+    /// test above and still be wrong.
+    #[test]
+    fn extraction_options_accessors_report_the_defaults() {
+        let opts = ExtractionOptions::new("out");
+        assert_eq!(opts.destination_ref(), std::path::Path::new("out"));
+        assert!(opts.password_ref().is_none());
+        assert!(!opts.overwrite());
+        assert!(opts.preserve_permissions());
+        assert!(opts.preserve_times());
+        assert!(!opts.verify_crc32());
+        assert!(!opts.has_filter());
+        assert!(!opts.has_progress());
+    }
+
+    /// The two shapes that used to be field assignment now have setters.
+    ///
+    /// Clearing a callback back to `None` and moving an already-boxed one
+    /// between values were both spelled `opts.progress = …`. The field
+    /// demotion removes that spelling, so each needs a replacement or the
+    /// demotion silently deletes a capability (OI-0076-005).
+    #[test]
+    fn boxed_setters_replace_the_two_assignment_only_shapes() {
+        let boxed: Box<dyn ProgressCallback> =
+            Box::new(|_: u64, _: Option<u64>| std::ops::ControlFlow::Continue(()));
+        let opts = ExtractionOptions::new("out").with_boxed_progress(Some(boxed));
+        assert!(opts.has_progress(), "an already-boxed callback installs");
+
+        let opts = opts.with_boxed_progress(None);
+        assert!(!opts.has_progress(), "None clears it");
+
+        let filter: EntryFilter = Box::new(|e: &ArchiveEntry| e.path.is_empty());
+        let opts = opts.with_boxed_filter(Some(filter));
+        assert!(opts.has_filter(), "an already-boxed filter installs");
+        assert!(!opts.with_boxed_filter(None).has_filter(), "None clears it");
+    }
+
+    /// `CompressionOptions` gains the setter pair its own encapsulation
+    /// timeline named as the blocker on demoting `level` and `progress`.
+    #[test]
+    fn compression_options_level_and_progress_have_setters() {
+        let opts = CompressionOptions::for_writable(WritableFormat::ZIP)
+            .with_level(CompressionLevel::Ultra)
+            .with_progress(|_: u64, _: Option<u64>| std::ops::ControlFlow::Continue(()));
+        assert_eq!(opts.level(), CompressionLevel::Ultra);
+        assert!(opts.has_progress());
+
+        let boxed: Box<dyn ProgressCallback> =
+            Box::new(|_: u64, _: Option<u64>| std::ops::ControlFlow::Continue(()));
+        let opts = opts.with_boxed_progress(Some(boxed));
+        assert!(opts.has_progress());
+        assert!(!opts.with_boxed_progress(None).has_progress());
     }
 
     #[test]

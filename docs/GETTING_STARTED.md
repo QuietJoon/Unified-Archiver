@@ -227,8 +227,8 @@ fn extract_archive(archive_path: &str, output_dir: &str) -> Result<(), Box<dyn s
     let archive = Archive::open(archive_path)?;
 
     let options = ExtractionOptions::new(output_dir)
-        .preserve_permissions(true)
-        .preserve_times(true);
+        .with_preserve_permissions(true)
+        .with_preserve_times(true);
 
     println!("Extracting to {}...", output_dir);
     let result = archive.extract_all(options)?;

@@ -43,8 +43,8 @@ fn test_crc32_error_mapping_corrupted_zip() {
 
     let temp_dir = tempfile::tempdir().expect("create tempdir");
     let options = ExtractionOptions::new(temp_dir.path())
-        .verify_crc32(true)
-        .overwrite(true);
+        .with_verify_crc32(true)
+        .with_overwrite(true);
 
     let err = archive
         .extract_all(options)
@@ -81,7 +81,7 @@ fn test_crc32_verification_disabled() {
     fs::create_dir_all(&temp_dest).ok();
 
     // Disabled, but backends will still verify.
-    let options = ExtractionOptions::new(&temp_dest).verify_crc32(false);
+    let options = ExtractionOptions::new(&temp_dest).with_verify_crc32(false);
 
     let result = archive.extract_all(options);
     fs::remove_dir_all(&temp_dest).ok();

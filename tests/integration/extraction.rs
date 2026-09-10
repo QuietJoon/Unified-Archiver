@@ -284,7 +284,7 @@ fn test_extract_overwrite_handling() {
     let archive = Archive::open(&archive_path).expect("Failed to open archive");
 
     // First extraction
-    let options = ExtractionOptions::new(temp.clone()).overwrite(false);
+    let options = ExtractionOptions::new(temp.clone()).with_overwrite(false);
 
     archive
         .extract_all(options)
@@ -295,7 +295,7 @@ fn test_extract_overwrite_handling() {
 
     // Second extraction without overwrite should fail
     let archive2 = Archive::open(&archive_path).expect("Failed to reopen archive");
-    let options_no_overwrite = ExtractionOptions::new(temp.clone()).overwrite(false);
+    let options_no_overwrite = ExtractionOptions::new(temp.clone()).with_overwrite(false);
 
     let result_no_overwrite = archive2.extract_all(options_no_overwrite);
     // Contract: with overwrite=false and an existing destination file,
@@ -309,7 +309,7 @@ fn test_extract_overwrite_handling() {
 
     // Third extraction with overwrite should succeed
     let archive3 = Archive::open(&archive_path).expect("Failed to reopen archive");
-    let options_overwrite = ExtractionOptions::new(temp.clone()).overwrite(true);
+    let options_overwrite = ExtractionOptions::new(temp.clone()).with_overwrite(true);
 
     archive3
         .extract_all(options_overwrite)
@@ -407,10 +407,10 @@ fn test_unified_extraction_api_consistency() {
 
         // 5. Extract all
         let options = ExtractionOptions::new(temp.clone())
-            .preserve_times(true)
-            .preserve_permissions(true)
-            .overwrite(true)
-            .verify_crc32(true);
+            .with_preserve_times(true)
+            .with_preserve_permissions(true)
+            .with_overwrite(true)
+            .with_verify_crc32(true);
 
         archive_extract
             .extract_all(options)

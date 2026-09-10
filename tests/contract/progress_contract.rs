@@ -35,11 +35,12 @@ fn contract_progress_callback_is_invoked_for_rar() {
     let call_count = Arc::new(AtomicUsize::new(0));
     let count_clone = call_count.clone();
 
-    let options =
-        ExtractionOptions::new(temp.path()).progress(move |_current: u64, _total: Option<u64>| {
+    let options = ExtractionOptions::new(temp.path()).with_progress(
+        move |_current: u64, _total: Option<u64>| {
             count_clone.fetch_add(1, Ordering::SeqCst);
             std::ops::ControlFlow::Continue(())
-        });
+        },
+    );
 
     archive.extract_all(options).unwrap();
 
@@ -61,11 +62,12 @@ fn contract_progress_callback_accepted_for_zip() {
     let call_count = Arc::new(AtomicUsize::new(0));
     let cc = call_count.clone();
 
-    let options =
-        ExtractionOptions::new(temp.path()).progress(move |_current: u64, _total: Option<u64>| {
+    let options = ExtractionOptions::new(temp.path()).with_progress(
+        move |_current: u64, _total: Option<u64>| {
             cc.fetch_add(1, Ordering::SeqCst);
             std::ops::ControlFlow::Continue(())
-        });
+        },
+    );
 
     let result = archive.extract_all(options);
     assert!(
@@ -93,8 +95,8 @@ fn contract_progress_monotonic_for_rar() {
     let monotonic_violation = Arc::new(AtomicUsize::new(0));
     let mv = monotonic_violation.clone();
 
-    let options =
-        ExtractionOptions::new(temp.path()).progress(move |current: u64, total: Option<u64>| {
+    let options = ExtractionOptions::new(temp.path()).with_progress(
+        move |current: u64, total: Option<u64>| {
             let prev = lc.swap(current, Ordering::SeqCst);
             if current < prev {
                 mv.fetch_add(1, Ordering::SeqCst);
@@ -107,7 +109,8 @@ fn contract_progress_monotonic_for_rar() {
                 mv.fetch_add(1, Ordering::SeqCst);
             }
             std::ops::ControlFlow::Continue(())
-        });
+        },
+    );
 
     archive.extract_all(options).unwrap();
 
@@ -137,15 +140,16 @@ fn contract_progress_cancellation() {
     let call_count = Arc::new(AtomicUsize::new(0));
     let cc = call_count.clone();
 
-    let options =
-        ExtractionOptions::new(temp.path()).progress(move |_current: u64, _total: Option<u64>| {
+    let options = ExtractionOptions::new(temp.path()).with_progress(
+        move |_current: u64, _total: Option<u64>| {
             let count = cc.fetch_add(1, Ordering::SeqCst);
             if count >= 1 {
                 std::ops::ControlFlow::Break(())
             } else {
                 std::ops::ControlFlow::Continue(())
             }
-        });
+        },
+    );
 
     let result = archive.extract_all(options);
     let calls = call_count.load(Ordering::SeqCst) as u64;
@@ -172,7 +176,7 @@ fn contract_progress_callback_with_no_op() {
     let archive = Archive::open(fixture("test.zip")).unwrap();
     let temp = tempfile::tempdir().unwrap();
 
-    let options = ExtractionOptions::new(temp.path()).progress(|_: u64, _: Option<u64>| {
+    let options = ExtractionOptions::new(temp.path()).with_progress(|_: u64, _: Option<u64>| {
         // No-op callback
         std::ops::ControlFlow::Continue(())
     });
@@ -199,8 +203,8 @@ fn contract_progress_encrypted_rar() {
     let cc = call_count.clone();
 
     let options = ExtractionOptions::new(temp.path())
-        .password("test123")
-        .progress(move |_: u64, _: Option<u64>| {
+        .with_password("test123")
+        .with_progress(move |_: u64, _: Option<u64>| {
             cc.fetch_add(1, Ordering::SeqCst);
             std::ops::ControlFlow::Continue(())
         });

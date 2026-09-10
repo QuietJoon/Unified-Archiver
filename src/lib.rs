@@ -50,8 +50,8 @@
 //! let archive = Archive::open("backup.7z")?;
 //!
 //! let options = ExtractionOptions::new("./output")
-//!     .preserve_permissions(true)
-//!     .verify_crc32(true);
+//!     .with_preserve_permissions(true)
+//!     .with_verify_crc32(true);
 //!
 //! let result = archive.extract_all(options)?;
 //! for warning in &result.warnings {

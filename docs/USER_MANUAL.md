@@ -231,8 +231,8 @@ use unified_archive::{Archive, ExtractionOptions};
 let archive = Archive::open("backup.tar.gz")?;
 
 let options = ExtractionOptions::new("./output")
-    .preserve_permissions(true)
-    .preserve_times(true);
+    .with_preserve_permissions(true)
+    .with_preserve_times(true);
 
 // extract_all returns ResultWithWarnings<()> — the call succeeded even if
 // warnings (e.g., skipped symlinks or hard-links) are present.
@@ -475,7 +475,7 @@ Extraction paths are guarded by:
 - extraction limits (`ExtractionLimits`) for zip-bomb resistance
 
 If you need to tune resource limits, pass a built `ExtractionLimits` to the
-`.limits(...)` setter on `ExtractionOptions`.
+`.with_limits(...)` setter on `ExtractionOptions`.
 
 ## 9. Troubleshooting
 

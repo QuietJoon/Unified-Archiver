@@ -13,7 +13,7 @@ fn test_extract_file_overwrite_false_blocks_existing_zip() {
     let target = temp.join("test_file.txt");
     fs::write(&target, b"existing").expect("Failed to seed target file");
 
-    let options = ExtractionOptions::new(temp.clone()).overwrite(false);
+    let options = ExtractionOptions::new(temp.clone()).with_overwrite(false);
 
     let result = archive.extract_file("test_file.txt", options);
     assert!(result.is_err(), "Expected overwrite=false to fail");
@@ -30,7 +30,7 @@ fn test_extract_file_respects_limits_zip() {
         .max_file_size(Cap::Limited(1))
         .build();
 
-    let options = ExtractionOptions::new(temp.clone()).limits(limits);
+    let options = ExtractionOptions::new(temp.clone()).with_limits(limits);
 
     let result = archive.extract_file("test_file.txt", options);
     assert!(result.is_err(), "Expected file size limit to fail");
@@ -51,7 +51,7 @@ fn test_extract_files_respects_limits_zip() {
         .max_file_size(Cap::Limited(1))
         .build();
 
-    let options = ExtractionOptions::new(temp.clone()).limits(limits);
+    let options = ExtractionOptions::new(temp.clone()).with_limits(limits);
 
     let result = archive.extract_files(&["test_file.txt"], options);
     assert!(result.is_err(), "Expected file size limit to fail");
@@ -70,7 +70,7 @@ fn test_extract_to_memory_with_options_rejects_tight_limit() {
     let limits = ExtractionLimits::builder()
         .max_file_size(Cap::Limited(1))
         .build();
-    let options = ExtractionOptions::default().limits(limits);
+    let options = ExtractionOptions::default().with_limits(limits);
 
     let result = archive.extract_to_memory_with_options("test_file.txt", &options);
     assert!(
@@ -86,7 +86,7 @@ fn test_extract_to_memory_with_options_accepts_loose_limit() {
     let limits = ExtractionLimits::builder()
         .max_file_size(Cap::Limited(1024))
         .build();
-    let options = ExtractionOptions::default().limits(limits);
+    let options = ExtractionOptions::default().with_limits(limits);
 
     let data = archive
         .extract_to_memory_with_options("test_file.txt", &options)
@@ -101,7 +101,7 @@ fn test_extract_to_stream_with_options_rejects_tight_limit() {
     let limits = ExtractionLimits::builder()
         .max_file_size(Cap::Limited(1))
         .build();
-    let options = ExtractionOptions::default().limits(limits);
+    let options = ExtractionOptions::default().with_limits(limits);
 
     let result = archive.extract_to_stream_with_options(
         "test_file.txt",
@@ -123,7 +123,7 @@ fn test_extract_to_stream_with_options_accepts_loose_limit() {
     let limits = ExtractionLimits::builder()
         .max_file_size(Cap::Limited(1024))
         .build();
-    let options = ExtractionOptions::default().limits(limits);
+    let options = ExtractionOptions::default().with_limits(limits);
 
     let mut stream = archive
         .extract_to_stream_with_options("test_file.txt", &options, StreamBound::DeclaredSize)

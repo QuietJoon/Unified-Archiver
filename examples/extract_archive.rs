@@ -50,7 +50,7 @@ fn main() {
     );
 
     let options =
-        ExtractionOptions::new(destination).progress(|current: u64, total: Option<u64>| {
+        ExtractionOptions::new(destination).with_progress(|current: u64, total: Option<u64>| {
             if let Some(t) = total
                 && t > 0
             {

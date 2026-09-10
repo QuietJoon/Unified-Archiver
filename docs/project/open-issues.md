@@ -1595,6 +1595,46 @@ much — `tests/fixtures/manual/unmarked_fragments.txt` holds 32 entries against
 allowlisted-block and minimum-checked-snippet ceilings close the other two escapes. The sync has to
 fix the pages, not silence the lane.
 
+### Update (2026-09-10) — the accessor half is done; only the demotion is left
+
+The ordering constraint the 2026-09-02 update stated is discharged. `ExtractionOptions` has one read
+accessor per field — `destination_ref`, `password_ref`, `overwrite`, `preserve_permissions`,
+`preserve_times`, `verify_crc32`, `limits_ref`, `has_filter`, `has_progress` — and
+`CompressionOptions` has the `with_level` / `with_progress` pair it was missing. Nothing is stranded
+by demotion now.
+
+**The accessor shape Required Action 3 collects cost a rename, and the reason is worth recording
+because it is a property of the convention rather than an accident.** Getter and setter compete for
+one name. `CompressionOptions::level` was already a getter, so that type's level setter could never
+be `level`; `ExtractionOptions::overwrite` was already a setter, so that type's getter could never be
+`overwrite`. One half had to move, and it was the setters: the getters are the half already released
+on `CompressionOptions` and the half every external reader uses once the fields are non-`pub`.
+`ExtractionOptions`' eight setters are now `with_`-prefixed. They landed after 0.4.0 was tagged, so
+no released spelling changed. `CompressionOptions::password` keeps its bare name deliberately — it is
+deprecated with no removal version (MADR-0027 / OI-0081-006), and renaming a spelling callers are
+being told not to use buys nothing.
+
+**The 2026-09-01 note above says two shapes "stay field assignment and no setter is owed for
+either". That is withdrawn.** It was written while the fields were staying `pub`; under the demotion
+it would have meant deleting two capabilities outright. Moving an already-boxed
+`Box<dyn ProgressCallback>` and clearing one back to `None` both go through
+`with_boxed_progress(Option<Box<dyn ProgressCallback>>)`, and the filter equivalent is
+`with_boxed_filter(Option<EntryFilter>)`.
+
+Also decided and recorded here because the ticket asks for it explicitly: **neither boxed callback
+gets an accessor beyond presence.** `&Box<dyn …>` cannot call the trait's `&mut self` method and is
+useless; `&mut` would let a caller drive the callback outside any extraction, so a progress report
+could describe bytes nobody moved; and `take`/`into_inner` would leave the options value silently no
+longer reporting — the exact failure the removed `Clone` impl caused (R0070-0068), through a
+different door. `has_filter` / `has_progress` are the whole surface.
+
+**Still open, and now unblocked:** the fields themselves. That is the remaining half of ticgit
+`c1296744`, along with the entry-kind invariants folded into it from OI-0001-005.
+
+One line of new manual drift from this change, on top of the debt the 2026-09-02 update already
+records: the `with_` rename invalidates the `ExtractionOptions` setter spellings in the manual
+bundle's snippets as well as its struct literals. Same sync job, same reason it is not hand-patched.
+
 ### Related
 
 - R0075-0078 / R0075-0081 (builder + format-specific options shipped)

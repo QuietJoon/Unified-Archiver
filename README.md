@@ -123,7 +123,7 @@ use unified_archive::{Archive, ExtractionOptions};
 
 let archive = Archive::open("backup.7z")?;
 
-let options = ExtractionOptions::new("output/").preserve_times(true);
+let options = ExtractionOptions::new("output/").with_preserve_times(true);
 
 // extract_all returns ResultWithWarnings<()>: skipped symlinks / hard-links
 // surface here as ArchiveWarning entries — the extraction itself still succeeded.

@@ -432,8 +432,8 @@ Extract all files from the archive.
 **Example:**
 ```rust
 let options = ExtractionOptions::new("./output")
-    .preserve_permissions(true)
-    .preserve_times(true);
+    .with_preserve_permissions(true)
+    .with_preserve_times(true);
 
 // extract_all returns ResultWithWarnings<()>. A successful return still
 // carries warnings — e.g., SkippedSymlink / SkippedHardLink entries.
@@ -1428,14 +1428,14 @@ is the entry point, and every field has a consuming setter to chain off it:
 
 ```rust
 let options = ExtractionOptions::new("./output")   // destination, plus the defaults below
-    .password("hunter2")
-    .overwrite(true)
-    .preserve_permissions(true)
-    .preserve_times(true)
-    .verify_crc32(true)
-    .limits(ExtractionLimits::builder().max_file_size(64 * 1024 * 1024).build())
-    .filter(|entry| entry.path.ends_with(".txt"))
-    .progress(|_done: u64, _total: Option<u64>| ControlFlow::Continue(()));
+    .with_password("hunter2")
+    .with_overwrite(true)
+    .with_preserve_permissions(true)
+    .with_preserve_times(true)
+    .with_verify_crc32(true)
+    .with_limits(ExtractionLimits::builder().max_file_size(64 * 1024 * 1024).build())
+    .with_filter(|entry| entry.path.ends_with(".txt"))
+    .with_progress(|_done: u64, _total: Option<u64>| ControlFlow::Continue(()));
 ```
 
 `.filter` and `.progress` box their argument, so the call site writes
@@ -2102,7 +2102,7 @@ record.
 use unified_archive::ExtractionOptions;
 use std::ops::ControlFlow;
 
-let options = ExtractionOptions::new("./output").progress(
+let options = ExtractionOptions::new("./output").with_progress(
     |current: u64, total: Option<u64>| {
         if let Some(t) = total {
             print!("\rProgress: {:.1}%", (current as f64 / t as f64) * 100.0);

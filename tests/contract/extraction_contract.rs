@@ -202,7 +202,7 @@ fn contract_extract_encrypted_rar_with_password() {
     // test_encrypted_data.rar has data encryption only (headers readable), password "test123"
     let archive = Archive::open_encrypted(fixture("test_encrypted_data.rar"), "test123").unwrap();
     let temp = tempfile::tempdir().unwrap();
-    let options = ExtractionOptions::new(temp.path()).password("test123");
+    let options = ExtractionOptions::new(temp.path()).with_password("test123");
     let result = archive.extract_all(options);
     assert!(
         result.is_ok(),
@@ -234,14 +234,15 @@ fn contract_extraction_options_accept_progress_callback() {
     let call_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count_clone = call_count.clone();
 
-    let options =
-        ExtractionOptions::new(temp.path()).progress(move |current: u64, total: Option<u64>| {
+    let options = ExtractionOptions::new(temp.path()).with_progress(
+        move |current: u64, total: Option<u64>| {
             count_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if let Some(t) = total {
                 assert!(current <= t || t == 0, "current should not exceed total");
             }
             std::ops::ControlFlow::Continue(())
-        });
+        },
+    );
     let result = archive.extract_all(options);
     assert!(
         result.is_ok(),
