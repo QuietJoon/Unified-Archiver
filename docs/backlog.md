@@ -200,8 +200,22 @@ tickets sat in TicGit unclassified. Coverage was last claimed on 2026-08-16 and 
 correction already narrowed that claim to ticket-to-entry coverage only; nothing has checked the
 entry-to-ticket direction since. All thirteen are registered below, verified from their own tickets
 and, where the ticket asserts a fact about the tree, against the tree: **five Type 1, five Type 2,
-three Type 3.** Two of the five Type 1 items (`05e2de`, `9448d8`) are larger than a session and are
-labelled as such rather than quietly listed beside the small ones.
+three Type 3.** Two of the five Type 1 items (`05e2de`, `9448d8`) were labelled larger than a
+session rather than quietly listed beside the small ones.
+
+**End state of the day: Type 1 is empty, and empty against the entries rather than only against the
+heading.** All five went out — `c1296744`, `32ae28`, `3fdead`, `19bf87`, `9448d8` — and each has its
+evidence in "Closed since the previous run". Type 2 and Type 3 are *larger* than they were at the
+start, at eight and eleven, and that is the thirteen newly registered tickets landing in them rather
+than anything regressing; a rising count in a closure pass otherwise reads as a loss.
+
+**Two of the day's own verdicts were corrected the same day, and both corrections are in the
+entries.** `05e2de` was registered Type 1 and is not — the classification came from the ticket's
+Problem section while its Background says the gate is the obstacle and its fix "deserves its own
+review". And `9448d8` was narrowed to its last criterion on a misreading of the ticket, which
+forbids bundling the deprecation with the *removal*, not taking the deprecation at all. Both stood
+for under a day. Recording them is the point: this file's whole history is verdicts that were
+plausible, wrong, and left standing.
 
 Classification:
 1. **Not blocked, no prior decision needed** — ready to implement.
