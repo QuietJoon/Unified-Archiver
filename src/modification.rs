@@ -3,7 +3,9 @@
 //! This module provides methods for modifying existing archives by adding, removing,
 //! or replacing entries using a copy-on-write strategy.
 
-use crate::archive::{Archive, ArchiveBackend, ArchiveMode};
+use crate::archive::{
+    Archive, ArchiveBackend, ArchiveMode, ReadArchiveBackend, WriteArchiveBackend,
+};
 use crate::entry::ArchiveEntry;
 use crate::error::ops;
 use crate::error::{
@@ -512,7 +514,7 @@ impl Archive {
             // revalidate it still names the locked inode before binding.
             revalidate_locked_identity(ops::MODIFY, &path_buf, locked_identity)?;
             let archive = LibarchiveArchive::open(&path_buf)?;
-            ArchiveBackend::Libarchive(Box::new(archive))
+            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(Box::new(archive)))
         };
 
         Ok(Self {
@@ -1405,8 +1407,12 @@ impl Archive {
         // `modify` build without `zip-write` still commits; it simply has no ZIP
         // writer to hand the side-car metadata to.
         #[cfg(feature = "zip-write")]
-        let zip_extras = validated_zip_extras
-            .filter(|_| matches!(new_archive.backend, ArchiveBackend::ZipWriter(_)));
+        let zip_extras = validated_zip_extras.filter(|_| {
+            matches!(
+                new_archive.backend,
+                ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_))
+            )
+        });
         // Without `zip-write` nothing downstream reads it; the binding exists
         // only so the two cfg halves have the same shape.
         #[cfg(not(feature = "zip-write"))]
@@ -1476,17 +1482,19 @@ impl Archive {
                     if preserve {
                         match &mut new_archive.backend {
                             #[cfg(feature = "zip-write")]
-                            ArchiveBackend::ZipWriter(w) => w.add_directory_entry_with_metadata(
-                                &entry.path,
-                                entry.modified,
-                                entry.permissions,
-                            )?,
+                            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => w
+                                .add_directory_entry_with_metadata(
+                                    &entry.path,
+                                    entry.modified,
+                                    entry.permissions,
+                                )?,
                             #[cfg(feature = "libarchive")]
-                            ArchiveBackend::Libarchive(b) => b.add_directory_entry_with_metadata(
-                                &entry.path,
-                                entry.modified,
-                                entry.permissions,
-                            )?,
+                            ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => b
+                                .add_directory_entry_with_metadata(
+                                    &entry.path,
+                                    entry.modified,
+                                    entry.permissions,
+                                )?,
                             #[allow(unreachable_patterns)]
                             _ => new_archive.add_directory(&entry.path)?,
                         }
@@ -1524,7 +1532,7 @@ impl Archive {
             // metadata-preserving and plain variants.
             match &mut new_archive.backend {
                 #[cfg(feature = "zip-write")]
-                ArchiveBackend::ZipWriter(w) => {
+                ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
                     let mut stream = Self::retained_stream(&src, entry)?;
                     if preserve {
                         w.add_file_from_reader_with_metadata(
@@ -1538,43 +1546,45 @@ impl Archive {
                     }
                 }
                 #[cfg(feature = "libarchive")]
-                ArchiveBackend::Libarchive(b) => match streamable_size {
-                    Some(size) => {
-                        let mut stream = Self::retained_stream(&src, entry)?;
-                        if preserve {
-                            b.add_file_from_reader_with_metadata(
-                                &entry.path,
-                                &mut stream,
-                                size,
-                                entry,
-                            )?;
-                        } else {
-                            b.add_file_from_reader(&entry.path, &mut stream, size)?;
+                ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
+                    match streamable_size {
+                        Some(size) => {
+                            let mut stream = Self::retained_stream(&src, entry)?;
+                            if preserve {
+                                b.add_file_from_reader_with_metadata(
+                                    &entry.path,
+                                    &mut stream,
+                                    size,
+                                    entry,
+                                )?;
+                            } else {
+                                b.add_file_from_reader(&entry.path, &mut stream, size)?;
+                            }
+                        }
+                        None => {
+                            // R0069-0065: libarchive needs a known
+                            // entry size in the header, but the
+                            // source format reports `None`
+                            // (streaming-only formats whose
+                            // uncompressed size isn't known until
+                            // the decoder finishes). Stage to a
+                            // tempfile so RAM is bounded by the
+                            // streaming chunk, learn the size, then
+                            // hand the staged file to the writer.
+                            let (mut staged, size) = stage_unknown_size_entry(&src, entry)?;
+                            if preserve {
+                                b.add_file_from_reader_with_metadata(
+                                    &entry.path,
+                                    &mut staged,
+                                    size,
+                                    entry,
+                                )?;
+                            } else {
+                                b.add_file_from_reader(&entry.path, &mut staged, size)?;
+                            }
                         }
                     }
-                    None => {
-                        // R0069-0065: libarchive needs a known
-                        // entry size in the header, but the
-                        // source format reports `None`
-                        // (streaming-only formats whose
-                        // uncompressed size isn't known until
-                        // the decoder finishes). Stage to a
-                        // tempfile so RAM is bounded by the
-                        // streaming chunk, learn the size, then
-                        // hand the staged file to the writer.
-                        let (mut staged, size) = stage_unknown_size_entry(&src, entry)?;
-                        if preserve {
-                            b.add_file_from_reader_with_metadata(
-                                &entry.path,
-                                &mut staged,
-                                size,
-                                entry,
-                            )?;
-                        } else {
-                            b.add_file_from_reader(&entry.path, &mut staged, size)?;
-                        }
-                    }
-                },
+                }
                 _ => {
                     let mut stream = Self::retained_stream(&src, entry)?;
                     let mut data = Vec::new();
@@ -1625,7 +1635,7 @@ impl Archive {
                     size: Some(size),
                 } => match &mut new_archive.backend {
                     #[cfg(feature = "zip-write")]
-                    ArchiveBackend::ZipWriter(w) => {
+                    ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
                         // R0075-0032: route through the size-aware
                         // ZipWriter helper so a reader that under-
                         // or over-produces against the declared
@@ -1634,7 +1644,7 @@ impl Archive {
                         w.add_file_from_reader_with_size(&path, &mut reader, size)?;
                     }
                     #[cfg(feature = "libarchive")]
-                    ArchiveBackend::Libarchive(b) => {
+                    ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
                         b.add_file_from_reader(&path, &mut reader, size)?;
                     }
                     _ => buffered_ingest_reader(
@@ -1660,11 +1670,11 @@ impl Archive {
                     )?;
                     match &mut new_archive.backend {
                         #[cfg(feature = "zip-write")]
-                        ArchiveBackend::ZipWriter(w) => {
+                        ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
                             w.add_file_from_reader(&path, &mut staged)?;
                         }
                         #[cfg(feature = "libarchive")]
-                        ArchiveBackend::Libarchive(b) => {
+                        ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
                             b.add_file_from_reader(&path, &mut staged, learned_size)?;
                         }
                         _ => buffered_ingest_reader(
@@ -1682,7 +1692,7 @@ impl Archive {
 
         // Propagate ZIP archive-level comment (if any) before finalizing.
         #[cfg(feature = "zip-write")]
-        if let (Some(extras), ArchiveBackend::ZipWriter(w)) =
+        if let (Some(extras), ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w))) =
             (zip_extras.as_ref(), &mut new_archive.backend)
             && !extras.archive_comment.is_empty()
         {

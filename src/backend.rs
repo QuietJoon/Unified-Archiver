@@ -93,7 +93,9 @@
 //! they share (D1/D2 backend trait + Archive split) already has AD
 //! 0053. Use that as the umbrella reference.
 
-use crate::archive::{Archive, ArchiveBackend, ArchiveMode};
+use crate::archive::{
+    Archive, ArchiveBackend, ArchiveMode, ReadArchiveBackend, WriteArchiveBackend,
+};
 use crate::entry::ArchiveEntry;
 use crate::error::{ArchiveError, ArchiveWarning, Result};
 use crate::streaming::StreamingExtractor;
@@ -973,15 +975,17 @@ impl ReadBackend for crate::ffi::libarchive_wrapper::LibarchiveArchive {
 pub(crate) fn read_backend_view(backend: &ArchiveBackend) -> Option<&dyn ReadBackend> {
     match backend {
         #[cfg(feature = "rar-support")]
-        ArchiveBackend::Unrar(u) => Some(u.as_ref()),
+        ArchiveBackend::Read(ReadArchiveBackend::Unrar(u)) => Some(u.as_ref()),
         #[cfg(feature = "sevenzip")]
-        ArchiveBackend::SevenZ(s) => Some(s.as_ref()),
+        ArchiveBackend::Read(ReadArchiveBackend::SevenZ(s)) => Some(s.as_ref()),
         #[cfg(feature = "zip-read")]
-        ArchiveBackend::ZipReader(z) => Some(z.as_ref()),
+        ArchiveBackend::Read(ReadArchiveBackend::ZipReader(z)) => Some(z.as_ref()),
         #[cfg(feature = "libarchive")]
-        ArchiveBackend::Libarchive(l) => Some(l.as_ref()),
+        ArchiveBackend::Read(ReadArchiveBackend::Libarchive(l)) => Some(l.as_ref()),
+        #[cfg(feature = "libarchive")]
+        ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => None,
         #[cfg(feature = "zip-write")]
-        ArchiveBackend::ZipWriter(_) => None,
+        ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => None,
     }
 }
 

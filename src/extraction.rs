@@ -3,7 +3,7 @@
 //! This module provides methods for extracting files from archives, including
 //! full extraction, single file extraction, streaming extraction, and filtered extraction.
 
-use crate::archive::{Archive, ArchiveBackend};
+use crate::archive::{Archive, ArchiveBackend, ReadArchiveBackend, WriteArchiveBackend};
 use crate::entry::ArchiveEntry;
 use crate::error::ops;
 use crate::error::{ArchiveError, ArchiveWarning, Result, ResultWithWarnings};
@@ -46,7 +46,11 @@ fn assert_verify_crc32_supported(
     #[cfg(not(feature = "libarchive"))]
     let _ = (archive, op);
     #[cfg(feature = "libarchive")]
-    if matches!(archive.backend, ArchiveBackend::Libarchive(_)) {
+    if matches!(
+        archive.backend,
+        ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_))
+            | ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_))
+    ) {
         return Err(ArchiveError::unsupported(
             op,
             archive.format(),
@@ -772,7 +776,7 @@ impl Archive {
             // overriding those after the staged write (mirroring the bulk
             // path, R0080-0023).
             #[cfg(feature = "rar-support")]
-            ArchiveBackend::Unrar(unrar) => unrar
+            ArchiveBackend::Read(ReadArchiveBackend::Unrar(unrar)) => unrar
                 .extract_file_with_options(
                     file_path,
                     &options.destination,
@@ -782,41 +786,54 @@ impl Archive {
                 )
                 .map(|_| ()),
             #[cfg(feature = "sevenzip")]
-            ArchiveBackend::SevenZ(sevenz) => sevenz.extract_file_with_options_preserve(
-                file_path,
-                &options.destination,
-                options.overwrite,
-                options.preserve_permissions,
-                options.preserve_times,
-                options.verify_crc32,
-            ),
+            ArchiveBackend::Read(ReadArchiveBackend::SevenZ(sevenz)) => sevenz
+                .extract_file_with_options_preserve(
+                    file_path,
+                    &options.destination,
+                    options.overwrite,
+                    options.preserve_permissions,
+                    options.preserve_times,
+                    options.verify_crc32,
+                ),
             #[cfg(feature = "zip-write")]
-            ArchiveBackend::ZipWriter(_) => Err(ArchiveError::write_mode_only(ops::EXTRACT_FILE)),
-            #[cfg(feature = "zip-read")]
-            ArchiveBackend::ZipReader(zip) => zip.extract_file_with_options_preserve(
-                file_path,
-                &options.destination,
-                options.overwrite,
-                options.preserve_permissions,
-                options.preserve_times,
-                options.verify_crc32,
-            ),
+            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => {
+                Err(ArchiveError::write_mode_only(ops::EXTRACT_FILE))
+            }
+            // The split makes this reachable as a distinct arm where the flat
+            // enum collapsed it into the read one: a libarchive handle open
+            // for WRITING cannot extract, and now says so here rather than
+            // failing inside the reader.
             #[cfg(feature = "libarchive")]
-            ArchiveBackend::Libarchive(libarchive) => libarchive.extract_file_with_options(
-                file_path,
-                &options.destination,
-                options.overwrite,
-                options.preserve_permissions,
-                options.preserve_times,
-                // R0073-0004: per-entry ceiling for the libarchive
-                // disk-write loop — see the multi-entry call above.
-                // R0001-0010: that loop takes a single ceiling, and this
-                // dispatch writes exactly one entry, so hand it the tighter
-                // of the per-file and total budgets — otherwise a caller
-                // with a small `max_total_size` still gets one entry decoded
-                // up to the looser `max_file_size`.
-                effective_entry_cap(&options.limits),
-            ),
+            ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => {
+                Err(ArchiveError::write_mode_only(ops::EXTRACT_FILE))
+            }
+            #[cfg(feature = "zip-read")]
+            ArchiveBackend::Read(ReadArchiveBackend::ZipReader(zip)) => zip
+                .extract_file_with_options_preserve(
+                    file_path,
+                    &options.destination,
+                    options.overwrite,
+                    options.preserve_permissions,
+                    options.preserve_times,
+                    options.verify_crc32,
+                ),
+            #[cfg(feature = "libarchive")]
+            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(libarchive)) => libarchive
+                .extract_file_with_options(
+                    file_path,
+                    &options.destination,
+                    options.overwrite,
+                    options.preserve_permissions,
+                    options.preserve_times,
+                    // R0073-0004: per-entry ceiling for the libarchive
+                    // disk-write loop — see the multi-entry call above.
+                    // R0001-0010: that loop takes a single ceiling, and this
+                    // dispatch writes exactly one entry, so hand it the tighter
+                    // of the per-file and total budgets — otherwise a caller
+                    // with a small `max_total_size` still gets one entry decoded
+                    // up to the looser `max_file_size`.
+                    effective_entry_cap(&options.limits),
+                ),
         };
         extracted?;
 

@@ -27,23 +27,70 @@ pub(crate) enum ArchiveMode {
     Modify,
 }
 
-/// Internal archive backend.
+/// The backends that can *read* an archive (AD-0053 D2).
 ///
 /// Every variant holds a `Box` so the enum stays the size of a single
 /// pointer regardless of which backend is active. Pattern matches bind
 /// `&Box<T>` / `&mut Box<T>`; auto-deref lets the match arms call methods
 /// directly on the inner value without explicit `&**x` gymnastics.
-pub(crate) enum ArchiveBackend {
+///
+/// `Libarchive` appears here *and* in [`WriteArchiveBackend`] because
+/// `LibarchiveArchive` is one type with two constructors — `open` for the
+/// TAR family, ISO and the raw streams, `create` for writing them. The
+/// duplication is the honest encoding of that: the alternative is a
+/// single enum whose read arms a write handle can still name, which is
+/// what this split exists to prevent.
+pub(crate) enum ReadArchiveBackend {
     #[cfg(feature = "rar-support")]
     Unrar(Box<UnrarArchive>),
     #[cfg(feature = "sevenzip")]
     SevenZ(Box<SevenZArchive>),
-    #[cfg(feature = "zip-write")]
-    ZipWriter(Box<ZipWriter>),
     #[cfg(feature = "zip-read")]
     ZipReader(Box<ZipArchive>),
     #[cfg(feature = "libarchive")]
     Libarchive(Box<LibarchiveArchive>),
+}
+
+/// The backends that can *write* an archive (AD-0053 D2).
+///
+/// Deliberately smaller than [`ReadArchiveBackend`]: there is no `Unrar`
+/// arm, because RAR creation is an external-CLI feature and never a
+/// backend of this crate's own, and no `SevenZ` arm, because 7z
+/// *creation* goes through libarchive (`archive_write_set_format_7zip`)
+/// while `sevenz-rust2` is read-only here. A single flat enum could not
+/// say either of those things.
+pub(crate) enum WriteArchiveBackend {
+    #[cfg(feature = "zip-write")]
+    ZipWriter(Box<ZipWriter>),
+    #[cfg(feature = "libarchive")]
+    Libarchive(Box<LibarchiveArchive>),
+}
+
+/// What an [`ArchiveState`] holds: one backend, on one side of the
+/// read/write split (AD-0053 D2).
+///
+/// The sum exists because a handle's backend is decided at construction
+/// and its mode is decided with it, so the two cannot disagree — a
+/// `Read`-mode handle cannot be carrying a `ZipWriter`, and that is now a
+/// statement the type system makes rather than a comment. Modify mode
+/// carries a [`Self::Read`] backend: it reads the source and builds its
+/// writer during `commit_changes`, which is why the split needs two
+/// variants and not three.
+pub(crate) enum ArchiveBackend {
+    Read(ReadArchiveBackend),
+    Write(WriteArchiveBackend),
+}
+
+impl From<ReadArchiveBackend> for ArchiveBackend {
+    fn from(b: ReadArchiveBackend) -> Self {
+        ArchiveBackend::Read(b)
+    }
+}
+
+impl From<WriteArchiveBackend> for ArchiveBackend {
+    fn from(b: WriteArchiveBackend) -> Self {
+        ArchiveBackend::Write(b)
+    }
 }
 
 /// How an archive that does **not** start at byte zero of the file the
@@ -687,7 +734,7 @@ impl Archive {
     #[cfg(feature = "sfx")]
     fn set_logical_source_name_for_raw_naming(&mut self, name: &Path) {
         #[cfg(feature = "libarchive")]
-        if let ArchiveBackend::Libarchive(backend) = &mut self.backend {
+        if let ArchiveBackend::Read(ReadArchiveBackend::Libarchive(backend)) = &mut self.backend {
             backend.set_logical_source_name(name);
         }
         #[cfg(not(feature = "libarchive"))]
@@ -801,7 +848,7 @@ impl Archive {
             #[cfg(feature = "rar-support")]
             ArchiveFormat::Rar | ArchiveFormat::Rar5 => {
                 let unrar = UnrarArchive::open(path)?;
-                ArchiveBackend::Unrar(Box::new(unrar))
+                ArchiveBackend::Read(ReadArchiveBackend::Unrar(Box::new(unrar)))
             }
             #[cfg(not(feature = "rar-support"))]
             ArchiveFormat::Rar | ArchiveFormat::Rar5 => {
@@ -822,12 +869,12 @@ impl Archive {
                 // archives. `ZipArchive::open` handles the no-password case as
                 // a functional superset of the former piz reader.
                 let zip = ZipArchive::open(path)?;
-                ArchiveBackend::ZipReader(Box::new(zip))
+                ArchiveBackend::Read(ReadArchiveBackend::ZipReader(Box::new(zip)))
             }
             #[cfg(feature = "sevenzip")]
             ArchiveFormat::SevenZip => {
                 let sevenz = SevenZArchive::open(path)?;
-                ArchiveBackend::SevenZ(Box::new(sevenz))
+                ArchiveBackend::Read(ReadArchiveBackend::SevenZ(Box::new(sevenz)))
             }
             #[cfg(not(feature = "sevenzip"))]
             ArchiveFormat::SevenZip => {
@@ -858,7 +905,7 @@ impl Archive {
                 #[cfg(feature = "libarchive")]
                 {
                     let libarchive = LibarchiveArchive::open(path)?;
-                    ArchiveBackend::Libarchive(Box::new(libarchive))
+                    ArchiveBackend::Read(ReadArchiveBackend::Libarchive(Box::new(libarchive)))
                 }
                 #[cfg(not(feature = "libarchive"))]
                 {
@@ -934,7 +981,7 @@ impl Archive {
             #[cfg(feature = "rar-support")]
             ArchiveFormat::Rar | ArchiveFormat::Rar5 => {
                 let unrar = UnrarArchive::open_with_password(&path_buf, pwd_str)?;
-                ArchiveBackend::Unrar(Box::new(unrar))
+                ArchiveBackend::Read(ReadArchiveBackend::Unrar(Box::new(unrar)))
             }
             #[cfg(not(feature = "rar-support"))]
             ArchiveFormat::Rar | ArchiveFormat::Rar5 => {
@@ -954,7 +1001,7 @@ impl Archive {
                 // every ZIP; the password path is the same backend as the plain
                 // `Archive::open` ZIP path, just constructed with a password.
                 let zip = ZipArchive::open_with_password(&path_buf, pwd_str)?;
-                ArchiveBackend::ZipReader(Box::new(zip))
+                ArchiveBackend::Read(ReadArchiveBackend::ZipReader(Box::new(zip)))
             }
             // R0002-0014: without this mirror arm ZIP fell through to the
             // catch-all, whose `debug_assert!(!other.supports_encryption())`
@@ -976,7 +1023,7 @@ impl Archive {
             #[cfg(feature = "sevenzip")]
             ArchiveFormat::SevenZip => {
                 let sevenz = SevenZArchive::open_with_password(&path_buf, pwd_str)?;
-                ArchiveBackend::SevenZ(Box::new(sevenz))
+                ArchiveBackend::Read(ReadArchiveBackend::SevenZ(Box::new(sevenz)))
             }
             #[cfg(not(feature = "sevenzip"))]
             ArchiveFormat::SevenZip => {
@@ -1713,7 +1760,7 @@ impl Archive {
             return Ok(None);
         };
         Ok(Some(Self::in_place_handle(
-            ArchiveBackend::ZipReader(Box::new(zip)),
+            ArchiveBackend::Read(ReadArchiveBackend::ZipReader(Box::new(zip))),
             path_ref,
             ArchiveFormat::Zip,
             offset,
@@ -1787,7 +1834,7 @@ impl Archive {
             return Ok(None);
         };
         Ok(Some(Self::in_place_handle(
-            ArchiveBackend::Unrar(Box::new(rar)),
+            ArchiveBackend::Read(ReadArchiveBackend::Unrar(Box::new(rar))),
             path_ref,
             format,
             offset,
@@ -1902,7 +1949,7 @@ impl Archive {
             return Ok(None);
         };
         Ok(Some(Self::in_place_handle(
-            ArchiveBackend::SevenZ(Box::new(sevenz)),
+            ArchiveBackend::Read(ReadArchiveBackend::SevenZ(Box::new(sevenz))),
             path_ref,
             ArchiveFormat::SevenZip,
             offset,
@@ -2243,16 +2290,17 @@ impl Archive {
         }
         match &self.backend {
             #[cfg(feature = "rar-support")]
-            ArchiveBackend::Unrar(unrar) => unrar.has_recovery_record(),
+            ArchiveBackend::Read(ReadArchiveBackend::Unrar(unrar)) => unrar.has_recovery_record(),
             // Other formats don't support recovery records
             #[cfg(feature = "sevenzip")]
-            ArchiveBackend::SevenZ(_) => Ok(false),
+            ArchiveBackend::Read(ReadArchiveBackend::SevenZ(_)) => Ok(false),
             #[cfg(feature = "libarchive")]
-            ArchiveBackend::Libarchive(_) => Ok(false),
+            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_))
+            | ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => Ok(false),
             #[cfg(feature = "zip-write")]
-            ArchiveBackend::ZipWriter(_) => Ok(false),
+            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => Ok(false),
             #[cfg(feature = "zip-read")]
-            ArchiveBackend::ZipReader(_) => Ok(false),
+            ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => Ok(false),
         }
     }
 
@@ -2296,15 +2344,18 @@ impl Archive {
     pub fn take_backend_warnings(&self) -> Vec<crate::error::ArchiveWarning> {
         match &self.backend {
             #[cfg(feature = "libarchive")]
-            ArchiveBackend::Libarchive(backend) => backend.take_backend_warnings(),
+            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(backend))
+            | ArchiveBackend::Write(WriteArchiveBackend::Libarchive(backend)) => {
+                backend.take_backend_warnings()
+            }
             #[cfg(feature = "rar-support")]
-            ArchiveBackend::Unrar(_) => Vec::new(),
+            ArchiveBackend::Read(ReadArchiveBackend::Unrar(_)) => Vec::new(),
             #[cfg(feature = "sevenzip")]
-            ArchiveBackend::SevenZ(_) => Vec::new(),
+            ArchiveBackend::Read(ReadArchiveBackend::SevenZ(_)) => Vec::new(),
             #[cfg(feature = "zip-write")]
-            ArchiveBackend::ZipWriter(_) => Vec::new(),
+            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => Vec::new(),
             #[cfg(feature = "zip-read")]
-            ArchiveBackend::ZipReader(_) => Vec::new(),
+            ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => Vec::new(),
         }
     }
 
@@ -2365,16 +2416,17 @@ impl Archive {
         }
         match &self.backend {
             #[cfg(feature = "rar-support")]
-            ArchiveBackend::Unrar(unrar) => unrar.recovery_percentage(),
+            ArchiveBackend::Read(ReadArchiveBackend::Unrar(unrar)) => unrar.recovery_percentage(),
             // Other formats don't support recovery records
             #[cfg(feature = "sevenzip")]
-            ArchiveBackend::SevenZ(_) => Ok(None),
+            ArchiveBackend::Read(ReadArchiveBackend::SevenZ(_)) => Ok(None),
             #[cfg(feature = "libarchive")]
-            ArchiveBackend::Libarchive(_) => Ok(None),
+            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_))
+            | ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => Ok(None),
             #[cfg(feature = "zip-write")]
-            ArchiveBackend::ZipWriter(_) => Ok(None),
+            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => Ok(None),
             #[cfg(feature = "zip-read")]
-            ArchiveBackend::ZipReader(_) => Ok(None),
+            ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => Ok(None),
         }
     }
 
@@ -2446,21 +2498,22 @@ impl Archive {
         }
         match &self.backend {
             #[cfg(feature = "rar-support")]
-            ArchiveBackend::Unrar(unrar) => unrar.is_solid(),
+            ArchiveBackend::Read(ReadArchiveBackend::Unrar(unrar)) => unrar.is_solid(),
             #[cfg(feature = "sevenzip")]
-            ArchiveBackend::SevenZ(sevenz) => sevenz.is_solid(),
+            ArchiveBackend::Read(ReadArchiveBackend::SevenZ(sevenz)) => sevenz.is_solid(),
             #[cfg(feature = "zip-write")]
-            ArchiveBackend::ZipWriter(_) => {
+            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => {
                 // ZIP, TAR, and other formats don't support solid compression
                 Ok(false)
             }
             #[cfg(feature = "zip-read")]
-            ArchiveBackend::ZipReader(_) => {
+            ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => {
                 // ZIP, TAR, and other formats don't support solid compression
                 Ok(false)
             }
             #[cfg(feature = "libarchive")]
-            ArchiveBackend::Libarchive(_) => Ok(false),
+            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_))
+            | ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => Ok(false),
         }
     }
 
@@ -2657,16 +2710,22 @@ impl Archive {
     pub(crate) fn bound_file_identity(&self) -> Option<crate::fs_identity::FileIdentity> {
         match &self.backend {
             #[cfg(feature = "rar-support")]
-            ArchiveBackend::Unrar(unrar) => unrar.bound_identity(),
+            ArchiveBackend::Read(ReadArchiveBackend::Unrar(unrar)) => unrar.bound_identity(),
             #[cfg(feature = "sevenzip")]
-            ArchiveBackend::SevenZ(sevenz) => sevenz.bound_identity(),
+            ArchiveBackend::Read(ReadArchiveBackend::SevenZ(sevenz)) => sevenz.bound_identity(),
             #[cfg(feature = "zip-read")]
-            ArchiveBackend::ZipReader(zip) => zip.bound_identity(),
+            ArchiveBackend::Read(ReadArchiveBackend::ZipReader(zip)) => zip.bound_identity(),
             #[cfg(feature = "libarchive")]
-            ArchiveBackend::Libarchive(libarchive) => libarchive.bound_identity(),
+            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(libarchive)) => {
+                libarchive.bound_identity()
+            }
+            // A libarchive WRITE handle is on the same footing as the ZIP
+            // writer below: nothing is on disk yet to bind to.
+            #[cfg(feature = "libarchive")]
+            ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => None,
             // Write mode: there is no archive on disk yet to bind to.
             #[cfg(feature = "zip-write")]
-            ArchiveBackend::ZipWriter(_) => None,
+            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => None,
         }
     }
 
@@ -2747,7 +2806,7 @@ impl Archive {
         // itself measured through the volume chain's own per-part identity
         // check rather than a second round of stats.
         #[cfg(feature = "sevenzip")]
-        if let ArchiveBackend::SevenZ(sevenz) = &self.backend
+        if let ArchiveBackend::Read(ReadArchiveBackend::SevenZ(sevenz)) = &self.backend
             && let Some(total) = sevenz.multipart_payload_len(op)?
         {
             return Ok(total);
@@ -2833,17 +2892,23 @@ impl Archive {
 fn finalize_write_backend(backend: &mut ArchiveBackend) -> Result<()> {
     match backend {
         #[cfg(feature = "zip-write")]
-        ArchiveBackend::ZipWriter(writer) => writer.finish(),
+        ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(writer)) => writer.finish(),
         #[cfg(feature = "libarchive")]
-        ArchiveBackend::Libarchive(b) => b.close_write(),
+        ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => b.close_write(),
+        #[cfg(feature = "libarchive")]
+        ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_)) => {
+            Err(ArchiveError::read_only_backend(crate::error::ops::FINISH))
+        }
         #[cfg(feature = "rar-support")]
-        ArchiveBackend::Unrar(_) => Err(ArchiveError::read_only_backend(crate::error::ops::FINISH)),
+        ArchiveBackend::Read(ReadArchiveBackend::Unrar(_)) => {
+            Err(ArchiveError::read_only_backend(crate::error::ops::FINISH))
+        }
         #[cfg(feature = "sevenzip")]
-        ArchiveBackend::SevenZ(_) => {
+        ArchiveBackend::Read(ReadArchiveBackend::SevenZ(_)) => {
             Err(ArchiveError::read_only_backend(crate::error::ops::FINISH))
         }
         #[cfg(feature = "zip-read")]
-        ArchiveBackend::ZipReader(_) => {
+        ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => {
             Err(ArchiveError::read_only_backend(crate::error::ops::FINISH))
         }
     }

@@ -4,7 +4,7 @@
 
 mod manifest;
 
-use crate::archive::{Archive, ArchiveBackend, ArchiveMode};
+use crate::archive::{Archive, ArchiveBackend, ArchiveMode, WriteArchiveBackend};
 use crate::error::{ArchiveError, Result};
 #[cfg(feature = "libarchive")]
 use crate::ffi::libarchive_wrapper::LibarchiveArchive;
@@ -40,9 +40,11 @@ impl Archive {
         }
         match &mut self.backend {
             #[cfg(feature = "zip-write")]
-            ArchiveBackend::ZipWriter(w) => Ok(WriteBackend::Zip(w)),
+            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => Ok(WriteBackend::Zip(w)),
             #[cfg(feature = "libarchive")]
-            ArchiveBackend::Libarchive(b) => Ok(WriteBackend::Libarchive(b)),
+            ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
+                Ok(WriteBackend::Libarchive(b))
+            }
             // In a build whose only writer is libarchive the arm above is
             // total, so this one is unreachable — but it is not removable:
             // any profile carrying a read backend (or `zip-write`) needs it.
@@ -218,7 +220,7 @@ impl Archive {
                 } else {
                     ZipWriter::create(&path_buf, &mut options)?
                 };
-                ArchiveBackend::ZipWriter(Box::new(writer))
+                ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(Box::new(writer)))
             }
             #[cfg(feature = "libarchive")]
             _ => {
@@ -228,7 +230,7 @@ impl Archive {
                 } else {
                     LibarchiveArchive::create(&path_buf, format, &mut options)?
                 };
-                ArchiveBackend::Libarchive(Box::new(libarchive))
+                ArchiveBackend::Write(WriteArchiveBackend::Libarchive(Box::new(libarchive)))
             }
             #[cfg(not(feature = "libarchive"))]
             _ => {

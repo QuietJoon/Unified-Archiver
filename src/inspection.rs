@@ -7,7 +7,7 @@
     not(any(feature = "create", feature = "modify")),
     allow(unused_imports)
 )]
-use crate::archive::{Archive, ArchiveBackend};
+use crate::archive::{Archive, ArchiveBackend, WriteArchiveBackend};
 use crate::entry::{ArchiveEntry, EntryType};
 use crate::error::ops;
 use crate::error::{ArchiveError, ArchiveWarning, Result};
@@ -270,9 +270,11 @@ impl Archive {
         if self.mode == ArchiveMode::Write {
             return match &self.backend {
                 #[cfg(feature = "zip-write")]
-                ArchiveBackend::ZipWriter(w) => Ok(w.entries_written()),
+                ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => Ok(w.entries_written()),
                 #[cfg(feature = "libarchive")]
-                ArchiveBackend::Libarchive(b) => Ok(b.entries_written()),
+                ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
+                    Ok(b.entries_written())
+                }
                 // R0071-0013: a Write-mode archive whose backend is
                 // not a writer would mean a constructor / invariant
                 // bug — surface it as an internal error instead of

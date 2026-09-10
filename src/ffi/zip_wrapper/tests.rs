@@ -24,7 +24,7 @@ fn test_zip_wrapper_open_valid() {
 /// reports.
 #[test]
 fn validate_then_list_files_serves_the_cached_listing() {
-    use crate::archive::{Archive, ArchiveBackend};
+    use crate::archive::{Archive, ArchiveBackend, ReadArchiveBackend};
     use std::sync::Arc;
 
     let archive = Archive::open(fixture("test.zip")).unwrap();
@@ -33,7 +33,7 @@ fn validate_then_list_files_serves_the_cached_listing() {
     // reason to drop the guard that keeps the assertion honest in profiles
     // where it is refutable (AD 0058).
     #[allow(irrefutable_let_patterns)]
-    let ArchiveBackend::ZipReader(zip) = &archive.backend else {
+    let ArchiveBackend::Read(ReadArchiveBackend::ZipReader(zip)) = &archive.backend else {
         panic!("a .zip must open on the ZipReader backend");
     };
 
