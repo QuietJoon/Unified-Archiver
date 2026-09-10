@@ -93,9 +93,7 @@
 //! they share (D1/D2 backend trait + Archive split) already has AD
 //! 0053. Use that as the umbrella reference.
 
-use crate::archive::{
-    ArchiveBackend, ArchiveMode, ArchiveState, ReadArchiveBackend, WriteArchiveBackend,
-};
+use crate::archive::{ArchiveBackend, ArchiveMode, ArchiveState, ReadArchiveBackend};
 use crate::entry::ArchiveEntry;
 use crate::error::{ArchiveError, ArchiveWarning, Result};
 use crate::streaming::StreamingExtractor;
@@ -982,10 +980,10 @@ pub(crate) fn read_backend_view(backend: &ArchiveBackend) -> Option<&dyn ReadBac
         ArchiveBackend::Read(ReadArchiveBackend::ZipReader(z)) => Some(z.as_ref()),
         #[cfg(feature = "libarchive")]
         ArchiveBackend::Read(ReadArchiveBackend::Libarchive(l)) => Some(l.as_ref()),
-        #[cfg(feature = "libarchive")]
-        ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => None,
-        #[cfg(feature = "zip-write")]
-        ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => None,
+        // The whole write half, once and ungated: a writer is not a
+        // `ReadBackend`, and in a profile with no writer compiled in the
+        // variant is uninhabited but still needs an arm.
+        ArchiveBackend::Write(_) => None,
     }
 }
 

@@ -3,7 +3,9 @@
 //! This module provides methods for extracting files from archives, including
 //! full extraction, single file extraction, streaming extraction, and filtered extraction.
 
-use crate::archive::{ArchiveBackend, ArchiveState, ReadArchiveBackend, WriteArchiveBackend};
+#[cfg(feature = "libarchive")]
+use crate::archive::WriteArchiveBackend;
+use crate::archive::{ArchiveBackend, ArchiveState, ReadArchiveBackend};
 use crate::entry::ArchiveEntry;
 use crate::error::ops;
 use crate::error::{ArchiveError, ArchiveWarning, Result, ResultWithWarnings};
@@ -727,18 +729,13 @@ impl ArchiveState {
                     options.preserve_times,
                     options.verify_crc32,
                 ),
-            #[cfg(feature = "zip-write")]
-            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => {
-                Err(ArchiveError::write_mode_only(ops::EXTRACT_FILE))
-            }
-            // The split makes this reachable as a distinct arm where the flat
-            // enum collapsed it into the read one: a libarchive handle open
-            // for WRITING cannot extract, and now says so here rather than
-            // failing inside the reader.
-            #[cfg(feature = "libarchive")]
-            ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => {
-                Err(ArchiveError::write_mode_only(ops::EXTRACT_FILE))
-            }
+            // The split collapses this to one arm and fixes a case on the
+            // way: the flat enum matched `Libarchive` once and served both
+            // modes through the reader, so a libarchive handle open for
+            // WRITING reached the reader and failed inside it. Every writer
+            // now refuses here, and ungated — see `has_recovery_record` in
+            // `src/archive.rs`.
+            ArchiveBackend::Write(_) => Err(ArchiveError::write_mode_only(ops::EXTRACT_FILE)),
             #[cfg(feature = "zip-read")]
             ArchiveBackend::Read(ReadArchiveBackend::ZipReader(zip)) => zip
                 .extract_file_with_options_preserve(

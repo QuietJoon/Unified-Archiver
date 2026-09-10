@@ -1950,12 +1950,17 @@ impl ArchiveState {
             #[cfg(feature = "sevenzip")]
             ArchiveBackend::Read(ReadArchiveBackend::SevenZ(_)) => Ok(false),
             #[cfg(feature = "libarchive")]
-            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_))
-            | ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => Ok(false),
-            #[cfg(feature = "zip-write")]
-            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => Ok(false),
+            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_)) => Ok(false),
             #[cfg(feature = "zip-read")]
             ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => Ok(false),
+            // One arm for the whole write half. Since the split it can be
+            // written once instead of per writer, and it has to be written
+            // unconditionally: in a profile with no write backend at all
+            // `WriteArchiveBackend` is uninhabited, but exhaustiveness
+            // checking still wants the arm (`exhaustive_patterns` is
+            // unstable), so a `#[cfg]`-gated arm would leave `read-minimal`
+            // non-exhaustive.
+            ArchiveBackend::Write(_) => Ok(false),
         }
     }
 
@@ -1970,10 +1975,10 @@ impl ArchiveState {
             ArchiveBackend::Read(ReadArchiveBackend::Unrar(_)) => Vec::new(),
             #[cfg(feature = "sevenzip")]
             ArchiveBackend::Read(ReadArchiveBackend::SevenZ(_)) => Vec::new(),
-            #[cfg(feature = "zip-write")]
-            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => Vec::new(),
             #[cfg(feature = "zip-read")]
             ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => Vec::new(),
+            // See `has_recovery_record` for why this arm is not `#[cfg]`-gated.
+            ArchiveBackend::Write(_) => Vec::new(),
         }
     }
 
@@ -2045,19 +2050,17 @@ impl ArchiveState {
             ArchiveBackend::Read(ReadArchiveBackend::Unrar(unrar)) => unrar.is_solid(),
             #[cfg(feature = "sevenzip")]
             ArchiveBackend::Read(ReadArchiveBackend::SevenZ(sevenz)) => sevenz.is_solid(),
-            #[cfg(feature = "zip-write")]
-            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => {
-                // ZIP, TAR, and other formats don't support solid compression
-                Ok(false)
-            }
+            // No writer produces a solid archive through this crate, and
+            // that is one statement now rather than one per writer. Ungated —
+            // see `has_recovery_record`.
+            ArchiveBackend::Write(_) => Ok(false),
             #[cfg(feature = "zip-read")]
             ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => {
                 // ZIP, TAR, and other formats don't support solid compression
                 Ok(false)
             }
             #[cfg(feature = "libarchive")]
-            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_))
-            | ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => Ok(false),
+            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_)) => Ok(false),
         }
     }
 
@@ -2167,13 +2170,10 @@ impl ArchiveState {
             ArchiveBackend::Read(ReadArchiveBackend::Libarchive(libarchive)) => {
                 libarchive.bound_identity()
             }
-            // A libarchive WRITE handle is on the same footing as the ZIP
-            // writer below: nothing is on disk yet to bind to.
-            #[cfg(feature = "libarchive")]
-            ArchiveBackend::Write(WriteArchiveBackend::Libarchive(_)) => None,
-            // Write mode: there is no archive on disk yet to bind to.
-            #[cfg(feature = "zip-write")]
-            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(_)) => None,
+            // Write mode: there is no archive on disk yet to bind to, and
+            // that is true of every writer, so the split lets it be said
+            // once. Ungated — see `has_recovery_record`.
+            ArchiveBackend::Write(_) => None,
         }
     }
 
@@ -2320,11 +2320,18 @@ impl ArchiveState {
 /// paths in lockstep — previously each path carried its own match block that
 /// could drift.
 fn finalize_write_backend(backend: &mut ArchiveBackend) -> Result<()> {
+    // The one dispatch where the write half is the interesting side, so it
+    // stays per-writer; the read half collapses instead.
     match backend {
         #[cfg(feature = "zip-write")]
         ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(writer)) => writer.finish(),
         #[cfg(feature = "libarchive")]
         ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => b.close_write(),
+        // In a profile with no writer compiled in the variant is uninhabited
+        // and every arm above is `#[cfg]`-gated away, so this catch-all is
+        // what keeps the match exhaustive there.
+        #[cfg(not(any(feature = "zip-write", feature = "libarchive")))]
+        ArchiveBackend::Write(_) => Err(ArchiveError::read_only_backend(crate::error::ops::FINISH)),
         #[cfg(feature = "libarchive")]
         ArchiveBackend::Read(ReadArchiveBackend::Libarchive(_)) => {
             Err(ArchiveError::read_only_backend(crate::error::ops::FINISH))

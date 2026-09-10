@@ -27,10 +27,13 @@ use crate::archive::{ArchiveState, PayloadAccess};
 use crate::entry::ArchiveEntry;
 use crate::error::{ArchiveWarning, Result, ResultWithWarnings};
 use crate::format::ArchiveFormat;
-use crate::inspection::{MultipartLayout, SizedContentTotal, ValidationReport};
+use crate::inspection::MultipartLayout;
+#[cfg(feature = "integrity")]
+use crate::inspection::{SizedContentTotal, ValidationReport};
 #[cfg(feature = "modify")]
 use crate::modification::ModificationOptions;
 use crate::options::ExtractionOptions;
+#[cfg(feature = "sfx")]
 use crate::security::ExtractionLimits;
 use std::path::{Path, PathBuf};
 
@@ -63,13 +66,15 @@ impl Archive {
     /// moved — they still construct through the public constructors, which
     /// is what makes them worth keeping as facade coverage, and then reach
     /// the implementation through here.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
+    #[allow(dead_code)] // not every feature profile's tests reach it
     pub(crate) fn state(&self) -> &ArchiveState {
         &self.state
     }
 
     /// Mutable counterpart to [`Self::state`].
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
+    #[allow(dead_code)] // not every feature profile's tests reach it
     pub(crate) fn state_mut(&mut self) -> &mut ArchiveState {
         &mut self.state
     }
@@ -776,6 +781,7 @@ impl Archive {
     /// # Returns
     /// * `Ok(Archive)` - Archive handle in Write mode
     /// * `Err` - If creation fails
+    #[cfg(feature = "create")]
     pub fn create(
         path: impl AsRef<Path>,
         options: crate::options::CompressionOptions,
@@ -795,6 +801,7 @@ impl Archive {
     /// `Self::create(path, opts.into())` — the lowering goes
     /// through the same writer construction path so any landed
     /// behavioural fix applies to both surfaces.
+    #[cfg(feature = "create")]
     pub fn create_zip(
         path: impl AsRef<Path>,
         opts: crate::options::ZipCompressionOptions,
@@ -809,6 +816,7 @@ impl Archive {
     /// deferred behind an explicit opt-in that has not shipped
     /// (MADR-0027), so the builder exposes no password setter
     /// (R0081-0005) — there is no encrypted-creation state to reject here.
+    #[cfg(feature = "create")]
     pub fn create_seven_zip(
         path: impl AsRef<Path>,
         opts: crate::options::SevenZCompressionOptions,
@@ -823,6 +831,7 @@ impl Archive {
     /// validated against [`ArchiveFormat::can_create`] inside
     /// `Self::create`; passing a non-libarchive-creatable format
     /// surfaces the same `OperationBlocked` as the legacy path.
+    #[cfg(feature = "create")]
     pub fn create_libarchive(
         path: impl AsRef<Path>,
         opts: crate::options::LibarchiveCompressionOptions,
@@ -839,6 +848,7 @@ impl Archive {
     /// # Returns
     /// * `Ok(())` - File added successfully
     /// * `Err` - If archive not in Write mode or add fails
+    #[cfg(feature = "create")]
     pub fn add_file_from_data(&mut self, path: &str, data: &[u8]) -> Result<()> {
         self.state.add_file_from_data(path, data)
     }
@@ -852,6 +862,7 @@ impl Archive {
     /// to a different archive entry name. Callers with non-UTF-8
     /// filenames should pass an explicit archive path via
     /// [`Self::add_file_from_path_as`].
+    #[cfg(feature = "create")]
     pub fn add_file_from_path(&mut self, path: impl AsRef<Path>) -> Result<()> {
         self.state.add_file_from_path(path)
     }
@@ -861,6 +872,7 @@ impl Archive {
     /// # Arguments
     /// * `fs_path` - Path on filesystem to read from
     /// * `archive_path` - Path to store as within archive
+    #[cfg(feature = "create")]
     pub fn add_file_from_path_as(
         &mut self,
         fs_path: impl AsRef<Path>,
@@ -875,6 +887,7 @@ impl Archive {
     /// earlier add already staged this normalized path as a directory,
     /// the call is a no-op success rather than a duplicate
     /// central-directory record.
+    #[cfg(feature = "create")]
     pub fn add_directory(&mut self, path: &str) -> Result<()> {
         self.state.add_directory(path)
     }
@@ -938,6 +951,7 @@ impl Archive {
     /// likewise releases the reservations, but entries already emitted
     /// stay in the output stream — as before, a partway recursive add
     /// leaves a partial archive that the caller should discard.
+    #[cfg(feature = "create")]
     pub fn add_directory_recursive(&mut self, path: impl AsRef<Path>) -> Result<()> {
         self.state.add_directory_recursive(path)
     }
@@ -2076,6 +2090,7 @@ impl Archive {
     ///   sole `zip`-crate backend reads the 0x5455 extended-timestamp
     ///   extra field from each central-directory record (OI-0065-002).
     /// - `compression`: overrides compression settings during archive recreation.
+    #[cfg(feature = "modify")]
     pub fn modify_with_options(
         path: impl AsRef<Path>,
         options: ModificationOptions,
@@ -2097,6 +2112,7 @@ impl Archive {
     /// path) or [`Archive::add_entry_from_reader`] (owned reader);
     /// both stream the payload at commit time without buffering the
     /// entire entry.
+    #[cfg(feature = "modify")]
     pub fn add_entry(&mut self, path: &str, data: &[u8]) -> Result<()> {
         self.state.add_entry(path, data)
     }
@@ -2120,6 +2136,7 @@ impl Archive {
     /// This is the recommended path for large file adds — the
     /// payload never buffers in RAM and the writer's per-backend
     /// fast path handles compression directly from the file.
+    #[cfg(feature = "modify")]
     pub fn add_entry_from_path(&mut self, archive_path: &str, fs_path: &Path) -> Result<()> {
         self.state.add_entry_from_path(archive_path, fs_path)
     }
@@ -2149,6 +2166,7 @@ impl Archive {
     /// `commit_changes` if you need to swap out a reader-source entry;
     /// after a failed commit, open a fresh `Archive::modify()` and
     /// requeue.
+    #[cfg(feature = "modify")]
     pub fn add_entry_from_reader<R>(
         &mut self,
         archive_path: &str,
@@ -2165,6 +2183,7 @@ impl Archive {
     ///
     /// In Modify mode, this tracks the directory addition. Changes are applied
     /// when `commit_changes()` is called.
+    #[cfg(feature = "modify")]
     pub fn add_directory_entry(&mut self, path: &str) -> Result<()> {
         self.state.add_directory_entry(path)
     }
@@ -2180,6 +2199,7 @@ impl Archive {
     /// removal. Zero means the path did not appear in the source listing —
     /// callers who need strict removal semantics should check the return
     /// value. Changes are applied when `commit_changes()` is called.
+    #[cfg(feature = "modify")]
     pub fn remove_entry(&mut self, path: &str) -> Result<usize> {
         self.state.remove_entry(path)
     }
@@ -2189,6 +2209,7 @@ impl Archive {
     /// Targets the exact entry at positional index `id` within `list_files()`
     /// order — the precise removal API for archives containing duplicate
     /// paths.
+    #[cfg(feature = "modify")]
     pub fn remove_entry_by_id(&mut self, id: usize) -> Result<()> {
         self.state.remove_entry_by_id(id)
     }
@@ -2208,6 +2229,7 @@ impl Archive {
     /// return value before adding. The intentional silent-add shape
     /// mirrors `tar --update` and matches the contract documented on
     /// `remove_entry`.
+    #[cfg(feature = "modify")]
     pub fn replace_entry(&mut self, path: &str, data: &[u8]) -> Result<()> {
         self.state.replace_entry(path, data)
     }
@@ -2219,6 +2241,7 @@ impl Archive {
     /// `add_entry_from_path(path, fs_path)`. The same zero-match-is-
     /// silent semantic applies — if the path does not exist in the
     /// source listing, the new entry is added regardless.
+    #[cfg(feature = "modify")]
     pub fn replace_entry_from_path(&mut self, path: &str, fs_path: &Path) -> Result<()> {
         self.state.replace_entry_from_path(path, fs_path)
     }
@@ -2228,6 +2251,7 @@ impl Archive {
     /// Symmetric `_from_reader` companion to [`Self::replace_entry`].
     /// `size` follows the same `Some` / `None` contract as
     /// [`Self::add_entry_from_reader`].
+    #[cfg(feature = "modify")]
     pub fn replace_entry_from_reader<R>(
         &mut self,
         path: &str,
@@ -2360,10 +2384,12 @@ impl Archive {
     ///
     /// # Errors
     /// Returns error if not in Modify mode or if I/O operations fail.
+    #[cfg(feature = "modify")]
     pub fn commit_changes(self) -> Result<()> {
         self.state.commit_changes()
     }
 
+    #[cfg(feature = "modify")]
     pub fn commit_changes_with_warnings(self) -> Result<ResultWithWarnings<()>> {
         self.state.commit_changes_with_warnings()
     }
