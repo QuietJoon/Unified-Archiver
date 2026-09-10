@@ -55,10 +55,60 @@ pub const BASELINE_CANDIDATES: [&str; 2] = ["7zz", "7z"];
 pub const WARMUPS: usize = 1;
 pub const SAMPLES: usize = 5;
 
+/// The container format a lane measures.
+///
+/// SC-010 promises "across all supported formats", and MADR-0033 defined
+/// the measurement for ZIP only. These are the families a lane can build
+/// without a third-party binary, which is the constraint that decides the
+/// set — see [`Family::Rar`]'s absence, explained on [`SHAPES`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    /// DEFLATE ZIP, built in-process through the `zip` dev-dependency.
+    Zip,
+    /// LZMA2 7z, built by invoking the baseline archiver itself.
+    ///
+    /// Built by `7zz` rather than by this crate on purpose: a fixture the
+    /// implementation under test also *wrote* invites the question of
+    /// whether it was written in a shape that suits its own reader.
+    SevenZ,
+    /// Stored (uncompressed) TAR, built by the baseline archiver.
+    ///
+    /// Stored, not `.tar.gz`, and the reason is that the comparison would
+    /// otherwise not be one: `7zz x archive.tar.gz` unwraps one layer and
+    /// yields `archive.tar`, while this crate extracts the members. Plain
+    /// `.tar` is the shape where both sides do the same work. What it
+    /// therefore measures is per-entry and I/O cost with no decode at all,
+    /// which is worth having precisely because it isolates the half the
+    /// ZIP and 7z lanes cannot separate.
+    Tar,
+}
+
+impl Family {
+    pub fn label(self) -> &'static str {
+        match self {
+            Family::Zip => "zip",
+            Family::SevenZ => "7z",
+            Family::Tar => "tar",
+        }
+    }
+
+    /// Fixture file extension, which is also how the baseline picks its
+    /// handler.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Family::Zip => "zip",
+            Family::SevenZ => "7z",
+            Family::Tar => "tar",
+        }
+    }
+}
+
 /// One archive shape the comparison runs against.
 pub struct Shape {
     /// Stable identifier, used in the report and in ticket references.
     pub name: &'static str,
+    /// Container format this lane measures.
+    pub family: Family,
     pub members: usize,
     pub member_bytes: usize,
     /// Whether this shape counts toward the SC-010 promise.
@@ -89,6 +139,12 @@ impl Shape {
         self.members * self.member_bytes
     }
 
+    /// Report label: family and shape, so two lanes over the same shape
+    /// in different formats cannot be confused for each other.
+    pub fn label(&self) -> String {
+        format!("{}/{}", self.family.label(), self.name)
+    }
+
     /// Whether `ratio` satisfies SC-010's promise for this shape.
     ///
     /// Only meaningful for in-scope shapes; an out-of-scope shape is measured
@@ -104,7 +160,8 @@ impl Shape {
 /// next to the machine that set it. Re-record deliberately, in a commit that
 /// says why, rather than nudging a number until the bench goes green.
 pub const RECORDED_ON: &str = "Apple arm64, macOS 25.6; 7-Zip 26.03 (arm64); \
-     destination /Volumes/Temp (HFS+ on a RAM disk); 2026-09-09";
+     destination /Volumes/Temp (HFS+ on a RAM disk); ZIP lanes 2026-09-09, \
+     7z and tar lanes 2026-09-10";
 
 /// The defined SC-010 fixture set.
 ///
@@ -120,9 +177,35 @@ pub const RECORDED_ON: &str = "Apple arm64, macOS 25.6; 7-Zip 26.03 (arm64); \
 /// under 5% of the measurement, inside the baseline's own startup noise. That
 /// made the lane a guard which could not fail for the right reason, so the set
 /// now spans four orders of magnitude of entry size.
-pub const SHAPES: [Shape; 4] = [
+///
+/// ## Why RAR is not here
+///
+/// SC-010 says "across all supported formats" and this set covers three of
+/// four. RAR is absent because **this crate cannot create a RAR archive** —
+/// the reader is the vendored UnRAR library and creation needs a third-party
+/// WinRAR install on one platform — so a RAR lane would need a committed
+/// fixture, and the project's RAR fixtures are produced by
+/// `scripts/generate-rar-fixtures.sh`, a standalone script that is
+/// deliberately not part of any build, test or bench. A fixed-size committed
+/// fixture also could not span the entry-size axis that the shapes exist to
+/// cover. RAR extraction speed is therefore unmeasured against SC-010, and
+/// saying so is more useful than a lane built on the one archive shape that
+/// happens to be checked in.
+///
+/// ## What the non-ZIP lanes are for
+///
+/// Only `single_large` and `ten_mib` are repeated per family. The per-entry
+/// shapes (`many_small`, `tiny_swarm`) are deliberately ZIP-only: their cost
+/// is this crate's own durability policy — two `fcntl(F_FULLFSYNC)` per entry
+/// plus atomic tempfile staging — which is format-independent by construction,
+/// so repeating them per family would triple the runtime to re-measure one
+/// number. The `tar` lanes are the ones that isolate it from the other side:
+/// stored TAR has no decode at all, so whatever ratio it shows is per-entry
+/// and I/O cost with the decoder taken out of the picture.
+pub const SHAPES: [Shape; 8] = [
     Shape {
         name: "single_large",
+        family: Family::Zip,
         members: 1,
         member_bytes: 32 * 1024 * 1024,
         in_scope: true,
@@ -137,6 +220,7 @@ pub const SHAPES: [Shape; 4] = [
     },
     Shape {
         name: "ten_mib",
+        family: Family::Zip,
         members: 10,
         member_bytes: 1024 * 1024,
         in_scope: true,
@@ -149,6 +233,7 @@ pub const SHAPES: [Shape; 4] = [
     },
     Shape {
         name: "many_small",
+        family: Family::Zip,
         members: 500,
         member_bytes: 64 * 1024,
         in_scope: false,
@@ -164,6 +249,7 @@ pub const SHAPES: [Shape; 4] = [
     },
     Shape {
         name: "tiny_swarm",
+        family: Family::Zip,
         members: 2000,
         member_bytes: 1024,
         in_scope: false,
@@ -175,7 +261,109 @@ pub const SHAPES: [Shape; 4] = [
              visible and ratcheted rather than to gate the promise.",
         ),
     },
+    // ── Beyond ZIP (ticgit `19bf87`) ─────────────────────────────────────
+    //
+    // Same two in-scope shapes, so a family's number is comparable with
+    // ZIP's rather than being read on its own.
+    Shape {
+        name: "single_large",
+        family: Family::SevenZ,
+        members: 1,
+        member_bytes: 32 * 1024 * 1024,
+        in_scope: true,
+        recorded: 1.41,
+        ratchet: 1.65,
+        known_gap: Some(
+            "the worst in-scope lane, and the one whose cause is NOT known. \
+             The `tar` lanes rule out the write path — with the decoder taken \
+             out this crate is faster than the baseline at this shape — and \
+             the earlier `-mmt1/2/4/12` sweep ruled out a threading gap, so \
+             `set_thread_count(1)` is not the explanation either. What is \
+             left is LZMA2 decode itself. Above SC-010's ceiling.",
+        ),
+    },
+    Shape {
+        name: "ten_mib",
+        family: Family::SevenZ,
+        members: 10,
+        member_bytes: 1024 * 1024,
+        in_scope: true,
+        recorded: 1.11,
+        ratchet: 1.35,
+        known_gap: None,
+    },
+    Shape {
+        name: "single_large",
+        family: Family::Tar,
+        members: 1,
+        member_bytes: 32 * 1024 * 1024,
+        in_scope: true,
+        recorded: 0.73,
+        ratchet: 0.90,
+        known_gap: None,
+    },
+    Shape {
+        name: "ten_mib",
+        family: Family::Tar,
+        members: 10,
+        member_bytes: 1024 * 1024,
+        in_scope: true,
+        recorded: 1.09,
+        ratchet: 1.30,
+        known_gap: None,
+    },
 ];
+
+/// Full-scale lanes, run only when `SC010_FULL_SCALE` is set.
+///
+/// `research.md` prescribes a 1 GB fixture for this measurement and the
+/// shipped shapes top out at 32 MiB, chosen so a run does not exhaust
+/// `/Volumes/Temp`. These are the prescribed scale, kept out of the default
+/// set rather than out of the tree: a lane that needs several gigabytes of
+/// destination cannot be on by default on a machine whose scratch volume is
+/// a RAM disk, and pretending the small shapes *are* the prescribed
+/// measurement is how the gap between what a criterion says and what is run
+/// stops being visible.
+///
+/// They carry no `recorded` or `ratchet` value, because none has been taken:
+/// the bench reports them and never fails on them. Recording one means
+/// running it on a machine with the room and committing the number with the
+/// host it came from, the same way [`RECORDED_ON`] does for the rest.
+pub const FULL_SCALE: [Shape; 3] = [
+    Shape {
+        name: "one_gib",
+        family: Family::Zip,
+        members: 1,
+        member_bytes: 1024 * 1024 * 1024,
+        in_scope: true,
+        recorded: 0.0,
+        ratchet: f64::INFINITY,
+        known_gap: Some("unrecorded: no ratchet has been taken at this scale"),
+    },
+    Shape {
+        name: "one_gib",
+        family: Family::SevenZ,
+        members: 1,
+        member_bytes: 1024 * 1024 * 1024,
+        in_scope: true,
+        recorded: 0.0,
+        ratchet: f64::INFINITY,
+        known_gap: Some("unrecorded: no ratchet has been taken at this scale"),
+    },
+    Shape {
+        name: "one_gib",
+        family: Family::Tar,
+        members: 1,
+        member_bytes: 1024 * 1024 * 1024,
+        in_scope: true,
+        recorded: 0.0,
+        ratchet: f64::INFINITY,
+        known_gap: Some("unrecorded: no ratchet has been taken at this scale"),
+    },
+];
+
+/// Environment variable that opts a run in to [`FULL_SCALE`].
+pub const FULL_SCALE_ENV: &str = "SC010_FULL_SCALE";
 
 /// Deterministic, incompressible payload of `len` bytes.
 ///

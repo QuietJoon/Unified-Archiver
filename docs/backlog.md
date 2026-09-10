@@ -217,9 +217,8 @@ this section held before that — the `ArchiveEntry` builder work, filed here th
 days under a heading that said "blocked" — was implemented the same day under ticgit `c1296744` and
 is discharged below.
 
-**`32ae28` and `3fdead` are discharged below (both 2026-09-10).** The three that remain are ordered
-smallest first: `19bf87` reuses a measurement harness that already exists; `05e2de` and `9448d8` are
-both larger than a session and are marked so in their entries. None is blocked and none owes a
+**`32ae28`, `3fdead` and `19bf87` are discharged below (all 2026-09-10).** The two that remain are
+both larger than a session and are marked so in their entries. Neither is blocked and neither owes a
 decision, which is the only thing Type 1 asserts.
 
 ### Offset-aware libarchive opening via client callbacks (ticgit `05e2de`, DEF-001)
@@ -250,21 +249,6 @@ decision, which is the only thing Type 1 asserts.
 - **Background:** Type 1 because AD-0053 already decided the shape and the public v2 surface is
   already clean — `Archive` leaks only through two private helpers, so this is an implementation
   change, not an API redesign. Multi-week, and the largest item in this section.
-
-### Extend SC-010's measurement past ZIP (ticgit `19bf87`)
-- **Type:** 1
-- **Verified:** yes — 2026-09-10; `benches/extraction_ratio.rs` builds ZIP fixtures only
-- **Sources:** ticgit:19bf87, MADR-0033, benches/extraction_ratio.rs, specs/001-unified-archive/research.md
-- **First seen:** 2026-09-10 (registered here)
-- **Description:** MADR-0033 defined SC-010's measurement and implemented it, for ZIP only, as a
-  duration ratio. SC-010 as worded promises "within 20% of native 7zip ... across all supported
-  formats (measured by extraction throughput in MB/s)". 7z, RAR and the TAR family are unmeasured,
-  and the 1 GB fixture `research.md` prescribes is unbuilt.
-- **Background:** Type 1 — MADR-0033 states the extension as open work and owes no further decision;
-  the shapes, sampling and promise-versus-ratchet split are already defined and reusable. The
-  exploratory 7z figure (~1.7x, mostly blocking wait rather than decoder CPU) is explicitly recorded
-  as not-yet-confirmed, so confirming it is part of the work rather than an input to it.
-
 
 ## Type 2 — needs decision
 
@@ -353,6 +337,15 @@ owner ruling and unsupported by RA 5's measurements. Neither had a decision left
   in MADR-0033 are `miniz_oxide`'s inflate against 7-Zip's hand-optimized one, and the two
   `fcntl(F_FULLFSYNC)` calls the baseline never performs — and the second of those is ticgit
   `c4f352`, which is a durability decision the owner has to take.
+- **Narrowed 2026-09-10 by the `tar` lanes (ticgit `19bf87`) — one of the two candidates is
+  eliminated, and a third lane joins the entry.** Stored TAR has no decode at all, so it isolates
+  the write path from the decoder, and with the decoder taken out **this crate is faster than the
+  baseline**: 0.73x at one 32 MiB entry, 1.09x at ten. So at these entry counts the atomic staging
+  and the two `F_FULLFSYNC` calls are *not* what costs the in-scope gap — `c4f352` remains a real
+  cost on the many-entry shapes and is not the cause here. What is left is decode. The entry also
+  widens: `7z/single_large` measures **1.41x**, now the worst in-scope lane, and its cause is
+  unknown — the `tar` lane rules out the write path and the earlier `-mmt1/2/4/12` sweep rules out
+  a threading gap, so `set_thread_count(1)` is not it either.
 
 ### Per-entry double `F_FULLFSYNC` (ticgit `c4f352`)
 - **Type:** 2
@@ -811,6 +804,52 @@ account of what changed and in which direction.
   exit 0. **Residual:** none owed by this entry. The `manual/` bundle's snippets go stale against
   the renamed setters and the removed field access; that is a `write-diataxis-manual` sync job,
   recorded on OI-0076-005 and not hand-patchable.
+
+### Extend SC-010's measurement past ZIP (ticgit `19bf87`)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10; `benches/extraction_ratio.rs` builds ZIP fixtures only
+- **Sources:** ticgit:19bf87, MADR-0033, benches/extraction_ratio.rs, specs/001-unified-archive/research.md
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** MADR-0033 defined SC-010's measurement and implemented it, for ZIP only, as a
+  duration ratio. SC-010 as worded promises "within 20% of native 7zip ... across all supported
+  formats (measured by extraction throughput in MB/s)". 7z, RAR and the TAR family are unmeasured,
+  and the 1 GB fixture `research.md` prescribes is unbuilt.
+- **Background:** Type 1 — MADR-0033 states the extension as open work and owes no further decision;
+  the shapes, sampling and promise-versus-ratchet split are already defined and reusable. The
+  exploratory 7z figure (~1.7x, mostly blocking wait rather than decoder CPU) is explicitly recorded
+  as not-yet-confirmed, so confirming it is part of the work rather than an input to it.
+
+- **DISCHARGED 2026-09-10 — three of four families measured, and the tar lane moved the
+  diagnosis.** `benches/extraction_ratio.rs` gains a family axis: `single_large` and `ten_mib`
+  repeated for LZMA2 7z and stored TAR, both fixtures built by the baseline archiver rather than by
+  this crate — a fixture written by the implementation under test invites the question of whether it
+  was written in a shape that suits its own reader.
+
+  Six in-scope lanes, three of them missing the ceiling: `zip/single_large` 1.27x,
+  `zip/ten_mib` 1.35x, `7z/single_large` **1.41x**. Meeting it: `7z/ten_mib` 1.11x,
+  `tar/single_large` **0.73x**, `tar/ten_mib` 1.09x.
+
+  **The tar lane is the finding, and it points the opposite way from the guess.** Stored TAR has no
+  decode, so it isolates the write path — and with the decoder out of the picture this crate is
+  *faster than 7-Zip* at one large entry. The atomic staging and the two `F_FULLFSYNC` per entry are
+  therefore not what costs the in-scope gap. That narrows ticgit `9a24b8`, which is annotated with
+  it, and it leaves `7z/single_large` as the worst in-scope lane with **no known cause** — the tar
+  lane rules out the write path and the earlier `-mmt1/2/4/12` sweep rules out a threading gap.
+
+  **RAR stays unmeasured, as a decision.** This crate cannot create a RAR archive, so a lane needs a
+  committed fixture, and the RAR fixtures come from a standalone script deliberately outside any
+  build, test or bench — and one fixed fixture could not span the entry-size axis the shapes exist
+  to cover. Recorded in `tests/common/sc010.rs`, MADR-0033 and `spec.md` rather than left to be
+  rediscovered.
+
+  Both smaller halves are done too: absolute MiB/s is printed for each side beside every ratio, so
+  SC-010's own "throughput in MB/s" wording is answerable without arithmetic; and the 1 GB fixture
+  `research.md` prescribes exists as three lanes behind `SC010_FULL_SCALE`, reported and never
+  ratcheted because no value has been recorded at that scale.
+
+  Gate: 2231 passed, 0 failed, 11 ignored, `CARGO_EXIT=0`; bench exit 0 on a second run, so the
+  recorded values reproduce.
+
 
 ### Prove (or disprove) that a multi-volume RAR SFX chain resolves in place (ticgit `3fdead`)
 - **Type:** 1

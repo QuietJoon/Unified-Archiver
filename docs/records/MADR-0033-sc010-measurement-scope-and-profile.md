@@ -158,3 +158,62 @@ As literally worded — throughput in MB/s, across all supported formats — SC-
 measured. This decision defines the measurement for ZIP extraction as a duration ratio; extending
 it to the other backends, and to a full-scale fixture of the kind `research.md` prescribes, remains
 open work.
+
+## Amendment (2026-09-10, ticgit `19bf87` — the measurement covers 7z and TAR, and the tar lane
+moves the diagnosis)
+
+This record defined SC-010's measurement for ZIP extraction and said that extending it to the other
+backends "remains open work". Three of the four families are now measured. The fixture set gains a
+family axis: `single_large` and `ten_mib` are repeated for **7z** (LZMA2, built by the baseline
+archiver) and **stored TAR** (also built by the baseline), so a family's number is comparable with
+ZIP's rather than being read on its own. The per-entry shapes stay ZIP-only, because their cost is
+this crate's own durability policy and is format-independent by construction.
+
+**Measured, same host and destination as the original run:**
+
+| lane | ratio | verdict |
+|------|-------|---------|
+| `zip/single_large` | 1.27x | not met |
+| `zip/ten_mib` | 1.35x | not met |
+| `7z/single_large` | 1.41x | **not met** |
+| `7z/ten_mib` | 1.11x | met |
+| `tar/single_large` | 0.73x | met |
+| `tar/ten_mib` | 1.09x | met |
+
+**The `tar` lane is the one that changes what is known, and it changes it in the opposite direction
+from the guess.** Stored TAR has no decode at all, so it isolates the per-entry and write path from
+the decoder. With the decoder taken out, this crate is *faster than the baseline* at one large entry
+(0.73x) and level with it at ten (1.09x). So at these entry counts the write path — the atomic
+tempfile staging and the two `fcntl(F_FULLFSYNC)` per entry — is **not** what costs the in-scope
+gap. The consequence stands sharply: `zip/single_large`'s 1.27x and `7z/single_large`'s 1.41x are
+decode cost, not I/O policy. The out-of-scope many-entry shapes remain a durability-policy story;
+the in-scope ones are not, and this record previously named both causes together.
+
+`7z/single_large` at 1.41x is now the worst in-scope lane and **its cause is not known**. Two
+candidate explanations are already ruled out: the `tar` lane rules out the write path, and the
+earlier `-mmt1/2/4/12` sweep across ZIP and LZMA2 found the baseline flat, so `set_thread_count(1)`
+(the R0002-0009 memory-DoS mitigation) is not a threading gap being paid. What remains is LZMA2
+decode itself. Saying "not known" is the accurate statement; the shape's `known_gap` says so too,
+rather than repeating a hypothesis that has been refuted.
+
+**RAR stays unmeasured, and this is a decision rather than an omission.** This crate cannot create a
+RAR archive — the reader is the vendored UnRAR library and creation needs a third-party install on
+one platform — so a RAR lane would need a committed fixture, and the project's RAR fixtures come
+from `scripts/generate-rar-fixtures.sh`, a standalone script deliberately outside any build, test or
+bench. A single committed fixture also could not span the entry-size axis the shapes exist to cover.
+SC-010 is therefore measured for three of four families and unmeasured for the fourth, stated rather
+than glossed.
+
+**The MB/s wording.** SC-010 says "extraction throughput in MB/s" and this record defined a duration
+ratio. For a fixed fixture the two are one statement — throughput is `bytes / time`, so the ratio of
+throughputs is the reciprocal of the ratio of times and the byte count cancels. Rather than reword
+the criterion, the bench now prints the absolute MiB/s for both sides beside every ratio, so the
+criterion's own unit is answerable without arithmetic. The ratio remains what the ratchet is taken
+on, because it is the quantity that is stable across fixtures.
+
+**Scale.** `research.md` prescribes a 1 GB fixture and the shipped shapes top out at 32 MiB, sized
+so a run does not exhaust `/Volumes/Temp`. The 1 GiB lanes now exist, one per family, behind the
+`SC010_FULL_SCALE` environment variable. They are reported and never ratcheted: no value has been
+recorded at that scale, and recording one means running it on a machine with the room and committing
+the number with the host it came from.
+

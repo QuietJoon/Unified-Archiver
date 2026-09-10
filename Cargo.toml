@@ -235,5 +235,10 @@ required-features = ["sfx"]
 name = "extraction_ratio"
 harness = false
 test = false
-required-features = ["read", "zip-read"]
+# Widened for ticgit `19bf87`: the lane measures 7z and TAR as well as ZIP,
+# and `libarchive` is what reads the TAR family. Missing any of these is a
+# setup error rather than a reduced run — a partial SC-010 measurement that
+# does not say which formats it skipped is how the criterion came to be
+# believed for formats nobody had measured.
+required-features = ["read", "zip-read", "sevenzip", "libarchive"]
 

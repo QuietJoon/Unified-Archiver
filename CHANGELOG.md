@@ -830,6 +830,32 @@ reinterpreted as response files).
 
 ### Changed
 
+- **SC-010 is now measured for 7z and TAR as well as ZIP, and one of the two suspected causes of
+  the gap is eliminated** (ticgit `19bf87`, MADR-0033 amendment). `benches/extraction_ratio.rs`
+  gains a family axis: `single_large` and `ten_mib` repeated for LZMA2 7z and for stored TAR, both
+  fixtures built by the baseline archiver rather than by this crate. Six in-scope lanes now, and
+  three of them miss the 1.2x ceiling: `zip/single_large` 1.27x, `zip/ten_mib` 1.35x and
+  `7z/single_large` 1.41x. `7z/ten_mib` (1.11x), `tar/single_large` (0.73x) and `tar/ten_mib`
+  (1.09x) meet it.
+
+  **The `tar` lane is the finding.** Stored TAR has no decode, so it isolates the write path from
+  the decoder — and with the decoder out of the picture this crate is *faster than 7-Zip* at one
+  large entry and level at ten. The atomic staging and the two `fcntl(F_FULLFSYNC)` per entry are
+  therefore not what costs the in-scope gap; they remain a real cost on the many-entry shapes, which
+  is a different claim than the one previously made about both together. `7z/single_large` is now
+  the worst in-scope lane and its cause is *unknown*: the tar lane rules out the write path and an
+  earlier `-mmt1/2/4/12` sweep rules out a threading gap.
+
+  **RAR stays unmeasured**, and the reason is recorded rather than glossed: this crate cannot create
+  a RAR archive, so a lane would need a committed fixture, and the RAR fixtures come from a
+  standalone script deliberately outside any build, test or bench.
+
+  Two smaller things the criterion asked for and did not have: the bench prints absolute MiB/s for
+  both sides beside every ratio, so SC-010's own "throughput in MB/s" wording is answerable without
+  arithmetic; and the 1 GB fixture `research.md` prescribes exists as three lanes behind
+  `SC010_FULL_SCALE`, reported and never ratcheted because no value has been recorded at that scale.
+
+
 - **`v2-api` is a default feature.** `Cargo.toml` added it to `default` (owner ruling, 2026-09-03); the default set has since grown to twelve entries — see the `[features]` table in `Cargo.toml` for the current list. A default build exports
   `unified_archive::v2::{ReadArchive, WriteArchive, ModifyArchive}`; the module previously required
   `--features v2-api`. Not a source break — the surface is purely additive — but it changes what a

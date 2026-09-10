@@ -45,7 +45,7 @@ This project implements a unified archive library for Rust that provides a singl
 
 **Performance Goals** (targets under verification — not yet settled as guarantees):
 - Archive inspection: <1s for 10,000 files
-- Extraction: within 20% of native 7zip performance, on identical hardware to an identical destination (SC-010; measurement scope in MADR-0033). Currently not met — 1.27x-1.38x on the in-scope shapes.
+- Extraction: within 20% of native 7zip performance, on identical hardware to an identical destination (SC-010; measurement scope in MADR-0033). Currently not met on 3 of 6 in-scope lanes — `zip/single_large` 1.27x, `zip/ten_mib` 1.35x, `7z/single_large` 1.41x; the two `tar` lanes and `7z/ten_mib` meet it. RAR is unmeasured.
 - SFX detection: <100ms for files up to 10MB
 - Memory usage is backend-dependent. Libarchive truly streams; Piz/SevenZ/UnRAR buffer entries in memory. See per-module notes below.
 

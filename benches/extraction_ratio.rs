@@ -84,10 +84,33 @@ fn main() {
     );
     println!();
 
+    let full_scale = std::env::var_os(sc010::FULL_SCALE_ENV).is_some();
+    if full_scale {
+        println!(
+            "  full scale:   ON ({} set) — the {} GiB lanes `research.md` prescribes are \
+             included. They are reported and never ratcheted; no value has been recorded \
+             at this scale.",
+            sc010::FULL_SCALE_ENV,
+            sc010::FULL_SCALE[0].total_bytes() / (1024 * 1024 * 1024),
+        );
+    } else {
+        println!(
+            "  full scale:   off — set {} to add the 1 GiB lanes `research.md` prescribes. \
+             They need several GiB of free space at the destination, which is why they are \
+             not on by default.",
+            sc010::FULL_SCALE_ENV
+        );
+    }
+    println!();
+
     let mut unmet = Vec::new();
     let mut regressed = Vec::new();
 
-    for shape in &sc010::SHAPES {
+    let lanes = sc010::SHAPES
+        .iter()
+        .chain(sc010::FULL_SCALE.iter().filter(|_| full_scale));
+
+    for shape in lanes {
         let report = run_shape(shape, &baseline, &scratch);
         report.print(shape);
         if !shape.meets_sc010(report.ratio) {
@@ -120,7 +143,7 @@ fn main() {
         for (shape, ratio) in &unmet {
             println!(
                 "  {}: {:.2}x against the {}x promise",
-                shape.name,
+                shape.label(),
                 ratio,
                 sc010::MAX_RATIO
             );
@@ -142,7 +165,10 @@ fn main() {
         for (shape, ratio) in &regressed {
             eprintln!(
                 "  {}: {:.2}x, recorded {:.2}x, ratchet {:.2}x",
-                shape.name, ratio, shape.recorded, shape.ratchet
+                shape.label(),
+                ratio,
+                shape.recorded,
+                shape.ratchet
             );
         }
         eprintln!(
@@ -265,6 +291,68 @@ fn measure_library(archive: &Path, out: &Path) -> Duration {
     start.elapsed()
 }
 
+/// Build the fixture for `shape` at `path`, using `dir` for any staging.
+///
+/// ZIP is built in-process through the `zip` dev-dependency, as it always
+/// was. 7z and TAR are built by invoking the **baseline archiver**, for two
+/// reasons that point the same way. This crate cannot write 7z without
+/// libarchive and writes TAR through it too, so building fixtures with the
+/// implementation under test would make the fixture a product of the thing
+/// being measured — and 7-Zip's own writer is the neutral choice precisely
+/// because it is the other side of the comparison.
+fn build_fixture(shape: &Shape, path: &Path, dir: &Path, baseline: &Baseline) {
+    match shape.family {
+        sc010::Family::Zip => build_zip(path, shape.members, shape.member_bytes, 0xA5A5),
+        sc010::Family::SevenZ => build_with_baseline(shape, path, dir, baseline, "-t7z"),
+        sc010::Family::Tar => build_with_baseline(shape, path, dir, baseline, "-ttar"),
+    }
+}
+
+/// Stage `members` payload files and have the baseline pack them.
+///
+/// The staging directory is removed afterwards: for `single_large` it holds
+/// a second 32 MiB copy of the payload, and the whole point of the shape
+/// sizing is that peak disk stays bounded.
+fn build_with_baseline(
+    shape: &Shape,
+    path: &Path,
+    dir: &Path,
+    baseline: &Baseline,
+    type_switch: &str,
+) {
+    let staging = dir.join("staging");
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging).expect("create fixture staging dir");
+
+    let payload = sc010::incompressible(0xA5A5_u64.wrapping_add(0x9E37_79B9), shape.member_bytes);
+    for i in 0..shape.members {
+        fs::write(staging.join(sc010::member_name(i)), &payload).expect("write fixture member");
+    }
+
+    // `-mx1` on 7z: the fixture is incompressible, so a higher preset buys
+    // nothing but build time. The *extraction* side is what is timed, and
+    // LZMA2's decoder does the same work either way on data that does not
+    // compress.
+    let mut cmd = Command::new(baseline.cli);
+    cmd.args(["a", "-y", type_switch]);
+    if shape.family == sc010::Family::SevenZ {
+        cmd.arg("-mx1");
+    }
+    cmd.arg(path);
+    cmd.arg(staging.join("*"));
+
+    let out = cmd
+        .output()
+        .expect("run baseline archiver to build a fixture");
+    assert!(
+        out.status.success(),
+        "baseline archiver could not build the {} fixture: {}",
+        shape.label(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fs::remove_dir_all(&staging);
+}
+
 /// Build a DEFLATE ZIP of `members` x `member_bytes` incompressible bytes.
 fn build_zip(path: &Path, members: usize, member_bytes: usize, seed: u64) {
     use std::io::Write as _;
@@ -306,16 +394,32 @@ impl Report {
         let (lo_l, mid_l, hi_l) = stats(&self.library);
         let (lo_b, mid_b, hi_b) = stats(&self.baseline);
 
+        // SC-010 is worded in MB/s while this compares durations. For a
+        // fixed fixture the two are the same statement — throughput is
+        // `bytes / time`, so the ratio of throughputs is the reciprocal of
+        // the ratio of times and the constant cancels. Both are printed so
+        // the criterion's own unit is answerable without arithmetic, and so
+        // that a reader can see the absolute rate rather than only a
+        // comparison (ticgit `19bf87`).
+        let mib = shape.total_bytes() as f64 / (1024.0 * 1024.0);
+        let mbps = |ms: f64| mib / (ms / 1e3);
+
         println!(
             "{} — {} x {} = {:.1} MiB uncompressed, {:.1} KiB archived",
-            shape.name,
+            shape.label(),
             shape.members,
             human_bytes(shape.member_bytes),
-            shape.total_bytes() as f64 / (1024.0 * 1024.0),
+            mib,
             self.archive_bytes as f64 / 1024.0,
         );
-        println!("  unified-archive  min {lo_l:8.3} ms  median {mid_l:8.3} ms  max {hi_l:8.3} ms");
-        println!("  baseline         min {lo_b:8.3} ms  median {mid_b:8.3} ms  max {hi_b:8.3} ms");
+        println!(
+            "  unified-archive  min {lo_l:8.3} ms  median {mid_l:8.3} ms  max {hi_l:8.3} ms               ({:.0} MiB/s at the median)",
+            mbps(mid_l)
+        );
+        println!(
+            "  baseline         min {lo_b:8.3} ms  median {mid_b:8.3} ms  max {hi_b:8.3} ms               ({:.0} MiB/s at the median)",
+            mbps(mid_b)
+        );
         println!(
             "  ratio of medians {:.2}x   ratio of minima {:.2}x   [{}]",
             self.ratio,
@@ -348,12 +452,12 @@ impl Report {
 }
 
 fn run_shape(shape: &Shape, baseline: &Baseline, scratch: &Path) -> Report {
-    let dir = scratch.join(shape.name);
+    let dir = scratch.join(format!("{}_{}", shape.family.label(), shape.name));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create shape dir");
 
-    let archive = dir.join("fixture.zip");
-    build_zip(&archive, shape.members, shape.member_bytes, 0xA5A5);
+    let archive = dir.join(format!("fixture.{}", shape.family.extension()));
+    build_fixture(shape, &archive, &dir, baseline);
     let archive_bytes = fs::metadata(&archive).expect("stat fixture").len();
 
     // Each output directory is removed after its sample, outside the timer,
