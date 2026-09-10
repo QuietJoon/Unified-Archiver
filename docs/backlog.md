@@ -217,12 +217,13 @@ this section held before that — the `ArchiveEntry` builder work, filed here th
 days under a heading that said "blocked" — was implemented the same day under ticgit `c1296744` and
 is discharged below.
 
-Ordered smallest first, which is also least-coupled first. `3fdead` is a test to write against
-fixtures that already exist. `32ae28` is one reopen path that did not follow the in-place work the
-other three backends already took, and it is what keeps the executable-extension gate mandatory on
-every in-place arm — so `3fdead` reads more cleanly after it. `05e2de` and `9448d8` are both larger
-than a session and are marked so in their entries; neither is blocked and neither owes a decision,
-which is the only thing Type 1 asserts.
+**`32ae28` is discharged below (2026-09-10).** It was taken first because it was the reopen path
+that did not follow the in-place work the other three backends already took, and because everything
+downstream of it reads more cleanly once it is done. The four that remain are ordered smallest
+first: `3fdead` is a test to write against fixtures that already exist; `19bf87` reuses a
+measurement harness that already exists; `05e2de` and `9448d8` are both larger than a session and
+are marked so in their entries. None is blocked and none owes a decision, which is the only thing
+Type 1 asserts.
 
 ### Prove (or disprove) that a multi-volume RAR SFX chain resolves in place (ticgit `3fdead`)
 - **Type:** 1
@@ -239,21 +240,6 @@ which is the only thing Type 1 asserts.
   outcome is allowed to be either answer. The two things that must hold beyond the offset arithmetic
   are named in the ticket: volume-name derivation when the outer file is `installer.exe` rather than
   `archive.part1.rar`, and the executable-extension gate that every in-place arm requires.
-
-### Offset-aware encrypted reopen (ticgit `32ae28`, DEF-001)
-- **Type:** 1
-- **Verified:** yes — 2026-09-10, from the ticket; `reopen_with_password_if_set` is in
-  `src/extraction.rs`
-- **Sources:** ticgit:32ae28, src/extraction.rs, DEF-001
-- **First seen:** 2026-09-10 (registered here)
-- **Description:** For the single combination "in-place SFX handle + `ExtractionOptions` password",
-  `reopen_with_password_if_set` reopens the OUTER file through `Archive::open_encrypted`, which
-  resolves the embedded payload only through the SFX fallback — which stages, and stages under the
-  default cap rather than the caller's. The result is correct; the temp-space saving evaporates.
-- **Background:** Type 1: the direction is settled by the in-place work that already landed for ZIP,
-  RAR and 7z, and this is the one path that did not follow. It also holds a second thing hostage —
-  the executable-extension gate has to stay on every in-place arm until this is fixed, which is why
-  ticgit `3fdead` names it.
 
 ### Offset-aware libarchive opening via client callbacks (ticgit `05e2de`, DEF-001)
 - **Type:** 1
@@ -305,6 +291,22 @@ which is the only thing Type 1 asserts.
 OI-0081-004 was decided NOT PURSUED on 2026-09-06 (AD-0074), and OI-0058-001's Stage 1 completed on
 2026-09-07 with its only remaining Required Action — the facade crates — parked by the 2026-09-02
 owner ruling and unsupported by RA 5's measurements. Neither had a decision left to take.
+
+### Decide whether the in-place SFX-shaped-path gate can be lifted (ticgit `b0818b`)
+- **Type:** 2
+- **Verified:** yes — 2026-09-10, filed from the code as part of `32ae28`'s second half
+- **Sources:** ticgit:b0818b, ticgit:32ae28, src/archive.rs (`try_open_in_place`), AD 0040,
+  docs/architecture/mvp-scope.md
+- **First seen:** 2026-09-10
+- **Description:** `try_open_in_place` serves a payload in place only when the outer file is named
+  like an executable. The reason recorded for that gate — that a password-bearing extraction could
+  not reopen an in-place handle — is discharged as of `32ae28`.
+- **Background:** Type 2 because lifting it is a behaviour change for callers the `32ae28` work did
+  not otherwise touch. `Archive::payload_access()` starts answering `InPlace` where it answered
+  `Staged`, and those callers lose the immunity to a concurrent rewrite of the source that the
+  private copy was buying — which `PayloadAccess::InPlace` documents as the trade in-place makes.
+  Three options are on the ticket: lift, keep, or narrow to explicit-offset callers only. Nothing is
+  blocked on the answer; every SFX-shaped input already opens in place on all three arms.
 
 ### libarchive `extract_to_stream` accepts a short-decoded entry (ticgit `654fad`)
 - **Type:** 2
@@ -828,6 +830,50 @@ account of what changed and in which direction.
   exit 0. **Residual:** none owed by this entry. The `manual/` bundle's snippets go stale against
   the renamed setters and the removed field access; that is a `write-diataxis-manual` sync job,
   recorded on OI-0076-005 and not hand-patchable.
+
+### Offset-aware encrypted reopen (ticgit `32ae28`, DEF-001)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10, from the ticket; `reopen_with_password_if_set` is in
+  `src/extraction.rs`
+- **Sources:** ticgit:32ae28, src/extraction.rs, DEF-001
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** For the single combination "in-place SFX handle + `ExtractionOptions` password",
+  `reopen_with_password_if_set` reopens the OUTER file through `Archive::open_encrypted`, which
+  resolves the embedded payload only through the SFX fallback — which stages, and stages under the
+  default cap rather than the caller's. The result is correct; the temp-space saving evaporates.
+- **Background:** Type 1: the direction is settled by the in-place work that already landed for ZIP,
+  RAR and 7z, and this is the one path that did not follow. It also holds a second thing hostage —
+  the executable-extension gate has to stay on every in-place arm until this is fixed, which is why
+  ticgit `3fdead` names it.
+
+
+- **DISCHARGED 2026-09-10 — implemented (be3903f).** `reopen_with_password_if_set` takes the handle
+  rather than a path and reopens an in-place one at its recorded offset;
+  `UnrarArchive::open_at_offset_with_password` and
+  `SevenZArchive::open_at_offset_with_password` are the two new constructors, and ZIP needed none
+  because its wrapper re-derives the offset from the outer file either way. A decline still falls
+  through to the staging reopen, so nothing that worked stops working.
+
+  **The ticket's own acceptance criterion did not work, and the test records why rather than being
+  quietly weaker.** It asked for the extraction to succeed under a `max_sfx_payload_size` ceiling
+  far below the payload, "which is impossible on the staged path". It is not impossible:
+  `Archive::open_encrypted` takes no `ExtractionLimits`, so its staging fallback uses the AD 0040
+  *default* cap and never consults the caller's — which is what the ticket's own Problem section
+  says. Both paths pass under a tiny ceiling. What separates them is **reach**: SFX detection scans
+  the first 1 MiB for a signature while `open_at_offset` is told where the payload is, so a payload
+  past a megabyte of stub *failed outright* before this change. Verified in both directions — the
+  test was run against the pre-fix code and fails there with exactly that error.
+
+  **Second half of the ticket, the part it warned would be forgotten:** the executable-extension
+  gate was re-evaluated and is **kept**. Its recorded reason is discharged; the reason it stays is a
+  different one and is now written into `src/archive.rs` and `docs/architecture/mvp-scope.md` so the
+  discharge is not read as a licence to delete it. Lifting it widens in-place opening to any
+  pathname, which flips `payload_access()` from `Staged` to `InPlace` for those callers and gives up
+  the private copy's immunity to a concurrent rewrite — both documented behaviours, so it is a
+  decision. Filed as ticgit `b0818b`, and registered in Type 2 below.
+
+  Gate: 2215 passed, 0 failed, 11 ignored, `CARGO_EXIT=0`.
+
 
 ### ZIP extended-timestamp central-record convention (OI-0081-004)
 - **Type:** 3
