@@ -116,6 +116,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A password-bearing extraction of an in-place SFX handle no longer stages the payload**
+  (ticgit `32ae28`, DEF-001). `Archive::open_at_offset` opens ZIP, RAR and 7z SFX payloads in place
+  with no copy; when the caller then supplied a password through `ExtractionOptions`, the internal
+  reopen went to the handle's **outer** pathname through `Archive::open_encrypted`, which resolves
+  an embedded payload only through its SFX fallback — and that fallback stages, under the AD 0040
+  *default* ceiling rather than the caller's. So for that one combination the temp-space saving the
+  in-place open had just made was handed straight back.
+
+  The reopen now uses the offset the handle already recorded. Two crate-internal constructors
+  carry it — `UnrarArchive::open_at_offset_with_password` and
+  `SevenZArchive::open_at_offset_with_password`; ZIP needed none, because its wrapper re-derives the
+  offset from the outer file either way.
+
+  **This also fixes a case that used to fail outright**, which is what the regression test pins.
+  SFX *detection* scans only the first 1 MiB of a file for a payload signature, while
+  `open_at_offset` is told exactly where the payload is. A payload past a megabyte of stub therefore
+  opened and listed fine and then failed its password-bearing extraction with the SFX-fallback
+  error. It now extracts.
+
+  *The executable-extension gate on in-place opens is unchanged, and that is deliberate.* Its
+  recorded reason was exactly this reopen, so that reason is discharged — but lifting it would make
+  `open_at_offset` serve any pathname in place, flipping `payload_access()` from `Staged` to
+  `InPlace` for those callers and giving up the private copy's immunity to a concurrent rewrite of
+  the source. Both are documented behaviours, so the lift is filed as its own decision rather than
+  taken here. `src/archive.rs` and `docs/architecture/mvp-scope.md` both record the re-evaluation.
+
+
 Independent review 0002 (83 findings, all addressed). The entries below are the
 ones a caller can observe; the rest were test, benchmark, script and example
 defects with no effect on library behaviour.

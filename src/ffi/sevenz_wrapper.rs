@@ -161,6 +161,27 @@ impl SevenZArchive {
         Ok(archive)
     }
 
+    /// Open an encrypted 7z payload that begins at `offset` bytes into
+    /// `path`, in place (DEF-001, ticgit `32ae28`).
+    ///
+    /// The offset half is [`Self::open_at_offset`] and the password half
+    /// is [`Self::open_with_password`]; neither interacts with the other,
+    /// because the password is consulted only when a coder needs it and
+    /// the offset only when a reader is built. Combining them therefore
+    /// needs no new mechanism — only a constructor, so that a
+    /// password-bearing extraction of an in-place handle is not forced
+    /// back through the staging path to get one.
+    #[cfg_attr(not(feature = "sfx"), allow(dead_code))]
+    pub(crate) fn open_at_offset_with_password(
+        path: impl AsRef<Path>,
+        offset: u64,
+        password: &str,
+    ) -> Result<Self> {
+        let mut archive = Self::at_offset(path.as_ref().to_path_buf(), offset)?;
+        archive.password = Some(crate::Password::new(password));
+        Ok(archive)
+    }
+
     /// Get archive path
     pub fn path(&self) -> &Path {
         &self.path

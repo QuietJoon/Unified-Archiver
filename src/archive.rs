@@ -1434,7 +1434,7 @@ impl Archive {
         // for an SFX-shaped input; the libarchive family and every
         // gate-declined open fall through to staging with the AD 0040
         // ceiling in force.
-        if let Some(archive) = Self::try_open_in_place(path_ref, offset, format_hint)? {
+        if let Some(archive) = Self::try_open_in_place(path_ref, offset, format_hint, None)? {
             // OI-0081-001: the in-place backend reopened `path_ref` by
             // name, exactly as `Archive::open` does after detection, so
             // it gets the same post-construction revalidation. Nothing
@@ -1527,6 +1527,26 @@ impl Archive {
     /// succeeded. Lifting it needs an offset-aware reopen in
     /// `src/extraction.rs`.
     ///
+    /// **Re-evaluated 2026-09-10, when that reopen landed (ticgit
+    /// `32ae28`).** The gate's stated reason above is discharged:
+    /// `reopen_with_password_if_set` now reopens an in-place handle at its
+    /// own offset, so the password path no longer depends on the outer
+    /// name being SFX-shaped. The gate is nevertheless **kept**, and for a
+    /// different reason than it was installed for, so that nobody reads
+    /// the discharge as a licence to delete it.
+    ///
+    /// Lifting it would make `open_at_offset` serve a payload in place on
+    /// *any* pathname, and the class that changes for is files this crate
+    /// has no reason to believe are archives-with-stubs at all. Two things
+    /// change for those callers and neither is a bug fix: `payload_access`
+    /// starts answering `InPlace` where it answered `Staged`, and they
+    /// lose the immunity to a concurrent rewrite of the source that the
+    /// private copy was quietly buying — which [`PayloadAccess::InPlace`]
+    /// documents as the trade the in-place path makes. That is a decision
+    /// about a documented behaviour, not the mechanical consequence this
+    /// ticket was written to unblock, so it is filed rather than taken
+    /// here.
+    ///
     /// **Common to every arm — magic at `offset`.** The staged path used
     /// to re-detect the format from the tempfile's suffix; in place there
     /// is nothing to re-detect, so the bytes at `offset` are the only
@@ -1565,6 +1585,7 @@ impl Archive {
         path_ref: &Path,
         offset: u64,
         format_hint: Option<ArchiveFormat>,
+        password: Option<&str>,
     ) -> Result<Option<Self>> {
         // The one gate every arm shares. See the doc comment: without an
         // executable extension a password-bearing extraction cannot reopen
@@ -1576,7 +1597,7 @@ impl Archive {
 
         #[cfg(feature = "zip-read")]
         if matches!(format_hint, None | Some(ArchiveFormat::Zip))
-            && let Some(archive) = Self::try_open_zip_in_place(path_ref, offset)?
+            && let Some(archive) = Self::try_open_zip_in_place(path_ref, offset, password)?
         {
             return Ok(Some(archive));
         }
@@ -1585,13 +1606,13 @@ impl Archive {
         if matches!(
             format_hint,
             None | Some(ArchiveFormat::Rar) | Some(ArchiveFormat::Rar5)
-        ) && let Some(archive) = Self::try_open_rar_in_place(path_ref, offset)?
+        ) && let Some(archive) = Self::try_open_rar_in_place(path_ref, offset, password)?
         {
             return Ok(Some(archive));
         }
 
         if matches!(format_hint, None | Some(ArchiveFormat::SevenZip))
-            && let Some(archive) = Self::try_open_sevenz_in_place(path_ref, offset)?
+            && let Some(archive) = Self::try_open_sevenz_in_place(path_ref, offset, password)?
         {
             return Ok(Some(archive));
         }
@@ -1641,7 +1662,11 @@ impl Archive {
 
     /// ZIP arm. See the doc comment on [`Self::try_open_in_place`].
     #[cfg(feature = "zip-read")]
-    fn try_open_zip_in_place(path_ref: &Path, offset: u64) -> Result<Option<Self>> {
+    fn try_open_zip_in_place(
+        path_ref: &Path,
+        offset: u64,
+        password: Option<&str>,
+    ) -> Result<Option<Self>> {
         use std::io::{Seek, SeekFrom};
 
         const LOCAL_FILE_HEADER: [u8; 4] = *b"PK\x03\x04";
@@ -1680,7 +1705,11 @@ impl Archive {
         // staging report it; the `?` that used to be here contradicted
         // that for the one case where the wrapper's own open failed after
         // the gates had passed.
-        let Ok(zip) = ZipArchive::open(path_ref) else {
+        let opened = match password {
+            Some(pw) => ZipArchive::open_with_password(path_ref, pw),
+            None => ZipArchive::open(path_ref),
+        };
+        let Ok(zip) = opened else {
             return Ok(None);
         };
         Ok(Some(Self::in_place_handle(
@@ -1698,7 +1727,11 @@ impl Archive {
     /// that the SDK will land on the *caller's* offset and not an earlier
     /// signature it happens to meet first.
     #[cfg(all(feature = "rar-support", feature = "sfx"))]
-    fn try_open_rar_in_place(path_ref: &Path, offset: u64) -> Result<Option<Self>> {
+    fn try_open_rar_in_place(
+        path_ref: &Path,
+        offset: u64,
+        password: Option<&str>,
+    ) -> Result<Option<Self>> {
         const RAR4_MARKER: [u8; 7] = *b"Rar!\x1a\x07\x00";
         const RAR5_MARKER: [u8; 8] = *b"Rar!\x1a\x07\x01\x00";
 
@@ -1744,7 +1777,13 @@ impl Archive {
         // `RE~^` and the RAR 2..4 future markers, which
         // `scan_for_signatures` does not) fails closed into a copy rather
         // than into a hard error the caller never got before.
-        let Ok(rar) = crate::ffi::wrapper::UnrarArchive::open_at_offset(path_ref, offset) else {
+        let opened = match password {
+            Some(pw) => crate::ffi::wrapper::UnrarArchive::open_at_offset_with_password(
+                path_ref, offset, pw,
+            ),
+            None => crate::ffi::wrapper::UnrarArchive::open_at_offset(path_ref, offset),
+        };
+        let Ok(rar) = opened else {
             return Ok(None);
         };
         Ok(Some(Self::in_place_handle(
@@ -1825,13 +1864,21 @@ impl Archive {
     /// caller stage". A build without 7z then fails at `open`, with the
     /// unsupported-format diagnostic that names the feature.
     #[cfg(not(feature = "sevenzip"))]
-    fn try_open_sevenz_in_place(_path_ref: &Path, _offset: u64) -> Result<Option<Self>> {
+    fn try_open_sevenz_in_place(
+        _path_ref: &Path,
+        _offset: u64,
+        _password: Option<&str>,
+    ) -> Result<Option<Self>> {
         Ok(None)
     }
 
     /// 7z arm. See the doc comment on [`Self::try_open_in_place`].
     #[cfg(feature = "sevenzip")]
-    fn try_open_sevenz_in_place(path_ref: &Path, offset: u64) -> Result<Option<Self>> {
+    fn try_open_sevenz_in_place(
+        path_ref: &Path,
+        offset: u64,
+        password: Option<&str>,
+    ) -> Result<Option<Self>> {
         const SEVENZ_SIGNATURE: [u8; 6] = [b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C];
 
         if Self::magic_at::<6>(path_ref, offset) != Some(SEVENZ_SIGNATURE) {
@@ -1845,9 +1892,13 @@ impl Archive {
         // the first operation, exactly like an ordinary corrupt `.7z`.
         // Declines rather than propagates, for the same reason as the
         // other arms: staging owns the error.
-        let Ok(sevenz) =
-            crate::ffi::sevenz_wrapper::SevenZArchive::open_at_offset(path_ref, offset)
-        else {
+        let opened = match password {
+            Some(pw) => crate::ffi::sevenz_wrapper::SevenZArchive::open_at_offset_with_password(
+                path_ref, offset, pw,
+            ),
+            None => crate::ffi::sevenz_wrapper::SevenZArchive::open_at_offset(path_ref, offset),
+        };
+        let Ok(sevenz) = opened else {
             return Ok(None);
         };
         Ok(Some(Self::in_place_handle(
@@ -2505,6 +2556,49 @@ impl Archive {
     /// payload tempfile; for ordinary archives it is the caller-facing
     /// path. Always present and stable for the lifetime of the
     /// `Archive` (R0071-0001).
+    /// The payload offset of an in-place handle, or `None` for a staged
+    /// handle and for an ordinary archive.
+    ///
+    /// The one thing [`Self::payload_access`] cannot answer: it reports
+    /// *whether* a copy was made, and this reports where the payload
+    /// starts when none was. `reopen_with_password_if_set` needs the
+    /// number, not the verdict — reopening an in-place handle by its
+    /// outer pathname alone lands on the stub.
+    #[cfg_attr(not(feature = "sfx"), allow(dead_code))]
+    pub(crate) fn in_place_payload_offset(&self) -> Option<u64> {
+        match &self._backing_tempfile {
+            Some(PayloadSource::InPlace { offset }) => Some(*offset),
+            Some(PayloadSource::Staged(_)) | None => None,
+        }
+    }
+
+    /// Reopen an in-place payload with a password, without staging
+    /// (DEF-001, ticgit `32ae28`).
+    ///
+    /// `Archive::open_encrypted` on an in-place handle's *outer* path
+    /// resolves the embedded payload only through its SFX fallback, and
+    /// that fallback stages — under the default ceiling rather than the
+    /// caller's. So the single combination "in-place handle +
+    /// `ExtractionOptions::password`" gave back the temp-space saving at
+    /// extraction time. This is the path that does not.
+    ///
+    /// Returns `Ok(None)` when no arm can serve the payload in place, on
+    /// exactly the same terms as [`Self::try_open_in_place`]: the caller
+    /// then falls back to the staging reopen, so a decline costs what it
+    /// always cost and never turns a working extraction into an error.
+    #[cfg_attr(not(feature = "sfx"), allow(dead_code))]
+    pub(crate) fn try_reopen_in_place_with_password(
+        path_ref: &Path,
+        offset: u64,
+        password: &str,
+    ) -> Result<Option<Self>> {
+        // No format hint: this reopens a handle whose format was already
+        // decided by the original open, and every arm re-checks its own
+        // magic at `offset` anyway. Passing the known format would be an
+        // optimisation that could only ever narrow a correct answer.
+        Self::try_open_in_place(path_ref, offset, None, Some(password))
+    }
+
     pub(crate) fn source_path_for_reopen(&self) -> &Path {
         match &self._backing_tempfile {
             Some(PayloadSource::Staged(temp)) => temp,

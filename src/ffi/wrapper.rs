@@ -470,6 +470,31 @@ impl UnrarArchive {
         Ok(archive)
     }
 
+    /// [`Self::open_at_offset`] with a password (DEF-001, ticgit `32ae28`).
+    ///
+    /// Same three caller obligations as `open_at_offset` — this cannot
+    /// re-derive or check `offset` either.
+    ///
+    /// The two halves compose without interacting, and the reason is the
+    /// same one that makes `open_at_offset` need no FFI of its own: the
+    /// SDK resolves the SFX stub itself from the outer pathname, so the
+    /// native open here is the ordinary encrypted one. `payload_offset`
+    /// is bookkeeping for the facade's size accounting, not an argument
+    /// to the library. Both `RAROpenArchiveEx`'s password (for `-hp`
+    /// header encryption) and the `RARSetPassword` that follows (for
+    /// `-p` data-only encryption) are inherited unchanged from
+    /// [`Self::open_with_password`].
+    #[cfg_attr(not(feature = "sfx"), allow(dead_code))]
+    pub(crate) fn open_at_offset_with_password(
+        path: impl AsRef<Path>,
+        offset: u64,
+        password: &str,
+    ) -> Result<Self> {
+        let mut archive = Self::open_with_password(path, password)?;
+        archive.payload_offset = offset;
+        Ok(archive)
+    }
+
     /// Create a fresh handle for extraction operations, bound to the same
     /// file this handle was opened on.
     ///

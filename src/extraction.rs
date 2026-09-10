@@ -378,16 +378,34 @@ fn check_overwrite_conflicts<E: std::borrow::Borrow<ArchiveEntry>>(
 /// rather than `&self.path` so password-aware reopens target the
 /// embedded payload, not the outer executable (R0071-0001).
 fn reopen_with_password_if_set(
-    source_path: &Path,
+    handle: &Archive,
     options_password: &Option<Password>,
 ) -> Result<Option<Archive>> {
-    match options_password.as_ref() {
-        Some(pw) => Ok(Some(open_archive_for_extraction(
-            source_path,
-            Some(pw.as_str()),
-        )?)),
-        None => Ok(None),
+    let Some(pw) = options_password.as_ref() else {
+        return Ok(None);
+    };
+
+    // ticgit `32ae28` / DEF-001. An in-place handle's `path` is the OUTER
+    // file — the SFX stub plus the payload — so reopening it by name lands
+    // on the stub, and `Archive::open_encrypted` resolves the payload only
+    // through its SFX fallback. That fallback stages, under the *default*
+    // ceiling rather than the caller's, so this one combination handed
+    // back the whole temp-space saving the in-place open had just made.
+    // Reopen at the offset instead.
+    //
+    // A decline falls through to the reopen below, which is what this line
+    // did unconditionally before, so no input that worked stops working.
+    if let Some(offset) = handle.in_place_payload_offset()
+        && let Some(reopened) =
+            Archive::try_reopen_in_place_with_password(handle.path(), offset, pw.as_str())?
+    {
+        return Ok(Some(reopened));
     }
+
+    Ok(Some(open_archive_for_extraction(
+        handle.source_path_for_reopen(),
+        Some(pw.as_str()),
+    )?))
 }
 
 fn open_archive_for_extraction(path: &Path, password: Option<&str>) -> Result<Archive> {
@@ -563,8 +581,7 @@ impl Archive {
 
         assert_verify_crc32_supported(self, options.verify_crc32, ops::EXTRACT_ALL)?;
 
-        let extraction_archive =
-            reopen_with_password_if_set(self.source_path_for_reopen(), &options.password)?;
+        let extraction_archive = reopen_with_password_if_set(self, &options.password)?;
         let archive = extraction_archive.as_ref().unwrap_or(self);
 
         // Security: Check extraction safety (zip bomb protection)
@@ -643,8 +660,7 @@ impl Archive {
     /// which polls inside the copy loop.
     pub fn extract_file(&self, file_path: &str, mut options: ExtractionOptions) -> Result<()> {
         assert_verify_crc32_supported(self, options.verify_crc32, ops::EXTRACT_FILE)?;
-        let extraction_archive =
-            reopen_with_password_if_set(self.source_path_for_reopen(), &options.password)?;
+        let extraction_archive = reopen_with_password_if_set(self, &options.password)?;
         let archive = extraction_archive.as_ref().unwrap_or(self);
 
         // Use metadata-only listing to avoid decompressing data before limit checks
@@ -896,8 +912,7 @@ impl Archive {
         options: &ExtractionOptions,
     ) -> Result<Vec<u8>> {
         assert_verify_crc32_supported(self, options.verify_crc32, ops::EXTRACT_TO_MEMORY)?;
-        let extraction_archive =
-            reopen_with_password_if_set(self.source_path_for_reopen(), &options.password)?;
+        let extraction_archive = reopen_with_password_if_set(self, &options.password)?;
         let archive = extraction_archive.as_ref().unwrap_or(self);
 
         if archive.mode != crate::archive::ArchiveMode::Write {
@@ -1147,8 +1162,7 @@ impl Archive {
         use crate::streaming::StreamBound;
 
         assert_verify_crc32_supported(self, options.verify_crc32, ops::EXTRACT_TO_STREAM)?;
-        let extraction_archive =
-            reopen_with_password_if_set(self.source_path_for_reopen(), &options.password)?;
+        let extraction_archive = reopen_with_password_if_set(self, &options.password)?;
         let archive = extraction_archive.as_ref().unwrap_or(self);
 
         // R0001-0008: the authoritative declared size comes from the
@@ -1266,8 +1280,7 @@ impl Archive {
         F: FnMut(&ArchiveEntry) -> bool,
     {
         assert_verify_crc32_supported(self, options.verify_crc32, ops::EXTRACT_SOME)?;
-        let extraction_archive =
-            reopen_with_password_if_set(self.source_path_for_reopen(), &options.password)?;
+        let extraction_archive = reopen_with_password_if_set(self, &options.password)?;
         let archive = extraction_archive.as_ref().unwrap_or(self);
 
         // Metadata-only listing for the safety preflight, mirroring the
@@ -1349,8 +1362,7 @@ impl Archive {
         let mut seen = HashSet::new();
         let paths: Vec<&str> = paths.iter().copied().filter(|p| seen.insert(*p)).collect();
 
-        let listing_archive =
-            reopen_with_password_if_set(self.source_path_for_reopen(), &options.password)?;
+        let listing_archive = reopen_with_password_if_set(self, &options.password)?;
         let archive = listing_archive.as_ref().unwrap_or(self);
 
         // Metadata-only listing for the safety preflight, mirroring the
@@ -1505,8 +1517,7 @@ impl Archive {
         let mut seen = HashSet::new();
         let ids: Vec<usize> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
 
-        let listing_archive =
-            reopen_with_password_if_set(self.source_path_for_reopen(), &options.password)?;
+        let listing_archive = reopen_with_password_if_set(self, &options.password)?;
         let archive = listing_archive.as_ref().unwrap_or(self);
 
         // R0073-0001: mirror the cap honouring used by extract_some /
