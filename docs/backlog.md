@@ -193,7 +193,15 @@ listing carries `size: Some(0)` on a directory member, so validating listing ent
 surface real ones. That is written into the code, the record and the entry rather than left as a
 gap someone closes later by mistake.
 
-**Type 1 and Type 2 are both empty. Type 3 holds eight entries, all with a stated blocker.**
+That emptied Type 1 as the register defined it — and then a cross-check against the tracker showed
+the register had been blind in the other direction too. **Thirteen open tickets carried no backlog
+entry at all**, so `docs/backlog.md` could report an empty Type 1 queue while five ready-to-implement
+tickets sat in TicGit unclassified. Coverage was last claimed on 2026-08-16 and the 2026-08-17
+correction already narrowed that claim to ticket-to-entry coverage only; nothing has checked the
+entry-to-ticket direction since. All thirteen are registered below, verified from their own tickets
+and, where the ticket asserts a fact about the tree, against the tree: **five Type 1, five Type 2,
+three Type 3.** Two of the five Type 1 items (`05e2de`, `9448d8`) are larger than a session and are
+labelled as such rather than quietly listed beside the small ones.
 
 Classification:
 1. **Not blocked, no prior decision needed** — ready to implement.
@@ -204,10 +212,92 @@ Classification:
 
 ## Type 1 — ready to implement
 
-**Empty as of 2026-09-10, and this time the section and the entries agree.** The one item this
-section held — the `ArchiveEntry` builder work, filed here that morning after four days under a
-heading that said "blocked" — was implemented the same day under ticgit `c1296744` and is
-discharged below. Nothing in the file now carries a ruling that promotes it here.
+**Five entries, all registered 2026-09-10 from tickets this file had never listed.** The one item
+this section held before that — the `ArchiveEntry` builder work, filed here that morning after four
+days under a heading that said "blocked" — was implemented the same day under ticgit `c1296744` and
+is discharged below.
+
+Ordered smallest first, which is also least-coupled first. `3fdead` is a test to write against
+fixtures that already exist. `32ae28` is one reopen path that did not follow the in-place work the
+other three backends already took, and it is what keeps the executable-extension gate mandatory on
+every in-place arm — so `3fdead` reads more cleanly after it. `05e2de` and `9448d8` are both larger
+than a session and are marked so in their entries; neither is blocked and neither owes a decision,
+which is the only thing Type 1 asserts.
+
+### Prove (or disprove) that a multi-volume RAR SFX chain resolves in place (ticgit `3fdead`)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10, from the ticket, DCR-015's 2026-09-02 amendment, and the fixtures
+  on disk (`tests/fixtures/test_multivol.part{1,2,3}.rar` exist)
+- **Sources:** ticgit:3fdead, DCR-015, src/format/multipart.rs, scripts/generate-rar-fixtures.sh
+- **First seen:** 2026-09-10 (registered here; the ticket predates it by three days)
+- **Description:** DCR-015 claims in-place opening makes multi-volume RAR SFX chains resolve, where
+  the staging path broke them structurally. Nothing tests it, and the record's own amendment already
+  downgrades the claim to "plausible consequence, not shipped guarantee". Write the test, or record
+  the finding that it does not hold.
+- **Background:** Type 1 because nothing is undecided and nothing is blocked — the acceptance
+  criterion names the fixtures to use and forbids invoking the `rar` binary from a test, and the
+  outcome is allowed to be either answer. The two things that must hold beyond the offset arithmetic
+  are named in the ticket: volume-name derivation when the outer file is `installer.exe` rather than
+  `archive.part1.rar`, and the executable-extension gate that every in-place arm requires.
+
+### Offset-aware encrypted reopen (ticgit `32ae28`, DEF-001)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10, from the ticket; `reopen_with_password_if_set` is in
+  `src/extraction.rs`
+- **Sources:** ticgit:32ae28, src/extraction.rs, DEF-001
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** For the single combination "in-place SFX handle + `ExtractionOptions` password",
+  `reopen_with_password_if_set` reopens the OUTER file through `Archive::open_encrypted`, which
+  resolves the embedded payload only through the SFX fallback — which stages, and stages under the
+  default cap rather than the caller's. The result is correct; the temp-space saving evaporates.
+- **Background:** Type 1: the direction is settled by the in-place work that already landed for ZIP,
+  RAR and 7z, and this is the one path that did not follow. It also holds a second thing hostage —
+  the executable-extension gate has to stay on every in-place arm until this is fixed, which is why
+  ticgit `3fdead` names it.
+
+### Offset-aware libarchive opening via client callbacks (ticgit `05e2de`, DEF-001)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10, from the ticket
+- **Sources:** ticgit:05e2de, ticgit:5858e1, src/ffi/libarchive_wrapper/, DEF-001
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** `Archive::open_at_offset` opens ZIP, RAR and 7z SFX payloads in place. The
+  libarchive family — the whole TAR family, ISO, and the raw single-file readers — still copies the
+  payload tail to a tempfile first. The constituency is specific and real: makeself `.run` / `.sh`
+  installers are a stub plus a tar.gz payload, both extensions are already in
+  `extension_suggests_executable`, and they are routinely multi-GB.
+- **Background:** Type 1 — no decision is owed and nothing external is waited on; the ticket
+  estimates about thirteen mechanical FFI declarations (`archive_read_open2` / the `set_*_callback`
+  family). It was split out of `5858e1` for size, not for uncertainty. Larger than a session.
+
+### Give the v2 handles a real backend (ticgit `9448d8`, AD-0053 D2 remainder)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10, from the ticket; `grep` for `ReadArchiveBackend` /
+  `WriteArchiveBackend` finds neither in `src/`
+- **Sources:** ticgit:9448d8, AD-0053 (D2), src/v2/, src/backend.rs
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** `ReadArchive`, `WriteArchive` and `ModifyArchive` wrap `Archive` — each holds it
+  as an `inner` field and roughly thirty `ReadArchive` methods delegate straight to it — so the
+  migration's step 4, "remove the `v2-api` flag and the legacy facade", would delete the thing the
+  replacement is built out of. AD-0053's D2 called for the backend enum to split into
+  `ReadArchiveBackend` and `WriteArchiveBackend`; neither exists.
+- **Background:** Type 1 because AD-0053 already decided the shape and the public v2 surface is
+  already clean — `Archive` leaks only through two private helpers, so this is an implementation
+  change, not an API redesign. Multi-week, and the largest item in this section.
+
+### Extend SC-010's measurement past ZIP (ticgit `19bf87`)
+- **Type:** 1
+- **Verified:** yes — 2026-09-10; `benches/extraction_ratio.rs` builds ZIP fixtures only
+- **Sources:** ticgit:19bf87, MADR-0033, benches/extraction_ratio.rs, specs/001-unified-archive/research.md
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** MADR-0033 defined SC-010's measurement and implemented it, for ZIP only, as a
+  duration ratio. SC-010 as worded promises "within 20% of native 7zip ... across all supported
+  formats (measured by extraction throughput in MB/s)". 7z, RAR and the TAR family are unmeasured,
+  and the 1 GB fixture `research.md` prescribes is unbuilt.
+- **Background:** Type 1 — MADR-0033 states the extension as open work and owes no further decision;
+  the shapes, sampling and promise-versus-ratchet split are already defined and reusable. The
+  exploratory 7z figure (~1.7x, mostly blocking wait rather than decoder CPU) is explicitly recorded
+  as not-yet-confirmed, so confirming it is part of the work rather than an input to it.
+
 
 ## Type 2 — needs decision
 
@@ -215,6 +305,86 @@ discharged below. Nothing in the file now carries a ruling that promotes it here
 OI-0081-004 was decided NOT PURSUED on 2026-09-06 (AD-0074), and OI-0058-001's Stage 1 completed on
 2026-09-07 with its only remaining Required Action — the facade crates — parked by the 2026-09-02
 owner ruling and unsupported by RA 5's measurements. Neither had a decision left to take.
+
+### libarchive `extract_to_stream` accepts a short-decoded entry (ticgit `654fad`)
+- **Type:** 2
+- **Verified:** yes — 2026-09-10, from the ticket;
+  `tests/libarchive_sparse_entry_test.rs` carries the `short_map` builder it names
+- **Sources:** ticgit:654fad, src/ffi/libarchive_wrapper/, R0080-0014, R0001-0017
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** For a libarchive entry whose decoder reaches a clean EOF short of its declared
+  size, four public paths report `Corruption` and `extract_to_stream` returns `Ok` with a
+  zero-padded full-length buffer. Same archive, same entry, one API of five calls fabricated zeros a
+  success.
+- **Background:** Type 2 and the ticket says so in as many words — "a real decision, not an obvious
+  bug fix". Making streaming refuse it means threading the declared-size check through the reader's
+  own EOF handling, and it would newly reject archives that stream successfully today.
+
+### `operation` labels differ by backend for one public call (ticgit `c9e726`, OI-0001-002)
+- **Type:** 2
+- **Verified:** yes — 2026-09-10, from the ticket
+- **Sources:** ticgit:c9e726, DCR-014, src/ffi/sevenz_wrapper.rs, tests/listing_identity_test.rs
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** `Archive::extract_all` on a swapped 7z reports `operation: "extract"` where tar
+  and RAR report `"extract_all"`; `is_solid()` on 7z borrows `LIST_FILES`; the libarchive
+  `extract_all_with_options` guard says `extract_all` even when it is serving a selective call. The
+  new tests bake the divergence in rather than catching it.
+- **Background:** Type 2 — the fix threads op labels through backend signatures, which the
+  OI-0001-002 review already classified as a decision rather than a mechanical edit.
+
+### ZIP payloads are CRC'd twice, and `verify_crc32 = false` does not mean unverified (ticgit `6576c3`)
+- **Type:** 2
+- **Verified:** yes — 2026-09-10, from the ticket and the `zip` 2.4.2 source it cites
+- **Sources:** ticgit:6576c3, MADR-0033, src/ffi/zip_wrapper.rs
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** `zip` 2.4.2's `make_reader` always wraps an entry in `Crc32Reader`, so the
+  crate's own `crc32fast` pass is a second hash over the same bytes. The documentation defect is the
+  larger half: `verify_crc32 = false` reads as "integrity is not checked", and for ZIP it does not
+  mean that — a caller who sets it to skip verification gets it anyway, and one who sets it to
+  tolerate a bad CRC gets an error. Both readings are wrong.
+- **Background:** Type 2 — the ticket offers two directions (drop our pass and take the reader's
+  verdict, or keep it and document), and either changes what a documented option means.
+
+### Entry path validation runs two to three times per entry (ticgit `e33a2c`)
+- **Type:** 2
+- **Verified:** yes — 2026-09-10, from the ticket; measured at ~27 us/entry
+- **Sources:** ticgit:e33a2c, MADR-0033, src/extraction.rs, src/ffi/zip_wrapper.rs
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** `check_overwrite_conflicts` sanitizes every entry path as a preflight,
+  `extract_all_with_options` sanitizes again per entry while extracting, and
+  `create_parent_dirs_verified` canonicalizes the parent a third time.
+- **Background:** Type 2, and the ticket is explicit about why: the duplication may be load-bearing.
+  The preflight exists to refuse the whole archive before anything is written; the in-loop call is
+  what actually guards the write. Removing the second means trusting the first's result through a
+  path-traversal defence, which is a security decision, not a dedup.
+
+### SC-010's in-scope gap: 1.27x-1.38x against 7-Zip (ticgit `9a24b8`)
+- **Type:** 2
+- **Verified:** yes — 2026-09-10; the figures are `benches/extraction_ratio.rs`'s own recorded values
+- **Sources:** ticgit:9a24b8, MADR-0033, tests/common/sc010.rs
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** On the corrected measurement the two in-scope shapes miss SC-010's 1.2x ceiling —
+  1.27x at one 32 MiB entry and 1.38x at ten 1 MiB entries. At one entry there is almost no
+  per-entry cost to blame, so the residual is the decode-and-write path itself.
+- **Background:** Type 2 rather than Type 1 because no approach is chosen. The two candidates named
+  in MADR-0033 are `miniz_oxide`'s inflate against 7-Zip's hand-optimized one, and the two
+  `fcntl(F_FULLFSYNC)` calls the baseline never performs — and the second of those is ticgit
+  `c4f352`, which is a durability decision the owner has to take.
+
+### Per-entry double `F_FULLFSYNC` (ticgit `c4f352`)
+- **Type:** 2
+- **Verified:** yes — 2026-09-10; `AtomicOutputFile::commit` and `sync_parent_dir` are both in
+  `src/ffi/common.rs`
+- **Sources:** ticgit:c4f352, MADR-0033, R0080-0071, R0075-0037, src/ffi/common.rs
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** Every extracted entry pays two full-barrier syncs — the payload file and its
+  parent directory — that `7zz` never performs; `nm -u` shows it imports no `fsync` at all. This
+  dominates the out-of-scope many-entry shapes (4.4x at 500 entries, 5.5x at 2000).
+- **Background:** Type 2, and the decision is the owner's: relaxing it reverses R0080-0071 and
+  R0075-0037. Worth knowing before it is taken — on Apple targets Rust maps both `sync_all` and
+  `sync_data` to `F_FULLFSYNC`, so R0080-0071's `sync_all`-over-`sync_data` reasoning is a no-op on
+  this platform.
+
 
 ## Type 3 — blocked
 ### `src/external/rar.rs` is compiled by nothing on this host (ticgit `a5b31f`, residual)
@@ -434,6 +604,43 @@ owner ruling and unsupported by RA 5's measurements. Neither had a decision left
   `preserve_permissions`, and decide the ordering against the following `sync_all` (the Unix mode
   is applied to the descriptor; the Windows attribute API is path-based). Required Actions and the
   fixture problem are written out in OI-0002-001.
+
+### Windows build is broken: `libc::_open_osfhandle` / `libc::_close` do not exist (ticgit `0fa86d`)
+- **Type:** 3
+- **Verified:** yes — 2026-09-10, against the vendored source of libc 0.2.186, which declares
+  `open_osfhandle` and `close` without the leading underscore
+- **Sources:** ticgit:0fa86d, src/ffi/libarchive_wrapper/writer.rs
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** The `cfg(windows)` arm of the libarchive writer calls two symbols the `libc`
+  crate does not export under those names, so the crate does not compile for
+  `x86_64-pc-windows-msvc`. Two `E0425`s.
+- **Blocked by:** the standing owner instruction to defer non-macOS-dependent work until called for.
+  Filed, not fixed. The fix itself looks like dropping two underscores, but nothing here can build
+  or run the result, and OI-0065-001 already records that the Windows libarchive build is deferred.
+
+### `external-rar`: unbounded child-output capture, and `@` entry args (ticgit `e0c748`)
+- **Type:** 3
+- **Verified:** yes — 2026-09-10, by reading the code and the vendored SDK, not by running it
+- **Sources:** ticgit:e0c748, R0002-0040, R0002-0041, src/external/rar/runner.rs
+- **First seen:** 2026-09-10 (registered here)
+- **Description:** `SystemRunner` uses `Command::output()` with both pipes piped, so the child's
+  complete stdout and stderr are retained until it exits; `OUTPUT_EXCERPT_LIMIT` caps only what is
+  displayed afterwards. Separately, an entry name beginning `@` is read by `rar` as a list file.
+- **Blocked by:** the same standing instruction — `src/external/rar/` is
+  `cfg(all(target_os = "windows", feature = "external-rar-create"))` and compiles on nothing here.
+
+### `external-rar`: `rar.rs`'s test module has never compiled (ticgit `883f0f`)
+- **Type:** 3
+- **Verified:** yes — 2026-09-09, by lifting the cfg gate locally and reading the three `E0277`s
+- **Sources:** ticgit:883f0f, src/external/rar.rs
+- **First seen:** 2026-09-09
+- **Description:** `Result::expect_err` requires `T: Debug` and `RarCreator` has none, so three
+  tests written to check construction-time refusals have never run anywhere — including on Windows.
+- **Blocked by:** the standing instruction, *and* a choice the ticket enumerates as (a)/(b)/(c):
+  deriving `Debug` is blocked by the non-`Debug` `CommandRunner` behind a `Box<dyn>`, a manual impl
+  must also elide `password: Option<Password>`, and the third option leaves a type that cannot be
+  logged. Type 3 rather than Type 2 only because the platform gate comes first.
+
 
 ## 2026-08-05 intake — triaged 2026-08-06
 
