@@ -3315,14 +3315,44 @@ call sites, so a directory with a payload size remains constructible by the defa
 today — the CRC half of Required Action 1 is genuinely missing, not merely unmigrated. A tick that
 overstates is worse than an open box.
 
+### Update (2026-09-10) — Required Action 1 is complete; `build()` is the checked path
+
+The owner ruled on 2026-09-05: `ArchiveEntryBuilder::build()` becomes fallible. It does, and the
+interim `build_checked()` is gone — it was the same method under a second name, added and removed
+inside the same unreleased window, so no shipped spelling changed.
+
+`entry_kind_violation` now also refuses a `crc32` on a `Directory`, which was the one rule the
+2026-09-02 update recorded as genuinely missing rather than merely unmigrated. **Scoped to
+`Directory` deliberately, and this is narrower than "a checksum belongs only on a file":** ZIP stores
+a symlink's target as the entry's content and records a real CRC32 over those bytes, so refusing one
+on a `Symlink` would reject a faithful description of an ordinary archive. Hard links carry no
+payload in the formats read here, but nothing is bought by refusing a checksum a caller has and a
+valid entry is lost if some format does carry one.
+
+**What is *not* checked, stated so the tick above is not read as more than it is.** The backends do
+not finish through `build()`. Each constructs `ArchiveEntry::file(path, 0)` and then overwrites
+`entry_type`, `size`, `link_target` and the rest from the archive's own metadata, so validating the
+half-built `File` would assert nothing about the entry that ships. They finish through a
+`pub(crate) build_unchecked()` instead. Validating the *finished* listing entry would be wrong, not
+merely expensive: TAR writes directory members with an explicit zero size, so a faithful listing of
+one carries `size: Some(0)` and the Directory rule would refuse it. Refusing to surface an entry
+because the archive disagrees with a builder invariant hides data rather than protecting anyone. The
+invariant is about entries this crate is asked to *construct*; `pub(crate)` is what makes "reachable
+inside the crate" and "reachable by a caller" different answers.
+
+The third box stays unticked and is not this ticket's to tick: in-crate call sites moved because the
+signature forced them to, but `ArchiveEntry`'s fields are still `pub`, so field assignment is still
+the shape a caller reaches for. That closes with the field demotion — the rest of ticgit
+`c1296744`.
+
 ### Verification
 
-- [ ] A directory with a payload size is unconstructible or rejected
-  <!-- Half-satisfied, and left unticked 2026-09-02 for the half that is missing. Rejected on the checked path: entry_kind_violation in src/entry.rs refuses a Directory carrying size or compressed_size, and build_checked() surfaces it. NOT satisfied on two counts: plain build() is still infallible and unchecked, so the default construction path still admits it; and crc32 is never inspected, so dir_at(..).crc32(x).build_checked() succeeds, which is exactly the "Directory carrying a payload size and a CRC32" case the Problem section names. Read src/entry.rs first-hand. -->
-- [ ] A file with a link target is unconstructible or rejected
-  <!-- Half-satisfied, and left unticked 2026-09-02 for the same reason as the box above: entry_kind_violation refuses a File carrying a link_target and build_checked() surfaces it, but plain build() does not, and build() is what roughly 101 call sites across src/, tests/ and examples/ use. Whether build() becomes fallible or is kept infallible forever is the open decision, not the rejection logic. -->
+- [x] A directory with a payload size is unconstructible or rejected
+  <!-- Ticked 2026-09-10. build() is fallible and is the only public finish; entry_kind_violation refuses a Directory carrying size, compressed_size, crc32 or link_target. The crc32 half, missing on 2026-09-02, is covered by build_rejects_a_directory_carrying_a_crc32 in src/entry.rs, and build_allows_a_crc32_on_every_kind_that_can_have_a_payload pins the deliberate scope. -->
+- [x] A file with a link target is unconstructible or rejected
+  <!-- Ticked 2026-09-10. Same reason: the rejection was already in entry_kind_violation, and what was missing was that the default finish did not consult it. It does now. -->
 - [ ] Existing `ArchiveEntryBuilder` call sites migrated
-  <!-- Unticked 2026-09-02: unchanged and not started. The kind-specific entry points and build_checked() were added alongside the existing API rather than replacing it, which is why nothing broke and also why nothing migrated. This box moves with whichever ticket takes the src/entry.rs breaking pass. -->
+  <!-- Still unticked 2026-09-10, and deliberately. The .build() call sites moved because the return type forced them to, but "migrated" here means construction stops going through field assignment, and ArchiveEntry's fields are still pub. This box moves with the field demotion in ticgit c1296744. -->
 
 ### Related
 

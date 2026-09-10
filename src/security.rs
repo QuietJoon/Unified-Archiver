@@ -1782,7 +1782,7 @@ mod tests {
 
     #[test]
     fn test_check_extraction_safe_normal() {
-        let mut entry = ArchiveEntry::file("file.txt", 0).build();
+        let mut entry = ArchiveEntry::file("file.txt", 0).build().unwrap();
         entry.size = Some(1024);
         entry.compressed_size = Some(512);
 
@@ -1793,7 +1793,7 @@ mod tests {
 
     #[test]
     fn test_check_extraction_safe_zip_bomb() {
-        let mut entry = ArchiveEntry::file("bomb.txt", 0).build();
+        let mut entry = ArchiveEntry::file("bomb.txt", 0).build().unwrap();
         entry.size = Some(10 * 1024 * 1024 * 1024); // 10 GB
         entry.compressed_size = Some(1024); // 1 KB - 10,000,000:1 ratio!
 
@@ -1804,7 +1804,7 @@ mod tests {
 
     #[test]
     fn test_check_extraction_safe_too_large() {
-        let mut entry = ArchiveEntry::file("huge.bin", 0).build();
+        let mut entry = ArchiveEntry::file("huge.bin", 0).build().unwrap();
         entry.size = Some(2 * 1024 * 1024 * 1024); // 2 GB
 
         let entries = vec![entry];
@@ -1821,9 +1821,9 @@ mod tests {
     /// instead of gating on a saturated number the archive never claimed.
     #[test]
     fn test_check_extraction_safe_rejects_total_size_overflow() {
-        let mut first = ArchiveEntry::file("a.bin", 0).build();
+        let mut first = ArchiveEntry::file("a.bin", 0).build().unwrap();
         first.size = Some(u64::MAX);
-        let mut second = ArchiveEntry::file("b.bin", 1).build();
+        let mut second = ArchiveEntry::file("b.bin", 1).build().unwrap();
         second.size = Some(1);
 
         // Every other gate is disabled so only the total-size accumulation
@@ -1848,9 +1848,9 @@ mod tests {
     /// the ratio being enforced.
     #[test]
     fn test_check_archive_ratio_rejects_total_size_overflow() {
-        let mut first = ArchiveEntry::file("a.bin", 0).build();
+        let mut first = ArchiveEntry::file("a.bin", 0).build().unwrap();
         first.size = Some(u64::MAX);
-        let mut second = ArchiveEntry::file("b.bin", 1).build();
+        let mut second = ArchiveEntry::file("b.bin", 1).build().unwrap();
         second.size = Some(1);
 
         let err = check_archive_ratio(
@@ -2180,7 +2180,7 @@ mod tests {
         let entries: Vec<_> = ["../../etc/passwd", "/etc/shadow", "./a", "a/../b"]
             .iter()
             .enumerate()
-            .map(|(id, path)| ArchiveEntry::file((*path).to_string(), id).build())
+            .map(|(id, path)| ArchiveEntry::file((*path).to_string(), id).build().unwrap())
             .collect();
         check_extraction_safe(&entries, &limits)
             .expect("the lossy-repair baseline must accept unsafe names");
@@ -2211,7 +2211,7 @@ mod tests {
             ("a/./b", "'.'"),
             ("a/b/.", "'.'"),
         ] {
-            let entries = vec![ArchiveEntry::file(path.to_string(), 0).build()];
+            let entries = vec![ArchiveEntry::file(path.to_string(), 0).build().unwrap()];
             let err = check_extraction_safe(&entries, &limits)
                 .expect_err("strict policy must block unsafe entry names");
             match err {
@@ -2232,12 +2232,12 @@ mod tests {
 
         // Safe names still extract under the strict policy, and a mixed
         // archive is refused as a whole.
-        let safe = vec![ArchiveEntry::file("dir/file.txt", 0).build()];
+        let safe = vec![ArchiveEntry::file("dir/file.txt", 0).build().unwrap()];
         check_extraction_safe(&safe, &limits).expect("safe names must pass the strict policy");
 
         let mixed = vec![
-            ArchiveEntry::file("dir/file.txt", 0).build(),
-            ArchiveEntry::file("../escape", 1).build(),
+            ArchiveEntry::file("dir/file.txt", 0).build().unwrap(),
+            ArchiveEntry::file("../escape", 1).build().unwrap(),
         ];
         assert!(
             check_extraction_safe(&mixed, &limits).is_err(),
@@ -2316,7 +2316,11 @@ mod tests {
     #[test]
     fn test_check_extraction_safe_too_many_entries() {
         let entries: Vec<_> = (0..1001)
-            .map(|i| ArchiveEntry::file(format!("file{}.txt", i), i).build())
+            .map(|i| {
+                ArchiveEntry::file(format!("file{}.txt", i), i)
+                    .build()
+                    .unwrap()
+            })
             .collect();
 
         let limits = ExtractionLimits::builder()
@@ -2359,7 +2363,7 @@ mod tests {
                 .check_ratio(u64::MAX, 1, "File 'x'", crate::error::ops::EXTRACT)
                 .is_ok()
         );
-        let entries = [ArchiveEntry::file("x", 0).build()];
+        let entries = [ArchiveEntry::file("x", 0).build().unwrap()];
         assert!(check_archive_ratio(&entries, 1, &limits, crate::error::ops::EXTRACT).is_ok());
     }
 
@@ -2410,7 +2414,7 @@ mod tests {
     fn test_check_single_entry_safe_enforces_max_total_size() {
         // R0081-0025: a total cap below the per-file cap must still block a
         // single-entry extraction whose one file exceeds the total budget.
-        let mut entry = ArchiveEntry::file("big.bin", 0).build();
+        let mut entry = ArchiveEntry::file("big.bin", 0).build().unwrap();
         entry.size = Some(2 * 1024 * 1024); // 2 MiB
         entry.compressed_size = Some(2 * 1024 * 1024);
         let entries = vec![entry];

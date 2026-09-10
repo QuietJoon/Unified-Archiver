@@ -1806,8 +1806,8 @@ mod tests {
 
         let mut filter: EntryFilter = Box::new(|entry: &ArchiveEntry| entry.path.ends_with(".txt"));
 
-        let txt_entry = ArchiveEntry::file("readme.txt", 0).build();
-        let bin_entry = ArchiveEntry::file("data.bin", 1).build();
+        let txt_entry = ArchiveEntry::file("readme.txt", 0).build().unwrap();
+        let bin_entry = ArchiveEntry::file("data.bin", 1).build().unwrap();
 
         assert!(filter(&txt_entry));
         assert!(!filter(&bin_entry));

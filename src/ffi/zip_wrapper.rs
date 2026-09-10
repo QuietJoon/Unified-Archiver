@@ -999,7 +999,7 @@ impl ZipArchive {
         // restored on disk can never disagree.
         let times = zip_entry_times(zip_file);
 
-        let mut entry = ArchiveEntry::file(path, 0).build();
+        let mut entry = ArchiveEntry::file(path, 0).build_unchecked();
         entry.entry_type = entry_type;
         entry.size = size;
         entry.compressed_size = compressed_size;

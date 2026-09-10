@@ -1138,7 +1138,8 @@ mod tests {
         let mut writer = ZipWriter::create(&path_under, &mut opts).unwrap();
         let meta = crate::entry::ArchiveEntry::file("short.txt", 0)
             .size(5)
-            .build();
+            .build()
+            .unwrap();
         let err = writer
             .add_file_from_reader_with_metadata("short.txt", &mut &b"abc"[..], &meta, None)
             .unwrap_err();
@@ -1161,7 +1162,8 @@ mod tests {
         let mut writer = ZipWriter::create(&path_over, &mut opts).unwrap();
         let meta = crate::entry::ArchiveEntry::file("long.txt", 0)
             .size(2)
-            .build();
+            .build()
+            .unwrap();
         let err = writer
             .add_file_from_reader_with_metadata("long.txt", &mut &b"abcde"[..], &meta, None)
             .unwrap_err();
@@ -1227,7 +1229,9 @@ mod tests {
         let mut writer = ZipWriter::create(&path, &mut opts).unwrap();
         // `ArchiveEntry::file` leaves `size` as `None` unless `.size()` is
         // called, so this exercises the unbounded branch.
-        let meta = crate::entry::ArchiveEntry::file("blob.bin", 0).build();
+        let meta = crate::entry::ArchiveEntry::file("blob.bin", 0)
+            .build()
+            .unwrap();
         writer
             .add_file_from_reader_with_metadata("blob.bin", &mut &content[..], &meta, None)
             .unwrap();

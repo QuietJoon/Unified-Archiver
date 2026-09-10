@@ -1553,7 +1553,7 @@ mod content_digest_encoding_tests {
     use super::{ArchiveEntry, Result, content_digest_element, content_multiset_digest_and_size};
 
     fn synthetic_file(path: &str, id: usize, size: u64) -> ArchiveEntry {
-        ArchiveEntry::file(path, id).size(size).build()
+        ArchiveEntry::file(path, id).size(size).build().unwrap()
     }
 
     /// Every element is exactly eight lowercase hex characters and
@@ -1734,14 +1734,14 @@ mod content_size_total_tests {
     use super::{ArchiveEntry, Result, content_multiset_digest_and_size};
 
     fn sized(path: &str, id: usize, size: u64) -> ArchiveEntry {
-        ArchiveEntry::file(path, id).size(size).build()
+        ArchiveEntry::file(path, id).size(size).build().unwrap()
     }
 
     /// The builder leaves `size` unset, which is exactly the shape the
     /// raw gzip/bzip2/xz readers and `archive_entry_size_is_set`-false
     /// libarchive entries produce (R0001-0014).
     fn unsized_file(path: &str, id: usize) -> ArchiveEntry {
-        ArchiveEntry::file(path, id).build()
+        ArchiveEntry::file(path, id).build().unwrap()
     }
 
     fn constant_crc(_: &ArchiveEntry) -> Result<u32> {
@@ -1811,7 +1811,7 @@ mod content_size_total_tests {
     #[test]
     fn directories_do_not_count_as_unsized_entries() {
         let entries = vec![
-            ArchiveEntry::dir_at("sub/", 0).build(),
+            ArchiveEntry::dir_at("sub/", 0).build().unwrap(),
             sized("sub/a.txt", 1, 7),
         ];
 

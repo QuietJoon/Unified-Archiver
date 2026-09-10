@@ -431,7 +431,7 @@ fn test_resolve_crc32_single_pass_is_empty_when_listings_carry_crc32() {
 // byte for byte, and the total-size overflow arm is untouched.
 
 fn synthetic_file(path: &str, id: usize, size: u64) -> ArchiveEntry {
-    ArchiveEntry::file(path, id).size(size).build()
+    ArchiveEntry::file(path, id).size(size).build().unwrap()
 }
 
 /// A unique-path listing must digest identically to the pre-fix

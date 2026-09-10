@@ -87,7 +87,8 @@ pub struct FileAttributes {
 ///   `..spread`; use [`ArchiveEntry::file`], [`ArchiveEntry::dir_at`],
 ///   [`ArchiveEntry::symlink_at`], [`ArchiveEntry::hardlink_at`] (or their
 ///   `try_*` counterparts) and finish with
-///   [`ArchiveEntryBuilder::build`] / [`ArchiveEntryBuilder::build_checked`].
+///   [`ArchiveEntryBuilder::build`], which is fallible and enforces the
+///   entry-kind invariants below.
 ///
 /// # Why construction is being funnelled
 ///
@@ -96,11 +97,14 @@ pub struct FileAttributes {
 /// `link_target`, a `File` that has one. Nothing rejects those today, and
 /// the backends never produce them, so the malformed shapes only ever
 /// arrive from caller-built values. Routing construction through the
-/// builder gives the invariant a single place to live —
-/// [`ArchiveEntryBuilder::build_checked`] enforces it now, and the
-/// unchecked [`ArchiveEntryBuilder::build`] is what keeps existing call
-/// sites compiling meanwhile (tracked as `ArchiveEntryBuilder can
-/// construct entries that violate entry-kind invariants`).
+/// builder gives the invariant a single place to live, and since 0.5.0
+/// that place is enforcing: [`ArchiveEntryBuilder::build`] returns
+/// `Result` and refuses the contradictory shapes (OI-0001-005). The
+/// backends do not go through it — they construct a `File` and then fill
+/// the kind and the metadata from the archive, so they finish through a
+/// crate-internal unchecked path. That is deliberate and is explained
+/// there: a listing entry describes what an archive contains, and a TAR
+/// directory member really does carry an explicit zero size.
 ///
 /// **Field demotion is queued for 0.5.0.** The fields whose *mutation*
 /// can break the entry-kind invariant — `size`, `compressed_size`,
@@ -191,7 +195,7 @@ pub struct ArchiveEntry {
     ///   conditional here; libarchive is the only backend that writes this
     ///   field at all. That makes such an entry violate this type's own
     ///   documented invariant (a link must carry a target), which
-    ///   `ArchiveEntryBuilder::build_checked` would reject — the backends reach
+    ///   `ArchiveEntryBuilder::build` would reject — the backends reach
     ///   the field directly and so escape the check. Tracked in
     ///   `docs/CAPABILITY_MATRIX.md`.
     ///
@@ -219,7 +223,8 @@ pub struct ArchiveEntry {
 ///     .size(1024)
 ///     .crc32(0xDEADBEEF)
 ///     .permissions(0o644)
-///     .build();
+///     .build()?;
+/// # Ok::<(), unified_archive::ArchiveError>(())
 /// ```
 ///
 /// The setter for `permissions` masks off non-Unix bits so the
@@ -303,18 +308,32 @@ impl ArchiveEntryBuilder {
         self
     }
 
-    /// Finalize the builder into an [`ArchiveEntry`] without checking
+    /// Finalize the builder into an [`ArchiveEntry`] **without** checking
     /// cross-field consistency.
     ///
-    /// Kept unchecked so existing call sites keep compiling and keep
-    /// behaving; use [`Self::build_checked`] when you want the entry-kind
-    /// invariants enforced (OI-0076-005).
-    pub fn build(self) -> ArchiveEntry {
+    /// Crate-internal, and deliberately not public. The backends use it
+    /// on the listing paths, where the shape being validated would not be
+    /// the shape that ships: each backend constructs
+    /// `ArchiveEntry::file(path, 0)` and then fills `entry_type`, `size`,
+    /// `link_target` and the rest from the archive's own metadata, so
+    /// checking the half-built `File` asserts nothing about the finished
+    /// entry.
+    ///
+    /// Validating the *finished* listing entry is not the missing step it
+    /// looks like — it would be wrong. The invariants
+    /// [`entry_kind_violation`] enforces describe entries this crate is
+    /// asked to *construct*; a listing entry describes what an archive
+    /// actually contains. TAR writes directory members with an explicit
+    /// zero size, so a faithful listing of one carries
+    /// `Some(0)` and would be refused by the Directory rule. Refusing to
+    /// surface an entry because the archive disagrees with a builder
+    /// invariant would hide data rather than protect anyone.
+    pub(crate) fn build_unchecked(self) -> ArchiveEntry {
         self.inner
     }
 
     /// Finalize the builder, rejecting an entry that contradicts its own
-    /// [`EntryType`] (OI-0076-005).
+    /// [`EntryType`] (OI-0001-005, OI-0076-005).
     ///
     /// This is the single place the entry-kind invariant lives. The rules
     /// are the ones every backend already satisfies, stated so a
@@ -322,7 +341,7 @@ impl ArchiveEntryBuilder {
     ///
     /// - the path must not be empty;
     /// - [`EntryType::Directory`] carries no `size`, no
-    ///   `compressed_size` and no `link_target`;
+    ///   `compressed_size`, no `crc32` and no `link_target`;
     /// - [`EntryType::Symlink`] and [`EntryType::HardLink`] must carry a
     ///   `link_target`;
     /// - [`EntryType::File`] carries no `link_target`.
@@ -330,6 +349,16 @@ impl ArchiveEntryBuilder {
     /// [`EntryType::Other`] is unconstrained — it exists precisely for
     /// entry kinds this crate does not model, so there is no invariant to
     /// assert about it.
+    ///
+    /// **`crc32` is refused for `Directory` and for that kind only**
+    /// (OI-0001-005 Required Action 1). A directory has no payload, so a
+    /// checksum over it has nothing to describe. A symlink does: ZIP
+    /// stores the link target as the entry's content and records a real
+    /// CRC32 over those bytes, so refusing one there would reject a
+    /// faithful description of an ordinary archive. Hard links carry no
+    /// payload in the formats this crate reads, but nothing is gained by
+    /// refusing a checksum a caller has, and the loss if some format does
+    /// carry one is a rejected valid entry.
     ///
     /// # Errors
     ///
@@ -340,11 +369,13 @@ impl ArchiveEntryBuilder {
     /// use unified_archive::ArchiveEntry;
     ///
     /// // A directory with a size contradicts its own kind.
-    /// assert!(ArchiveEntry::dir_at("d/", 0).size(10).build_checked().is_err());
+    /// assert!(ArchiveEntry::dir_at("d/", 0).size(10).build().is_err());
+    /// // So does one carrying a checksum over a payload it does not have.
+    /// assert!(ArchiveEntry::dir_at("d/", 0).crc32(1).build().is_err());
     /// // A symlink built through the typed entry point always has a target.
-    /// assert!(ArchiveEntry::symlink_at("l", 1, "t").build_checked().is_ok());
+    /// assert!(ArchiveEntry::symlink_at("l", 1, "t").build().is_ok());
     /// ```
-    pub fn build_checked(self) -> std::result::Result<ArchiveEntry, crate::ArchiveError> {
+    pub fn build(self) -> std::result::Result<ArchiveEntry, crate::ArchiveError> {
         match entry_kind_violation(&self.inner) {
             None => Ok(self.inner),
             Some(reason) => Err(crate::ArchiveError::invalid_path(
@@ -357,7 +388,7 @@ impl ArchiveEntryBuilder {
 
 /// Describe how `entry` contradicts its own [`EntryType`], or `None` when
 /// the combination is consistent. Backing check for
-/// [`ArchiveEntryBuilder::build_checked`].
+/// [`ArchiveEntryBuilder::build`].
 fn entry_kind_violation(entry: &ArchiveEntry) -> Option<&'static str> {
     if entry.path.is_empty() {
         return Some("ArchiveEntry path must not be empty");
@@ -368,6 +399,8 @@ fn entry_kind_violation(entry: &ArchiveEntry) -> Option<&'static str> {
                 Some("a Directory entry must not carry a size")
             } else if entry.compressed_size.is_some() {
                 Some("a Directory entry must not carry a compressed_size")
+            } else if entry.crc32.is_some() {
+                Some("a Directory entry must not carry a crc32")
             } else if entry.link_target.is_some() {
                 Some("a Directory entry must not carry a link_target")
             } else {
@@ -431,7 +464,7 @@ impl ArchiveEntry {
     /// [`Self::hardlink_at`], [`Self::new`], [`Self::directory`]) share
     /// one policy: they assume the caller supplies a non-empty path, and
     /// the `try_*` variants are the single gate that enforces the
-    /// empty-path invariant (R0081-0004). [`ArchiveEntryBuilder::build_checked`]
+    /// empty-path invariant (R0081-0004). [`ArchiveEntryBuilder::build`]
     /// re-checks it at the other end for callers who took the infallible
     /// route.
     pub fn dir_at(path: impl Into<String>, id: usize) -> ArchiveEntryBuilder {
@@ -462,7 +495,7 @@ impl ArchiveEntry {
     ///
     /// Takes the target up front, so `entry_type == Symlink` with
     /// `link_target == None` is unrepresentable through this path — the
-    /// invariant [`ArchiveEntryBuilder::build_checked`] enforces is
+    /// invariant [`ArchiveEntryBuilder::build`] enforces is
     /// satisfied by construction. Path is not validated; use
     /// [`Self::try_symlink_at`] for the empty-path check.
     pub fn symlink_at(
@@ -542,12 +575,12 @@ impl ArchiveEntry {
     /// - **0.4.x** — kept, un-attributed, because the crate still called
     ///   this itself and the gate is warning-free.
     /// - **0.5.0** — **attributed, as of this change.** All 48 in-crate
-    ///   call sites moved to `ArchiveEntry::file(path, id).build()` first,
+    ///   call sites moved to `ArchiveEntry::file(path, id).build()?` first,
     ///   with no `#[allow(deprecated)]` left behind: unlike
     ///   [`crate::options::CompressionOptions::new`], nothing about this
     ///   constructor is worth pinning — the builder accepts strictly more.
     /// - **0.6.0** — removed. Migrate to
-    ///   `ArchiveEntry::file(path, id).build()`, which takes
+    ///   `ArchiveEntry::file(path, id).build()?`, which takes
     ///   `impl Into<String>` and so accepts everything this does.
     ///
     /// One migration note, because it bites: `new` took a concrete
@@ -556,7 +589,7 @@ impl ArchiveEntry {
     /// `.into()` ambiguous. Drop it — `"x"` is what the builder wants.
     #[deprecated(
         since = "0.5.0",
-        note = "use ArchiveEntry::file(path, id).build(), which takes impl Into<String> and returns a builder so metadata needs no field assignment (OI-0076-005); removed in 0.6.0"
+        note = "use ArchiveEntry::file(path, id).build()?, which takes impl Into<String> and returns a builder so metadata needs no field assignment; build() is fallible since 0.5.0 (OI-0001-005 / OI-0076-005); removed in 0.6.0"
     )]
     pub fn new(path: String, id: usize) -> Self {
         Self::with_type(path, id, EntryType::File)
@@ -565,13 +598,13 @@ impl ArchiveEntry {
     /// Create a new directory-typed archive entry. Prefer
     /// [`ArchiveEntry::dir_at`] for new code (R0075-0078). Same
     /// deprecation timeline as [`Self::new`]: attributed in 0.5.0, removed
-    /// in 0.6.0, replaced by `ArchiveEntry::dir_at(path, id).build()`.
+    /// in 0.6.0, replaced by `ArchiveEntry::dir_at(path, id).build()?`.
     ///
     /// This one had no in-crate call sites to migrate at all, so the
     /// attribute cost nothing.
     #[deprecated(
         since = "0.5.0",
-        note = "use ArchiveEntry::dir_at(path, id).build() (OI-0076-005); removed in 0.6.0"
+        note = "use ArchiveEntry::dir_at(path, id).build()? (OI-0076-005); removed in 0.6.0"
     )]
     pub fn directory(path: String, id: usize) -> Self {
         Self::with_type(path, id, EntryType::Directory)
@@ -591,10 +624,16 @@ impl ArchiveEntry {
     /// identical; only the return type differs.
     #[deprecated(
         since = "0.5.0",
-        note = "use ArchiveEntry::symlink_at(path, id, target).build(), which returns a builder so metadata needs no field assignment (OI-0076-005); removed in 0.6.0"
+        note = "use ArchiveEntry::symlink_at(path, id, target).build()?, which returns a builder so metadata needs no field assignment (OI-0076-005); removed in 0.6.0"
     )]
     pub fn symlink(path: String, id: usize, target: String) -> Self {
-        Self::symlink_at(path, id, target).build()
+        // `build_unchecked`, not `build`: this constructor is infallible
+        // and has been since 0.1. Routing it through the checked builder
+        // would make a previously-total function panic on an empty path,
+        // which is a new failure mode bolted onto a method that is on its
+        // way out (removed in 0.6.0). `symlink_at` supplies the link
+        // target, so the only rule this could trip is the empty-path one.
+        Self::symlink_at(path, id, target).build_unchecked()
     }
 
     fn with_type(path: String, id: usize, entry_type: EntryType) -> Self {
@@ -806,7 +845,7 @@ mod tests {
 
     #[test]
     fn test_new_entry_defaults() {
-        let entry = ArchiveEntry::file("docs/readme.md", 0).build();
+        let entry = ArchiveEntry::file("docs/readme.md", 0).build().unwrap();
         assert_eq!(entry.path, "docs/readme.md");
         assert_eq!(entry.id, 0);
         assert_eq!(entry.entry_type, EntryType::File);
@@ -825,7 +864,7 @@ mod tests {
 
     #[test]
     fn test_new_entry_with_id() {
-        let entry = ArchiveEntry::file("file.txt", 42).build();
+        let entry = ArchiveEntry::file("file.txt", 42).build().unwrap();
         assert_eq!(entry.id, 42);
     }
 
@@ -833,7 +872,7 @@ mod tests {
 
     #[test]
     fn test_is_file() {
-        let mut entry = ArchiveEntry::file("data.bin", 0).build();
+        let mut entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
         assert!(entry.is_file());
         assert!(!entry.is_directory());
         assert!(!entry.is_symlink());
@@ -845,7 +884,7 @@ mod tests {
 
     #[test]
     fn test_is_directory() {
-        let mut entry = ArchiveEntry::file("folder/", 0).build();
+        let mut entry = ArchiveEntry::file("folder/", 0).build().unwrap();
         entry.entry_type = EntryType::Directory;
         assert!(entry.is_directory());
         assert!(!entry.is_file());
@@ -855,7 +894,7 @@ mod tests {
 
     #[test]
     fn test_is_symlink() {
-        let mut entry = ArchiveEntry::file("link", 0).build();
+        let mut entry = ArchiveEntry::file("link", 0).build().unwrap();
         entry.entry_type = EntryType::Symlink;
         assert!(entry.is_symlink());
         assert!(!entry.is_file());
@@ -865,7 +904,7 @@ mod tests {
 
     #[test]
     fn test_is_hardlink() {
-        let mut entry = ArchiveEntry::file("hlink", 0).build();
+        let mut entry = ArchiveEntry::file("hlink", 0).build().unwrap();
         entry.entry_type = EntryType::HardLink;
         assert!(entry.is_hardlink());
         assert!(!entry.is_file());
@@ -875,7 +914,7 @@ mod tests {
 
     #[test]
     fn test_other_entry_type() {
-        let mut entry = ArchiveEntry::file("special", 0).build();
+        let mut entry = ArchiveEntry::file("special", 0).build().unwrap();
         entry.entry_type = EntryType::Other;
         assert!(!entry.is_file());
         assert!(!entry.is_directory());
@@ -887,7 +926,7 @@ mod tests {
 
     #[test]
     fn test_compression_ratio_normal() {
-        let mut entry = ArchiveEntry::file("data.bin", 0).build();
+        let mut entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
         entry.size = Some(1000);
         entry.compressed_size = Some(400);
         let ratio = entry.compression_fraction().unwrap();
@@ -896,7 +935,7 @@ mod tests {
 
     #[test]
     fn test_compression_ratio_store() {
-        let mut entry = ArchiveEntry::file("data.bin", 0).build();
+        let mut entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
         entry.size = Some(500);
         entry.compressed_size = Some(500);
         let ratio = entry.compression_fraction().unwrap();
@@ -905,7 +944,7 @@ mod tests {
 
     #[test]
     fn test_compression_ratio_zero_original() {
-        let mut entry = ArchiveEntry::file("empty.txt", 0).build();
+        let mut entry = ArchiveEntry::file("empty.txt", 0).build().unwrap();
         entry.size = Some(0);
         entry.compressed_size = Some(0);
         // Division by zero protection: should remain None
@@ -914,7 +953,7 @@ mod tests {
 
     #[test]
     fn test_compression_ratio_missing_compressed() {
-        let mut entry = ArchiveEntry::file("data.bin", 0).build();
+        let mut entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
         entry.size = Some(1000);
         // compressed_size is None
         assert!(entry.compression_fraction().is_none());
@@ -922,7 +961,7 @@ mod tests {
 
     #[test]
     fn test_compression_ratio_missing_original() {
-        let mut entry = ArchiveEntry::file("data.bin", 0).build();
+        let mut entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
         // size is None
         entry.compressed_size = Some(400);
         assert!(entry.compression_fraction().is_none());
@@ -930,7 +969,7 @@ mod tests {
 
     #[test]
     fn test_compression_ratio_both_missing() {
-        let entry = ArchiveEntry::file("data.bin", 0).build();
+        let entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
         assert!(entry.compression_fraction().is_none());
     }
 
@@ -941,10 +980,10 @@ mod tests {
         // layer refuses as an undefined ratio (R0076-0002). The two
         // states are indistinguishable through this helper, which is why
         // its rustdoc tells callers not to use it as the bomb signal.
-        let unknown = ArchiveEntry::file("unknown.bin", 0).build();
+        let unknown = ArchiveEntry::file("unknown.bin", 0).build().unwrap();
         assert!(unknown.expansion_ratio().is_none());
 
-        let mut suspicious = ArchiveEntry::file("bomb.bin", 1).build();
+        let mut suspicious = ArchiveEntry::file("bomb.bin", 1).build().unwrap();
         suspicious.size = Some(10 * 1024 * 1024);
         suspicious.compressed_size = Some(0);
         assert!(
@@ -954,7 +993,7 @@ mod tests {
 
         // A real ratio is still reported whenever the denominator is
         // usable, so the ambiguity is confined to the `None` arm.
-        let mut known = ArchiveEntry::file("data.bin", 2).build();
+        let mut known = ArchiveEntry::file("data.bin", 2).build().unwrap();
         known.size = Some(1000);
         known.compressed_size = Some(250);
         assert!((known.expansion_ratio().unwrap() - 4.0).abs() < f64::EPSILON);
@@ -963,7 +1002,7 @@ mod tests {
     #[test]
     fn test_compression_ratio_larger_compressed() {
         // Incompressible data can have ratio > 1.0
-        let mut entry = ArchiveEntry::file("random.bin", 0).build();
+        let mut entry = ArchiveEntry::file("random.bin", 0).build().unwrap();
         entry.size = Some(100);
         entry.compressed_size = Some(120);
         let ratio = entry.compression_fraction().unwrap();
@@ -1033,7 +1072,7 @@ mod tests {
 
     #[test]
     fn test_archive_entry_clone() {
-        let mut entry = ArchiveEntry::file("file.txt", 5).build();
+        let mut entry = ArchiveEntry::file("file.txt", 5).build().unwrap();
         entry.size = Some(1024);
         entry.crc32 = Some(0xDEADBEEF);
         entry.is_encrypted = true;
@@ -1051,9 +1090,21 @@ mod tests {
 
     // ── Edge cases ──
 
+    /// An empty path is refused by `build`, and representable only
+    /// through the crate-internal unchecked path.
+    ///
+    /// This test used to assert the opposite — that
+    /// `ArchiveEntry::file("").build()` handed back an entry whose path
+    /// was `""` — which was true while `build` was infallible. The
+    /// 2026-09-05 ruling made it checked, so the empty path is now a
+    /// refusal at the same call. The unchecked half is kept under test
+    /// because the backends depend on it and because "the shape is
+    /// unreachable" and "the shape is unreachable *from outside the
+    /// crate*" are different claims.
     #[test]
     fn test_entry_with_empty_path() {
-        let entry = ArchiveEntry::file(String::new(), 0).build();
+        assert!(ArchiveEntry::file(String::new(), 0).build().is_err());
+        let entry = ArchiveEntry::file(String::new(), 0).build_unchecked();
         assert_eq!(entry.path, "");
     }
 
@@ -1069,7 +1120,8 @@ mod tests {
     fn test_try_dir_at_accepts_non_empty_path() {
         let entry = ArchiveEntry::try_dir_at("d", 3)
             .expect("non-empty path must be accepted")
-            .build();
+            .build()
+            .unwrap();
         assert_eq!(entry.path, "d");
         assert_eq!(entry.id, 3);
         assert_eq!(entry.entry_type, EntryType::Directory);
@@ -1077,13 +1129,15 @@ mod tests {
 
     #[test]
     fn test_entry_with_unicode_path() {
-        let entry = ArchiveEntry::file("日本語/ファイル.txt", 0).build();
+        let entry = ArchiveEntry::file("日本語/ファイル.txt", 0)
+            .build()
+            .unwrap();
         assert_eq!(entry.path, "日本語/ファイル.txt");
     }
 
     #[test]
     fn test_entry_with_large_id() {
-        let entry = ArchiveEntry::file("file.txt", usize::MAX).build();
+        let entry = ArchiveEntry::file("file.txt", usize::MAX).build().unwrap();
         assert_eq!(entry.id, usize::MAX);
     }
 
@@ -1107,7 +1161,8 @@ mod tests {
                 windows: Some(0x20),
                 ..FileAttributes::default()
             })
-            .build();
+            .build()
+            .unwrap();
 
         assert_eq!(entry.path(), entry.path);
         assert_eq!(entry.id(), entry.id);
@@ -1136,7 +1191,7 @@ mod tests {
 
     #[test]
     fn accessors_report_none_on_a_bare_entry() {
-        let entry = ArchiveEntry::dir_at("d/", 0).build();
+        let entry = ArchiveEntry::dir_at("d/", 0).build().unwrap();
         assert_eq!(entry.path(), "d/");
         assert_eq!(entry.id(), 0);
         assert_eq!(entry.entry_type(), EntryType::Directory);
@@ -1158,7 +1213,9 @@ mod tests {
 
     #[test]
     fn symlink_at_stamps_the_target_at_construction() {
-        let entry = ArchiveEntry::symlink_at("link", 4, "target/file").build();
+        let entry = ArchiveEntry::symlink_at("link", 4, "target/file")
+            .build()
+            .unwrap();
         assert_eq!(entry.entry_type(), EntryType::Symlink);
         assert_eq!(entry.link_target(), Some("target/file"));
         assert_eq!(entry.path(), "link");
@@ -1167,7 +1224,7 @@ mod tests {
 
     #[test]
     fn hardlink_at_stamps_the_target_at_construction() {
-        let entry = ArchiveEntry::hardlink_at("hl", 5, "orig").build();
+        let entry = ArchiveEntry::hardlink_at("hl", 5, "orig").build().unwrap();
         assert_eq!(entry.entry_type(), EntryType::HardLink);
         assert_eq!(entry.link_target(), Some("orig"));
     }
@@ -1179,13 +1236,13 @@ mod tests {
         assert!(
             ArchiveEntry::try_symlink_at("l", 0, "t")
                 .expect("non-empty path accepted")
-                .build_checked()
+                .build()
                 .is_ok()
         );
         assert!(
             ArchiveEntry::try_hardlink_at("h", 0, "t")
                 .expect("non-empty path accepted")
-                .build_checked()
+                .build()
                 .is_ok()
         );
     }
@@ -1194,42 +1251,34 @@ mod tests {
     #[allow(deprecated)] // the deprecated path must keep behaving until removal
     fn deprecated_symlink_constructor_matches_symlink_at() {
         let legacy = ArchiveEntry::symlink("l".into(), 2, "t".into());
-        let builder = ArchiveEntry::symlink_at("l", 2, "t").build();
+        let builder = ArchiveEntry::symlink_at("l", 2, "t").build().unwrap();
         assert_eq!(legacy.entry_type(), builder.entry_type());
         assert_eq!(legacy.link_target(), builder.link_target());
         assert_eq!(legacy.path(), builder.path());
         assert_eq!(legacy.id(), builder.id());
     }
 
-    // ── OI-0076-005: build_checked enforces the entry-kind invariants ──
+    // ── OI-0076-005: build enforces the entry-kind invariants ──
 
     #[test]
-    fn build_checked_accepts_consistent_entries() {
+    fn build_accepts_consistent_entries() {
         assert!(
             ArchiveEntry::file("f", 0)
                 .size(10)
                 .compressed_size(4)
-                .build_checked()
+                .build()
                 .is_ok()
         );
-        assert!(ArchiveEntry::dir_at("d/", 1).build_checked().is_ok());
-        assert!(
-            ArchiveEntry::symlink_at("l", 2, "t")
-                .build_checked()
-                .is_ok()
-        );
-        assert!(
-            ArchiveEntry::hardlink_at("h", 3, "t")
-                .build_checked()
-                .is_ok()
-        );
+        assert!(ArchiveEntry::dir_at("d/", 1).build().is_ok());
+        assert!(ArchiveEntry::symlink_at("l", 2, "t").build().is_ok());
+        assert!(ArchiveEntry::hardlink_at("h", 3, "t").build().is_ok());
     }
 
     #[test]
-    fn build_checked_rejects_a_sized_directory() {
+    fn build_rejects_a_sized_directory() {
         let err = ArchiveEntry::dir_at("d/", 0)
             .size(10)
-            .build_checked()
+            .build()
             .expect_err("a Directory with a size must be refused");
         assert!(
             matches!(err, crate::ArchiveError::InvalidPath { .. }),
@@ -1238,48 +1287,98 @@ mod tests {
         assert!(
             ArchiveEntry::dir_at("d/", 0)
                 .compressed_size(3)
-                .build_checked()
+                .build()
                 .is_err()
         );
         assert!(
             ArchiveEntry::dir_at("d/", 0)
                 .link_target("t".into())
-                .build_checked()
+                .build()
                 .is_err()
         );
     }
 
     #[test]
-    fn build_checked_rejects_a_file_carrying_a_link_target() {
+    fn build_rejects_a_file_carrying_a_link_target() {
         assert!(
             ArchiveEntry::file("f", 0)
                 .link_target("t".into())
-                .build_checked()
+                .build()
                 .is_err()
         );
     }
 
     #[test]
-    fn build_checked_rejects_an_empty_path() {
-        assert!(ArchiveEntry::file("", 0).build_checked().is_err());
-        assert!(ArchiveEntry::dir_at("", 0).build_checked().is_err());
+    fn build_rejects_an_empty_path() {
+        assert!(ArchiveEntry::file("", 0).build().is_err());
+        assert!(ArchiveEntry::dir_at("", 0).build().is_err());
     }
 
+    /// A Directory must not carry a checksum over a payload it does not
+    /// have — OI-0001-005's Required Action 1, and the one kind invariant
+    /// the previously-additive `build_checked` never enforced.
     #[test]
-    fn build_stays_unchecked_so_existing_call_sites_keep_behaving() {
-        // `build` is deliberately not a checked path (OI-0076-005): the
-        // migration is additive, so the shape that violates the invariant
-        // must still be constructible until callers have moved.
-        let bad = ArchiveEntry::dir_at("d/", 0).size(10).build();
+    fn build_rejects_a_directory_carrying_a_crc32() {
+        let err = ArchiveEntry::dir_at("d/", 0)
+            .crc32(0xDEAD_BEEF)
+            .build()
+            .expect_err("a Directory with a crc32 must be refused");
+        assert!(
+            matches!(err, crate::ArchiveError::InvalidPath { .. }),
+            "{err:?}"
+        );
+    }
+
+    /// The checksum rule is scoped to `Directory` on purpose.
+    ///
+    /// ZIP stores a symlink's target as the entry's content and records a
+    /// real CRC32 over those bytes, so refusing one on a Symlink would
+    /// reject a faithful description of an ordinary archive. A File
+    /// obviously carries one. Widening the rule past Directory would cost
+    /// valid entries and buy nothing.
+    #[test]
+    fn build_allows_a_crc32_on_every_kind_that_can_have_a_payload() {
+        assert!(ArchiveEntry::file("f", 0).crc32(1).build().is_ok());
+        assert!(
+            ArchiveEntry::symlink_at("l", 1, "t")
+                .crc32(1)
+                .build()
+                .is_ok()
+        );
+        assert!(
+            ArchiveEntry::hardlink_at("h", 2, "t")
+                .crc32(1)
+                .build()
+                .is_ok()
+        );
+    }
+
+    /// Replaces `build_stays_unchecked_so_existing_call_sites_keep_behaving`.
+    ///
+    /// That test pinned the opposite contract — that `build` would hand
+    /// back a sized directory — and the 2026-09-05 ruling reversed it:
+    /// `build` is the checked path now. What survives of its purpose is
+    /// the backends' need for an unchecked one, because they construct a
+    /// `File` and then overwrite `entry_type` and the rest from the
+    /// archive's own metadata. That path is `build_unchecked`, and it is
+    /// `pub(crate)`: the shape is reachable inside the crate and not from
+    /// outside it, which is the whole distinction OI-0001-005 asked for.
+    #[test]
+    fn build_unchecked_still_produces_the_shape_the_backends_need() {
+        assert!(
+            ArchiveEntry::dir_at("d/", 0).size(10).build().is_err(),
+            "the public path refuses it"
+        );
+        let bad = ArchiveEntry::dir_at("d/", 0).size(10).build_unchecked();
         assert_eq!(bad.size(), Some(10));
         assert!(bad.is_directory());
     }
 
     #[test]
-    fn build_checked_ignores_the_other_entry_type() {
+    fn build_ignores_the_other_entry_type() {
         // `Other` models kinds this crate does not describe, so there is
         // no invariant to assert — reachable only through the fields.
-        let mut entry = ArchiveEntry::file("special", 0).size(1).build();
+        let mut entry = ArchiveEntry::file("special", 0).size(1).build().unwrap();
         entry.entry_type = EntryType::Other;
         entry.link_target = Some("whatever".into());
         assert!(entry_kind_violation(&entry).is_none());
@@ -1287,7 +1386,7 @@ mod tests {
 
     #[test]
     fn test_entry_with_large_sizes() {
-        let mut entry = ArchiveEntry::file("huge.bin", 0).build();
+        let mut entry = ArchiveEntry::file("huge.bin", 0).build().unwrap();
         entry.size = Some(u64::MAX);
         entry.compressed_size = Some(u64::MAX);
         // u64::MAX / u64::MAX = 1.0

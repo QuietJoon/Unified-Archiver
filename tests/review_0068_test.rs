@@ -587,7 +587,7 @@ fn r0068_0088_strip_progress_drops_callback_explicitly() {
 #[test]
 fn r0068_0089_compression_ratio_alias_matches_fraction() {
     use unified_archive::ArchiveEntry;
-    let mut entry = ArchiveEntry::file("data.bin", 0).build();
+    let mut entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
     entry.size = Some(1000);
     entry.compressed_size = Some(250);
 

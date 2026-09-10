@@ -317,9 +317,8 @@ reinterpreted as response files).
   literal or destructure/match it exhaustively; both now fail to compile. The fields stay `pub`
   and readable, so field *access* is unaffected. *Migration:* construct through
   `ArchiveEntry::file(path, id)` / `dir_at` / `symlink_at` / `hardlink_at` and finish with
-  `.build()` — or `.build_checked()`, which refuses an empty path and any combination that
-  contradicts the entry's own kind, such as a directory carrying a size — and add `..` to any
-  pattern that matched every field. The struct is a *listing* type whose field set tracks what archive formats
+  `.build()?`, which refuses an empty path and any combination that contradicts the entry's own
+  kind, such as a directory carrying a size — and add `..` to any pattern that matched every field. The struct is a *listing* type whose field set tracks what archive formats
   carry, so every metadata addition so far has been a silent break for anyone holding a literal;
   the attribute converts that into a compile error at the one place it can be fixed.
 
@@ -400,6 +399,36 @@ reinterpreted as response files).
   remain `pub` and assignable. `ExtractionLimits`, reachable through `.with_limits(…)`, is still the
   place the numeric invariants are enforced, and it has had private fields and a builder since
   Innovation I1.
+
+- **`ArchiveEntryBuilder::build()` is fallible: it returns `Result<ArchiveEntry, ArchiveError>`**
+  (OI-0001-005, ticgit `c1296744`). Every `.build()` call site takes a `?`, an `unwrap`, or an
+  explicit match. The interim `build_checked()` is gone — it was the same method under a second
+  name, added and removed inside this unreleased window, so nothing that shipped changes spelling.
+
+  This is the invariant the builder existed to provide and did not. `build_checked` was additive by
+  design, which meant the checked path was opt-in and the default path — the one roughly a hundred
+  call sites used — still handed back a `Directory` carrying a payload size or a `File` carrying a
+  link target. Opt-in enforcement of an invariant enforces nothing.
+
+  `build()` now refuses: an empty path; a `Directory` carrying a `size`, a `compressed_size`, a
+  `crc32` or a `link_target`; a `Symlink` or `HardLink` without a `link_target`; and a `File` with
+  one. `EntryType::Other` is unconstrained, because it exists for kinds this crate does not model.
+
+  **`crc32` is refused for `Directory` and no other kind**, which is narrower than "a checksum
+  belongs only on a file". ZIP stores a symlink's target as the entry's content and records a real
+  CRC32 over those bytes, so refusing one on a `Symlink` would reject a faithful description of an
+  ordinary archive.
+
+  *Listing is unaffected.* The backends do not go through `build()` — they construct a `File` and
+  then fill the kind and metadata from the archive, so they finish through a crate-internal
+  unchecked path. That is deliberate, not an oversight: a listing entry describes what an archive
+  contains, and TAR writes directory members with an explicit zero size, so validating a faithful
+  listing would refuse to surface real entries. No archive lists differently because of this change.
+
+  *Also withdrawn:* the test named
+  `build_stays_unchecked_so_existing_call_sites_keep_behaving` pinned the opposite contract and is
+  replaced by one that pins the new one — that the public path refuses the shape and the
+  crate-internal path still produces it.
 
 - **`ExtractionOptions` setters moved to `with_` names, and both option types gained the accessors
   their field demotion was waiting on** (OI-0076-005, ticgit `c1296744`). Nothing here is a break
@@ -688,10 +717,10 @@ reinterpreted as response files).
   answers `set`, `is_complete` and `defects`. `defects` returns a list rather than a bool on purpose:
   a caller who cannot open a set needs to know *which* volume is missing, and may need to know about
   more than one gap.
-- **`entry`**: `build_checked` on the builder — the fallible finish that enforces the entry-kind
-  invariants `build` cannot — plus `symlink_at` / `try_symlink_at` / `hardlink_at` /
-  `try_hardlink_at`, and the `entry_type`, `id`, `path`, `is_encrypted` accessors — the read path
-  that `#[non_exhaustive]` makes the supported one.
+- **`entry`**: `symlink_at` / `try_symlink_at` / `hardlink_at` / `try_hardlink_at`, and the
+  `entry_type`, `id`, `path`, `is_encrypted` accessors — the read path that `#[non_exhaustive]`
+  makes the supported one. (An interim `build_checked` was added and then folded into `build`
+  itself before release; see the Breaking entry for the builder.)
 - **`error`**: `EntrySkipReason` and `UnsupportedEntryKind` (with `from_unix_mode`, which returns
   `None` for a mode carrying no format bits rather than guessing), the
   `ArchiveError::declared_length_mismatch` constructor, the

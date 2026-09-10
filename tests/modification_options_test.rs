@@ -188,7 +188,7 @@ fn commit_rejects_retained_vs_added_duplicate_path() {
 fn compression_fraction_and_expansion_ratio_are_inverses() {
     use unified_archive::ArchiveEntry;
 
-    let mut entry = ArchiveEntry::file("data.bin", 0).build();
+    let mut entry = ArchiveEntry::file("data.bin", 0).build().unwrap();
     entry.size = Some(1000);
     entry.compressed_size = Some(250);
 
@@ -209,7 +209,7 @@ fn compression_fraction_and_expansion_ratio_are_inverses() {
 fn expansion_ratio_handles_zero_compressed_size() {
     use unified_archive::ArchiveEntry;
 
-    let mut entry = ArchiveEntry::file("empty.bin", 0).build();
+    let mut entry = ArchiveEntry::file("empty.bin", 0).build().unwrap();
     entry.size = Some(100);
     entry.compressed_size = Some(0);
     assert!(entry.expansion_ratio().is_none());
