@@ -40,7 +40,12 @@ fn main() {
 
             match checksum.check_type() {
                 CheckType::Crc32 => {
-                    if let Some(crc32) = checksum.crc32_raw() {
+                    // `crc32_value()`, not `crc32_raw()`: it gates on
+                    // `check_type` itself, so it cannot report a stale value
+                    // from a trailer whose type says otherwise. `crc32_raw`
+                    // exists for diagnosing exactly that disagreement, which
+                    // is not what an example should teach.
+                    if let Some(crc32) = checksum.crc32_value() {
                         println!("CRC32: {:08X}", crc32);
                         println!("      (decimal: {})", crc32);
                     } else {
