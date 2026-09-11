@@ -91,16 +91,26 @@ impl Family {
             Family::Tar => "tar",
         }
     }
+}
 
-    /// Fixture file extension, which is also how the baseline picks its
-    /// handler.
-    pub fn extension(self) -> &'static str {
-        match self {
-            Family::Zip => "zip",
-            Family::SevenZ => "7z",
-            Family::Tar => "tar",
-        }
-    }
+/// A lane's recorded measurement and the threshold derived from it.
+///
+/// The two travel together because neither is interpretable alone: a
+/// recorded ratio with no ceiling guards nothing, and a ceiling with no
+/// recorded value cannot say what it is a regression *from*. See
+/// [`RECORDED_ON`] for the host these came from.
+pub struct Ratchet {
+    /// The ratio measured when this lane was last recorded.
+    pub recorded: f64,
+    /// Failure threshold: the bench exits non-zero above this.
+    ///
+    /// The *ratchet*, not the promise — [`MAX_RATIO`] is the promise, and
+    /// several in-scope lanes are above it (see [`Shape::meets_sc010`]).
+    /// The two are deliberately separate so the bench can be a working
+    /// regression guard while still reporting, every run, that the promise
+    /// is unmet. Collapsing them would mean either a bench that always
+    /// fails and therefore gets ignored, or a silently relaxed ceiling.
+    pub ceiling: f64,
 }
 
 /// One archive shape the comparison runs against.
@@ -118,18 +128,16 @@ pub struct Shape {
     /// the whole-archive extraction speed SC-010 is about. It is still
     /// ratcheted, so an out-of-scope shape is not an unguarded one.
     pub in_scope: bool,
-    /// The ratio measured when this shape was last recorded. See
-    /// [`RECORDED_ON`].
-    pub recorded: f64,
-    /// Failure threshold: the bench exits non-zero above this.
+    /// The measurement this lane is held to, or `None` when none has been
+    /// taken.
     ///
-    /// This is the *ratchet*, not the promise. [`MAX_RATIO`] is the promise,
-    /// and two in-scope shapes are currently above it — see [`Shape::meets_sc010`].
-    /// The two are deliberately separate so the bench can be a working
-    /// regression guard while still reporting, every run, that the promise is
-    /// unmet. Collapsing them would mean either a bench that always fails and
-    /// therefore gets ignored, or a silently relaxed ceiling.
-    pub ratchet: f64,
+    /// One `Option` rather than two sentinel numbers. `recorded: 0.0` plus
+    /// `ratchet: INFINITY` encoded "unrecorded" twice and printed as
+    /// `recorded 0.00x   ratchet inf x`; and the two halves are not
+    /// independently meaningful — "recorded but not ratcheted" is not a
+    /// state this lane can be in — so pairing them makes the impossible
+    /// combination unrepresentable rather than merely unused.
+    pub ratchet: Option<Ratchet>,
     /// What this shape's cost is, when it is above [`MAX_RATIO`].
     pub known_gap: Option<&'static str>,
 }
@@ -202,15 +210,25 @@ pub const RECORDED_ON: &str = "Apple arm64, macOS 25.6; 7-Zip 26.03 (arm64); \
 /// number. The `tar` lanes are the ones that isolate it from the other side:
 /// stored TAR has no decode at all, so whatever ratio it shows is per-entry
 /// and I/O cost with the decoder taken out of the picture.
+/// The two in-scope shapes, named once so the per-family lanes cannot
+/// drift apart. `SHAPES`'s own doc explains why they are repeated per
+/// family: a family's number is only comparable with ZIP's if the fixture
+/// is the same, and that was previously a copy-paste convention rather
+/// than something the file enforced.
+const SINGLE_LARGE: (usize, usize) = (1, 32 * 1024 * 1024);
+const TEN_MIB: (usize, usize) = (10, 1024 * 1024);
+
 pub const SHAPES: [Shape; 8] = [
     Shape {
         name: "single_large",
         family: Family::Zip,
-        members: 1,
-        member_bytes: 32 * 1024 * 1024,
+        members: SINGLE_LARGE.0,
+        member_bytes: SINGLE_LARGE.1,
         in_scope: true,
-        recorded: 1.27,
-        ratchet: 1.50,
+        ratchet: Some(Ratchet {
+            recorded: 1.27,
+            ceiling: 1.50,
+        }),
         known_gap: Some(
             "one entry, so per-entry cost is not the cause: this is the decode \
              and write path itself. `miniz_oxide`'s inflate against 7-Zip's \
@@ -221,11 +239,13 @@ pub const SHAPES: [Shape; 8] = [
     Shape {
         name: "ten_mib",
         family: Family::Zip,
-        members: 10,
-        member_bytes: 1024 * 1024,
+        members: TEN_MIB.0,
+        member_bytes: TEN_MIB.1,
         in_scope: true,
-        recorded: 1.35,
-        ratchet: 1.60,
+        ratchet: Some(Ratchet {
+            recorded: 1.35,
+            ceiling: 1.60,
+        }),
         known_gap: Some(
             "same decode-path cost as `single_large` with ten entries' worth of \
              per-entry charge added. Above SC-010's ceiling.",
@@ -237,8 +257,10 @@ pub const SHAPES: [Shape; 8] = [
         members: 500,
         member_bytes: 64 * 1024,
         in_scope: false,
-        recorded: 4.37,
-        ratchet: 5.00,
+        ratchet: Some(Ratchet {
+            recorded: 4.37,
+            ceiling: 5.00,
+        }),
         known_gap: Some(
             "per-entry cost dominates: two fcntl(F_FULLFSYNC) per entry (payload \
              file plus parent directory) that the baseline never performs, plus \
@@ -253,8 +275,10 @@ pub const SHAPES: [Shape; 8] = [
         members: 2000,
         member_bytes: 1024,
         in_scope: false,
-        recorded: 5.31,
-        ratchet: 6.50,
+        ratchet: Some(Ratchet {
+            recorded: 5.31,
+            ceiling: 6.50,
+        }),
         known_gap: Some(
             "the per-entry floor with almost no payload to amortise it over. \
              Same cause as `many_small`; this shape exists to keep that cost \
@@ -268,11 +292,13 @@ pub const SHAPES: [Shape; 8] = [
     Shape {
         name: "single_large",
         family: Family::SevenZ,
-        members: 1,
-        member_bytes: 32 * 1024 * 1024,
+        members: SINGLE_LARGE.0,
+        member_bytes: SINGLE_LARGE.1,
         in_scope: true,
-        recorded: 1.41,
-        ratchet: 1.65,
+        ratchet: Some(Ratchet {
+            recorded: 1.41,
+            ceiling: 1.65,
+        }),
         known_gap: Some(
             "the worst in-scope lane, and the one whose cause is NOT known. \
              The `tar` lanes rule out the write path — with the decoder taken \
@@ -285,31 +311,37 @@ pub const SHAPES: [Shape; 8] = [
     Shape {
         name: "ten_mib",
         family: Family::SevenZ,
-        members: 10,
-        member_bytes: 1024 * 1024,
+        members: TEN_MIB.0,
+        member_bytes: TEN_MIB.1,
         in_scope: true,
-        recorded: 1.11,
-        ratchet: 1.35,
+        ratchet: Some(Ratchet {
+            recorded: 1.11,
+            ceiling: 1.35,
+        }),
         known_gap: None,
     },
     Shape {
         name: "single_large",
         family: Family::Tar,
-        members: 1,
-        member_bytes: 32 * 1024 * 1024,
+        members: SINGLE_LARGE.0,
+        member_bytes: SINGLE_LARGE.1,
         in_scope: true,
-        recorded: 0.73,
-        ratchet: 0.90,
+        ratchet: Some(Ratchet {
+            recorded: 0.73,
+            ceiling: 0.90,
+        }),
         known_gap: None,
     },
     Shape {
         name: "ten_mib",
         family: Family::Tar,
-        members: 10,
-        member_bytes: 1024 * 1024,
+        members: TEN_MIB.0,
+        member_bytes: TEN_MIB.1,
         in_scope: true,
-        recorded: 1.09,
-        ratchet: 1.30,
+        ratchet: Some(Ratchet {
+            recorded: 1.09,
+            ceiling: 1.30,
+        }),
         known_gap: None,
     },
 ];
@@ -329,37 +361,33 @@ pub const SHAPES: [Shape; 8] = [
 /// the bench reports them and never fails on them. Recording one means
 /// running it on a machine with the room and committing the number with the
 /// host it came from, the same way [`RECORDED_ON`] does for the rest.
+/// One 1 GiB lane, for `family`.
+///
+/// A constructor rather than three near-identical literals: the three
+/// entries differed only in `family`, so the size, the scope flag and the
+/// "unrecorded" marking were written out three times and a future edit had
+/// to be applied identically to all three or the lanes would silently
+/// diverge.
+const fn full_scale(family: Family) -> Shape {
+    Shape {
+        name: "one_gib",
+        family,
+        members: 1,
+        member_bytes: 1024 * 1024 * 1024,
+        in_scope: true,
+        // `None` is the whole of "unrecorded". It used to be a `recorded`
+        // of 0.0 plus a `ceiling` of infinity plus a `known_gap` string
+        // saying the same thing a third time, and it printed as
+        // `recorded 0.00x   ratchet inf x`.
+        ratchet: None,
+        known_gap: None,
+    }
+}
+
 pub const FULL_SCALE: [Shape; 3] = [
-    Shape {
-        name: "one_gib",
-        family: Family::Zip,
-        members: 1,
-        member_bytes: 1024 * 1024 * 1024,
-        in_scope: true,
-        recorded: 0.0,
-        ratchet: f64::INFINITY,
-        known_gap: Some("unrecorded: no ratchet has been taken at this scale"),
-    },
-    Shape {
-        name: "one_gib",
-        family: Family::SevenZ,
-        members: 1,
-        member_bytes: 1024 * 1024 * 1024,
-        in_scope: true,
-        recorded: 0.0,
-        ratchet: f64::INFINITY,
-        known_gap: Some("unrecorded: no ratchet has been taken at this scale"),
-    },
-    Shape {
-        name: "one_gib",
-        family: Family::Tar,
-        members: 1,
-        member_bytes: 1024 * 1024 * 1024,
-        in_scope: true,
-        recorded: 0.0,
-        ratchet: f64::INFINITY,
-        known_gap: Some("unrecorded: no ratchet has been taken at this scale"),
-    },
+    full_scale(Family::Zip),
+    full_scale(Family::SevenZ),
+    full_scale(Family::Tar),
 ];
 
 /// Environment variable that opts a run in to [`FULL_SCALE`].

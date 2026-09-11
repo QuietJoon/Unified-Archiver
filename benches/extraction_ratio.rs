@@ -107,18 +107,31 @@ fn main() {
     let mut unmet = Vec::new();
     let mut regressed = Vec::new();
 
-    let lanes = sc010::SHAPES
+    // One list, built once, used for both the measurement loop and the
+    // in-scope denominator below. They were two expressions before —
+    // `SHAPES.chain(FULL_SCALE)` here and `SHAPES` alone in the count — so
+    // an opted-in full-scale run could report "NOT MET on 9/6 in-scope
+    // shapes": nine lanes measured against a denominator that only counted
+    // the default set.
+    let lanes: Vec<&sc010::Shape> = sc010::SHAPES
         .iter()
-        .chain(sc010::FULL_SCALE.iter().filter(|_| full_scale));
+        .chain(sc010::FULL_SCALE.iter().filter(|_| full_scale))
+        .collect();
+    let in_scope_total = lanes.iter().filter(|s| s.in_scope).count();
 
-    for shape in lanes {
+    for shape in &lanes {
         let report = run_shape(shape, &baseline, &scratch);
         report.print(shape);
         if !shape.meets_sc010(report.ratio) {
-            unmet.push((shape, report.ratio));
+            unmet.push((*shape, report.ratio));
         }
-        if report.ratio > shape.ratchet {
-            regressed.push((shape, report.ratio));
+        // An unrecorded lane cannot regress: there is nothing to be worse
+        // than. `Option` is what makes that a case the compiler asks about
+        // rather than one an infinite sentinel silently answered.
+        if let Some(ratchet) = &shape.ratchet
+            && report.ratio > ratchet.ceiling
+        {
+            regressed.push((*shape, report.ratio));
         }
         println!();
     }
@@ -139,7 +152,7 @@ fn main() {
         println!(
             "SC-010 NOT MET on {}/{} in-scope shapes:",
             unmet.len(),
-            in_scope_count()
+            in_scope_total
         );
         for (shape, ratio) in &unmet {
             println!(
@@ -168,8 +181,8 @@ fn main() {
                 "  {}: {:.2}x, recorded {:.2}x, ratchet {:.2}x",
                 shape.label(),
                 ratio,
-                shape.recorded,
-                shape.ratchet
+                shape.ratchet.as_ref().map_or(f64::NAN, |r| r.recorded),
+                shape.ratchet.as_ref().map_or(f64::NAN, |r| r.ceiling)
             );
         }
         eprintln!(
@@ -190,10 +203,6 @@ fn scratch_root() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     base.join("ua-sc010-bench")
-}
-
-fn in_scope_count() -> usize {
-    sc010::SHAPES.iter().filter(|s| s.in_scope).count()
 }
 
 fn build_profile() -> &'static str {
@@ -413,14 +422,19 @@ impl Report {
             mib,
             self.archive_bytes as f64 / 1024.0,
         );
-        println!(
-            "  unified-archive  min {lo_l:8.3} ms  median {mid_l:8.3} ms  max {hi_l:8.3} ms               ({:.0} MiB/s at the median)",
-            mbps(mid_l)
-        );
-        println!(
-            "  baseline         min {lo_b:8.3} ms  median {mid_b:8.3} ms  max {hi_b:8.3} ms               ({:.0} MiB/s at the median)",
-            mbps(mid_b)
-        );
+        // One row printer for both sides. Written out twice, the alignment
+        // was hand-padded spaces inside two format strings with no shared
+        // source of truth, so widening one silently misaligned the other.
+        for (who, lo, mid, hi) in [
+            ("unified-archive", lo_l, mid_l, hi_l),
+            ("baseline", lo_b, mid_b, hi_b),
+        ] {
+            println!(
+                "  {who:<16} min {lo:8.3} ms  median {mid:8.3} ms  max {hi:8.3} ms  \
+                 ({:.0} MiB/s at the median)",
+                mbps(mid)
+            );
+        }
         println!(
             "  ratio of medians {:.2}x   ratio of minima {:.2}x   [{}]",
             self.ratio,
@@ -431,21 +445,31 @@ impl Report {
                 "out of scope, ratcheted only"
             }
         );
-        println!(
-            "  promise {}x{}   recorded {:.2}x   ratchet {:.2}x",
-            sc010::MAX_RATIO,
-            if shape.in_scope {
-                if self.ratio <= sc010::MAX_RATIO {
-                    " MET   "
-                } else {
-                    " NOT MET"
-                }
+        let verdict = if shape.in_scope {
+            if self.ratio <= sc010::MAX_RATIO {
+                " MET   "
             } else {
-                " (n/a) "
-            },
-            shape.recorded,
-            shape.ratchet,
-        );
+                " NOT MET"
+            }
+        } else {
+            " (n/a) "
+        };
+        match &shape.ratchet {
+            Some(r) => println!(
+                "  promise {}x{}   recorded {:.2}x   ratchet {:.2}x",
+                sc010::MAX_RATIO,
+                verdict,
+                r.recorded,
+                r.ceiling
+            ),
+            // Says what is true instead of printing `recorded 0.00x
+            // ratchet inf x`, which is what the sentinels rendered as.
+            None => println!(
+                "  promise {}x{}   unrecorded — reported, never ratcheted",
+                sc010::MAX_RATIO,
+                verdict
+            ),
+        }
         if let Some(gap) = shape.known_gap {
             println!("  known gap: {gap}");
         }
@@ -457,7 +481,7 @@ fn run_shape(shape: &Shape, baseline: &Baseline, scratch: &Path) -> Report {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create shape dir");
 
-    let archive = dir.join(format!("fixture.{}", shape.family.extension()));
+    let archive = dir.join(format!("fixture.{}", shape.family.label()));
     build_fixture(shape, &archive, &dir, baseline);
     let archive_bytes = fs::metadata(&archive).expect("stat fixture").len();
 
