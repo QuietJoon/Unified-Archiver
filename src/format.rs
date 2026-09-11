@@ -1,6 +1,5 @@
 //! Archive format detection and capabilities
 
-#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
 // cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 pub mod multipart;
 
@@ -2093,6 +2092,7 @@ mod tests {
 
     #[cfg(feature = "create")]
     #[test]
+    #[allow(deprecated)] // covers the deprecated `Archive::create` refusal on purpose
     fn test_create_with_password_rejected_for_zip() {
         use crate::options::CompressionOptions;
         let tmp = std::env::temp_dir().join("ua_encrypted_create_rejected.zip");

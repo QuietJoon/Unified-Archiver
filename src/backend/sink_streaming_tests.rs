@@ -22,6 +22,8 @@
 //! route produces, and the chunking is real rather than one call with
 //! everything in it.
 
+#![allow(deprecated)] // Exercises the deprecated `Archive` facade on purpose: it is still
+// supported, so something has to cover it until it is removed (ticgit `9448d8`).
 #[cfg_attr(
     not(any(feature = "create", feature = "modify")),
     allow(unused_imports)

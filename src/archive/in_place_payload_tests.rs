@@ -6,6 +6,8 @@
 //! this principle. A child module reaches every private item of its
 //! ancestors, so nothing had to be widened to make the move compile.
 
+#![allow(deprecated)] // Exercises the deprecated `Archive` facade on purpose: it is still
+// supported, so something has to cover it until it is removed (ticgit `9448d8`).
 /// Ticket `1ddc37ec`: the accounting an in-place open must not get
 /// wrong. Reading the payload where it lies means the handle's source
 /// file is the *whole* SFX — stub included — so any size the crate

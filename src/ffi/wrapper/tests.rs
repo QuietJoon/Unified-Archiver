@@ -1290,7 +1290,7 @@ fn an_in_place_sfx_handle_parses_recovery_metadata_from_the_payload() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let sfx = stage_rar_sfx(tmp.path(), STUB as usize);
 
-    let archive = UnrarArchive::open_at_offset(&sfx, STUB).expect(
+    let archive = UnrarArchive::open_at_offset(&sfx, STUB, None).expect(
         "unrar resolves the SFX payload itself; a failure here means the \
          vendored MAXSFXSIZE scan is not doing what UNRAR_MAX_SFX_SCAN says \
          it does",
@@ -1355,7 +1355,8 @@ fn an_offset_of_zero_is_an_ordinary_open() {
     let path = crate::test_utils::fixture("test_recovery.rar");
 
     let plain = UnrarArchive::open(&path).expect("open the fixture");
-    let at_zero = UnrarArchive::open_at_offset(&path, 0).expect("open the fixture at offset 0");
+    let at_zero =
+        UnrarArchive::open_at_offset(&path, 0, None).expect("open the fixture at offset 0");
 
     assert_eq!(at_zero.payload_offset, 0);
     assert_eq!(
@@ -1379,7 +1380,7 @@ fn a_fresh_handle_inherits_the_payload_offset() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let sfx = stage_rar_sfx(tmp.path(), STUB as usize);
 
-    let archive = UnrarArchive::open_at_offset(&sfx, STUB).expect("open the synthetic SFX");
+    let archive = UnrarArchive::open_at_offset(&sfx, STUB, None).expect("open the synthetic SFX");
     let fresh = archive
         .fresh_handle(crate::error::ops::VALIDATE_INTEGRITY)
         .expect("re-open the same file");

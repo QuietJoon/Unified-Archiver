@@ -120,6 +120,11 @@ impl Archive {
         ArchiveState::open(path).map(|state| Self { state })
     }
 
+    /// Open an existing encrypted archive for reading.
+    ///
+    /// Detection works exactly as in [`Archive::open`]; the password is
+    /// stored and consulted when entry data is first read, so a wrong one
+    /// surfaces from the `extract_*` paths rather than from here.
     #[deprecated(
         since = "0.5.0",
         note = "use unified_archive::v2::ReadArchive::open_encrypted"
@@ -1650,9 +1655,12 @@ impl Archive {
     ///   completed archive — additional entries may still be added
     ///   before [`Archive::finish`].
     ///
-    /// Callers that care about the difference should branch on
-    /// [`Archive::mode`](crate::Archive) (read mode is the default
-    /// after [`Archive::open`]).
+    /// Callers that care about the difference already know which they
+    /// have, because the mode is fixed by the constructor they called —
+    /// [`Archive::open`] yields a read handle, [`Archive::create`] a write
+    /// one. The mode is not otherwise observable: there is no `mode()`
+    /// accessor on this type, which is one of the things the typed v2
+    /// handles fix by making the distinction the type rather than a field.
     #[deprecated(
         since = "0.5.0",
         note = "use entry_count() on the v2 handle for your mode (ReadArchive / WriteArchive / ModifyArchive)"
@@ -2286,6 +2294,11 @@ impl Archive {
         self.state.check_symlinks()
     }
 
+    /// Open an existing archive for in-place modification, with the
+    /// default [`ModificationOptions`].
+    ///
+    /// Queued edits are applied by [`Archive::commit_changes`]; nothing
+    /// touches the archive on disk until then.
     #[cfg(feature = "modify")]
     #[cfg_attr(not(feature = "libarchive"), allow(unreachable_code, unused_variables))]
     #[deprecated(since = "0.5.0", note = "use unified_archive::v2::ModifyArchive::open")]
@@ -2665,6 +2678,14 @@ impl Archive {
         self.state.commit_changes()
     }
 
+    /// [`Archive::commit_changes`], returning the warnings the rewrite
+    /// produced instead of dropping them.
+    ///
+    /// **Carries no `#[deprecated]`, and that is deliberate:** neither of
+    /// the v2 handle's commit methods returns warnings, so there is
+    /// nowhere to point a caller who needs them. See this module's
+    /// documentation for the other four methods in the same position, and
+    /// ticgit `7dd69d` for the gap.
     #[cfg(feature = "modify")]
     pub fn commit_changes_with_warnings(self) -> Result<ResultWithWarnings<()>> {
         self.state.commit_changes_with_warnings()

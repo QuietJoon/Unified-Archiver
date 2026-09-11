@@ -121,6 +121,11 @@ impl SevenZArchive {
     /// corrupt fails at the *first operation*, exactly as an ordinary
     /// corrupt `.7z` does.
     ///
+    /// **`password` composes without interacting with the offset**, which
+    /// is why there is one constructor and not a 2x2 matrix: the password
+    /// is consulted only when a coder needs it and the offset only when a
+    /// reader is built.
+    ///
     /// **Modify mode cannot reach this.** `Archive::is_solid` has a
     /// Modify-mode 7z probe that reopens the source by pathname through
     /// `SevenZArchive::open` — i.e. at offset 0, which would answer for
@@ -131,8 +136,14 @@ impl SevenZArchive {
     /// Stated rather than defended against, so that a future
     /// Modify-mode offset open trips this note instead of silently
     /// probing the wrong bytes.
-    pub(crate) fn open_at_offset(path: impl AsRef<Path>, offset: u64) -> Result<Self> {
-        Self::at_offset(path.as_ref().to_path_buf(), offset)
+    pub(crate) fn open_at_offset(
+        path: impl AsRef<Path>,
+        offset: u64,
+        password: Option<&str>,
+    ) -> Result<Self> {
+        let mut archive = Self::at_offset(path.as_ref().to_path_buf(), offset)?;
+        archive.password = password.map(crate::Password::new);
+        Ok(archive)
     }
 
     /// The one constructor, so a new field cannot be initialised two
@@ -157,27 +168,6 @@ impl SevenZArchive {
     /// does **not** report a bad password.
     pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> Result<Self> {
         let mut archive = Self::open(path)?;
-        archive.password = Some(crate::Password::new(password));
-        Ok(archive)
-    }
-
-    /// Open an encrypted 7z payload that begins at `offset` bytes into
-    /// `path`, in place (DEF-001, ticgit `32ae28`).
-    ///
-    /// The offset half is [`Self::open_at_offset`] and the password half
-    /// is [`Self::open_with_password`]; neither interacts with the other,
-    /// because the password is consulted only when a coder needs it and
-    /// the offset only when a reader is built. Combining them therefore
-    /// needs no new mechanism — only a constructor, so that a
-    /// password-bearing extraction of an in-place handle is not forced
-    /// back through the staging path to get one.
-    #[cfg_attr(not(feature = "sfx"), allow(dead_code))]
-    pub(crate) fn open_at_offset_with_password(
-        path: impl AsRef<Path>,
-        offset: u64,
-        password: &str,
-    ) -> Result<Self> {
-        let mut archive = Self::at_offset(path.as_ref().to_path_buf(), offset)?;
         archive.password = Some(crate::Password::new(password));
         Ok(archive)
     }

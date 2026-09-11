@@ -1,3 +1,5 @@
+#![allow(deprecated)] // Exercises the deprecated `Archive` facade on purpose: it is still
+// supported, so something has to cover it until it is removed (ticgit `9448d8`).
 use super::*;
 use crate::Archive;
 #[cfg_attr(

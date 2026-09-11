@@ -576,6 +576,25 @@ impl ZipArchive {
         Ok(archive)
     }
 
+    /// [`Self::open`] or [`Self::open_with_password`], chosen by whether a
+    /// password was supplied.
+    ///
+    /// Exists so the in-place SFX gate in [`crate::Archive`] does not have
+    /// to carry a two-way `match` per backend arm: the offset and the
+    /// password compose without interacting — the `zip` crate re-derives
+    /// the payload offset from the outer file either way — so one
+    /// constructor per backend is the honest shape rather than a 2x2
+    /// matrix of them.
+    #[cfg_attr(not(feature = "sfx"), allow(dead_code))]
+    pub(crate) fn open_with_optional_password(
+        path: impl AsRef<Path>,
+        password: Option<&str>,
+    ) -> Result<Self> {
+        let mut archive = Self::open(path)?;
+        archive.password = password.map(Password::new);
+        Ok(archive)
+    }
+
     /// Get archive path
     pub fn path(&self) -> &Path {
         &self.path

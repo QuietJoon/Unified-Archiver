@@ -464,33 +464,20 @@ impl UnrarArchive {
     /// pathname binds the bytes being read. The same holds for
     /// [`Self::revalidate_identity`] and [`Self::fresh_handle`].
     #[cfg_attr(not(feature = "sfx"), allow(dead_code))]
-    pub(crate) fn open_at_offset(path: impl AsRef<Path>, offset: u64) -> Result<Self> {
-        let mut archive = Self::open_with_mode(path, RAR_OM_EXTRACT)?;
-        archive.payload_offset = offset;
-        Ok(archive)
-    }
-
-    /// [`Self::open_at_offset`] with a password (DEF-001, ticgit `32ae28`).
-    ///
-    /// Same three caller obligations as `open_at_offset` — this cannot
-    /// re-derive or check `offset` either.
-    ///
-    /// The two halves compose without interacting, and the reason is the
-    /// same one that makes `open_at_offset` need no FFI of its own: the
-    /// SDK resolves the SFX stub itself from the outer pathname, so the
-    /// native open here is the ordinary encrypted one. `payload_offset`
-    /// is bookkeeping for the facade's size accounting, not an argument
-    /// to the library. Both `RAROpenArchiveEx`'s password (for `-hp`
-    /// header encryption) and the `RARSetPassword` that follows (for
-    /// `-p` data-only encryption) are inherited unchanged from
-    /// [`Self::open_with_password`].
-    #[cfg_attr(not(feature = "sfx"), allow(dead_code))]
-    pub(crate) fn open_at_offset_with_password(
+    pub(crate) fn open_at_offset(
         path: impl AsRef<Path>,
         offset: u64,
-        password: &str,
+        password: Option<&str>,
     ) -> Result<Self> {
-        let mut archive = Self::open_with_password(path, password)?;
+        let mut archive = match password {
+            // `open_with_password` is not just `open` plus a field: it hands
+            // the passphrase to `RAROpenArchiveEx` so a `-hp` header is
+            // decrypted while the SDK derives the archive flags, and then
+            // runs `RARSetPassword` for the `-p` data-only case. Both halves
+            // are inherited unchanged.
+            Some(pw) => Self::open_with_password(path, pw)?,
+            None => Self::open_with_mode(path, RAR_OM_EXTRACT)?,
+        };
         archive.payload_offset = offset;
         Ok(archive)
     }

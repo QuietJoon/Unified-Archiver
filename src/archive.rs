@@ -1,6 +1,5 @@
 //! Archive handle and core operations
 
-#![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
 // cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use crate::entry::ArchiveEntry;
 use crate::error::{ArchiveError, Result};
@@ -92,6 +91,23 @@ pub(crate) enum WriteArchiveBackend {
 pub(crate) enum ArchiveBackend {
     Read(ReadArchiveBackend),
     Write(WriteArchiveBackend),
+}
+
+/// The libarchive backend behind either half of the split, if that is what
+/// this handle holds.
+///
+/// `LibarchiveArchive` is the one type that appears in both
+/// [`ReadArchiveBackend`] and [`WriteArchiveBackend`] — one type with two
+/// constructors — so a question about *it* rather than about the enum is the
+/// shape that does not have to enumerate the other backends. Callers that
+/// only ever want the libarchive answer use this instead of a match.
+#[cfg(feature = "libarchive")]
+fn libarchive_backend(backend: &ArchiveBackend) -> Option<&LibarchiveArchive> {
+    match backend {
+        ArchiveBackend::Read(ReadArchiveBackend::Libarchive(b))
+        | ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => Some(b),
+        _ => None,
+    }
 }
 
 impl From<ReadArchiveBackend> for ArchiveBackend {
@@ -1520,11 +1536,7 @@ impl ArchiveState {
         // staging report it; the `?` that used to be here contradicted
         // that for the one case where the wrapper's own open failed after
         // the gates had passed.
-        let opened = match password {
-            Some(pw) => ZipArchive::open_with_password(path_ref, pw),
-            None => ZipArchive::open(path_ref),
-        };
-        let Ok(zip) = opened else {
+        let Ok(zip) = ZipArchive::open_with_optional_password(path_ref, password) else {
             return Ok(None);
         };
         Ok(Some(Self::in_place_handle(
@@ -1592,13 +1604,8 @@ impl ArchiveState {
         // `RE~^` and the RAR 2..4 future markers, which
         // `scan_for_signatures` does not) fails closed into a copy rather
         // than into a hard error the caller never got before.
-        let opened = match password {
-            Some(pw) => crate::ffi::wrapper::UnrarArchive::open_at_offset_with_password(
-                path_ref, offset, pw,
-            ),
-            None => crate::ffi::wrapper::UnrarArchive::open_at_offset(path_ref, offset),
-        };
-        let Ok(rar) = opened else {
+        let Ok(rar) = crate::ffi::wrapper::UnrarArchive::open_at_offset(path_ref, offset, password)
+        else {
             return Ok(None);
         };
         Ok(Some(Self::in_place_handle(
@@ -1707,13 +1714,9 @@ impl ArchiveState {
         // the first operation, exactly like an ordinary corrupt `.7z`.
         // Declines rather than propagates, for the same reason as the
         // other arms: staging owns the error.
-        let opened = match password {
-            Some(pw) => crate::ffi::sevenz_wrapper::SevenZArchive::open_at_offset_with_password(
-                path_ref, offset, pw,
-            ),
-            None => crate::ffi::sevenz_wrapper::SevenZArchive::open_at_offset(path_ref, offset),
-        };
-        let Ok(sevenz) = opened else {
+        let Ok(sevenz) =
+            crate::ffi::sevenz_wrapper::SevenZArchive::open_at_offset(path_ref, offset, password)
+        else {
             return Ok(None);
         };
         Ok(Some(Self::in_place_handle(
@@ -1767,11 +1770,23 @@ impl ArchiveState {
                 ),
             )
         })?;
-        // `open_encrypted` takes no `ExtractionLimits` (it predates the
-        // limits-accepting SFX opens and adding one would change a
-        // public signature), so the staging ceiling is the AD 0040
-        // default here — the same value this path used before the cap
-        // became caller-configurable.
+        // The staging ceiling here is the AD 0040 default, not the
+        // caller's: `open_encrypted` takes no `ExtractionLimits`, so a
+        // `max_sfx_payload_size` set by the caller does not reach this
+        // copy.
+        //
+        // **The reason recorded here was "adding one would change a public
+        // signature". That is no longer true and the comment is corrected
+        // rather than left standing.** Since the facade split this method
+        // is `pub(crate)`; the public spellings are one-line forwarders on
+        // `Archive` and `v2::ReadArchive`, so a parameter could be added
+        // with no public-API change, and every caller of
+        // `reopen_with_password_if_set` already holds the
+        // `ExtractionOptions` that carry the limits. Threading it changes
+        // behaviour — an extraction that staged under the 16 GiB default
+        // would start failing under a small caller ceiling — so it is a
+        // decision rather than a cleanup, and is filed rather than taken
+        // here.
         let temp_path = stage_sfx_payload(
             path_ref,
             offset,
@@ -1974,28 +1989,21 @@ impl ArchiveState {
     }
 
     pub(crate) fn take_backend_warnings(&self) -> Vec<crate::error::ArchiveWarning> {
-        match &self.backend {
-            #[cfg(feature = "libarchive")]
-            ArchiveBackend::Read(ReadArchiveBackend::Libarchive(backend))
-            | ArchiveBackend::Write(WriteArchiveBackend::Libarchive(backend)) => {
-                backend.take_backend_warnings()
-            }
-            #[cfg(feature = "rar-support")]
-            ArchiveBackend::Read(ReadArchiveBackend::Unrar(_)) => Vec::new(),
-            #[cfg(feature = "sevenzip")]
-            ArchiveBackend::Read(ReadArchiveBackend::SevenZ(_)) => Vec::new(),
-            #[cfg(feature = "zip-read")]
-            ArchiveBackend::Read(ReadArchiveBackend::ZipReader(_)) => Vec::new(),
-            // Narrower than the catch-alls elsewhere, and it has to be. The
-            // libarchive arm above is an or-pattern that already covers
-            // `Write(Libarchive)` — because a libarchive *writer* really does
-            // produce warnings and dropping them would be a regression — so
-            // when libarchive is the only writer compiled in, an unqualified
-            // `Write(_)` here is unreachable. The condition is therefore "there
-            // is another writer, or there is no libarchive arm above".
-            #[cfg(any(feature = "zip-write", not(feature = "libarchive")))]
-            ArchiveBackend::Write(_) => Vec::new(),
+        // A projection, not a match over every variant. libarchive is the
+        // only backend that produces these, on either side of the read/write
+        // split, and asking that directly says so — where a five-arm match
+        // had to state "no warnings" four times and then reason about which
+        // of those arms a writer-less feature profile leaves inhabited.
+        #[cfg(feature = "libarchive")]
+        {
+            libarchive_backend(&self.backend)
+                .map(LibarchiveArchive::take_backend_warnings)
+                .unwrap_or_default()
         }
+        // Without that backend nothing produces one, so there is no
+        // dispatch to do rather than a per-variant "no warnings" answer.
+        #[cfg(not(feature = "libarchive"))]
+        Vec::new()
     }
 
     #[cfg(feature = "integrity")]
@@ -2100,12 +2108,6 @@ impl ArchiveState {
         &self.path
     }
 
-    /// Path that internal reopens (password-aware extraction, ratio
-    /// preflight, fresh listings) must use when the archive needs to be
-    /// reopened from disk. For SFX/offset archives this is the staged
-    /// payload tempfile; for ordinary archives it is the caller-facing
-    /// path. Always present and stable for the lifetime of the
-    /// `Archive` (R0071-0001).
     /// The payload offset of an in-place handle, or `None` for a staged
     /// handle and for an ordinary archive.
     ///
@@ -2149,6 +2151,12 @@ impl ArchiveState {
         Self::try_open_in_place(path_ref, offset, None, Some(password))
     }
 
+    /// Path that internal reopens (password-aware extraction, ratio
+    /// preflight, fresh listings) must use when the archive needs to be
+    /// reopened from disk. For SFX/offset archives this is the staged
+    /// payload tempfile; for ordinary archives it is the caller-facing
+    /// path. Always present and stable for the lifetime of the
+    /// `ArchiveState` (R0071-0001).
     pub(crate) fn source_path_for_reopen(&self) -> &Path {
         match &self._backing_tempfile {
             Some(PayloadSource::Staged(temp)) => temp,

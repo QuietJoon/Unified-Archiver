@@ -8,6 +8,8 @@
 //! error text alone — which is exactly the difference a caller who
 //! lowered the cap is asking about.
 
+#![allow(deprecated)] // Exercises the deprecated `Archive` facade on purpose: it is still
+// supported, so something has to cover it until it is removed (ticgit `9448d8`).
 use super::{Archive, DEFAULT_SFX_PAYLOAD_CAP};
 use crate::error::ArchiveError;
 use crate::security::{Cap, ExtractionLimits};

@@ -1,3 +1,5 @@
+#![allow(deprecated)] // Exercises the deprecated `Archive` facade on purpose: it is still
+// supported, so something has to cover it until it is removed (ticgit `9448d8`).
 use super::*;
 use crate::test_utils::fixture;
 
@@ -1174,7 +1176,7 @@ fn test_sevenz_open_at_offset_lists_and_extracts_the_embedded_payload() {
     let (embedded, offset) = build_embedded_archive(temp.path(), &sfx_stub(), &payload);
     assert_ne!(offset, 0, "the fixture must actually be offset");
 
-    let archive = SevenZArchive::open_at_offset(&embedded, offset).unwrap();
+    let archive = SevenZArchive::open_at_offset(&embedded, offset, None).unwrap();
 
     let entries = archive.list_files().unwrap();
     assert_eq!(entries.len(), 1);
@@ -1220,7 +1222,7 @@ fn test_sevenz_offset_zero_matches_a_plain_open() {
     build_single_entry_archive(&bare, &payload);
 
     let plain = SevenZArchive::open(&bare).unwrap();
-    let at_zero = SevenZArchive::open_at_offset(&bare, 0).unwrap();
+    let at_zero = SevenZArchive::open_at_offset(&bare, 0, None).unwrap();
 
     assert_eq!(
         plain.list_files().unwrap().len(),
@@ -1246,7 +1248,7 @@ fn test_sevenz_wrong_offset_fails_the_signature_check() {
     // the window is a perfectly good stream — it simply does not begin
     // with `7z\xBC\xAF\x27\x1C`.
     for wrong in [offset - 1, offset + 1] {
-        let archive = SevenZArchive::open_at_offset(&embedded, wrong).unwrap();
+        let archive = SevenZArchive::open_at_offset(&embedded, wrong, None).unwrap();
         let err = refusal(
             archive.list_files(),
             "a payload window that does not start at the signature must be refused",
@@ -1269,7 +1271,7 @@ fn test_sevenz_offset_past_eof_is_an_io_error() {
     build_single_entry_archive(&bare, b"payload");
     let len = std::fs::metadata(&bare).unwrap().len();
 
-    let archive = SevenZArchive::open_at_offset(&bare, len + 1).unwrap();
+    let archive = SevenZArchive::open_at_offset(&bare, len + 1, None).unwrap();
     let err = refusal(
         archive.list_files(),
         "an offset past EOF cannot name a payload",
@@ -1331,7 +1333,7 @@ fn test_sevenz_open_at_offset_defers_validation_to_the_first_operation() {
     );
 
     // The constructor touches no file.
-    let archive = SevenZArchive::open_at_offset(&truncated, offset)
+    let archive = SevenZArchive::open_at_offset(&truncated, offset, None)
         .expect("open_at_offset must not parse, and so must not fail here");
 
     let err = refusal(
@@ -1360,7 +1362,7 @@ fn test_sevenz_offset_handle_still_binds_its_identity() {
     let (built, offset) = build_embedded_archive(temp.path(), &stub, b"original payload");
     std::fs::rename(&built, &live).unwrap();
 
-    let archive = SevenZArchive::open_at_offset(&live, offset).unwrap();
+    let archive = SevenZArchive::open_at_offset(&live, offset, None).unwrap();
     assert_eq!(archive.list_files().unwrap()[0].path, "only.txt");
 
     // A different SFX at the same pathname, same entry name, different
