@@ -18,17 +18,24 @@
 #   TMPDIR=/Volumes/Temp/claude scripts/encapsulation-probe.sh
 #
 # Exit 0 = every probe was rejected with the expected error code.
-# Exit 1 = a probe COMPILED, which means that field is still reachable.
+# Exit 1 = a probe TYPE-CHECKED, which means that field is still reachable.
 # Exit 2 = setup failure (cargo missing, scratch dir unusable).
 
 set -u
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRATCH="${TMPDIR:-/tmp}/unified-archive-encapsulation-probe.$$"
+# `mktemp -d`, like every other script in this directory: `$$` is
+# predictable and reused across PIDs, so a run killed before its trap fired
+# left a directory the next run's `mkdir -p` would happily reuse — and the
+# probe would then compile against leftover state.
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/ua-encapsulation-probe.XXXXXX")" || {
+    echo "cannot create a scratch directory" >&2
+    exit 2
+}
 trap 'rm -rf "$SCRATCH"' EXIT
 
 command -v cargo >/dev/null 2>&1 || { echo "cargo not on PATH" >&2; exit 2; }
-mkdir -p "$SCRATCH/src" || { echo "cannot create $SCRATCH" >&2; exit 2; }
+mkdir -p "$SCRATCH/src" || { echo "cannot create $SCRATCH/src" >&2; exit 2; }
 
 cat > "$SCRATCH/Cargo.toml" <<EOF
 [package]
@@ -75,27 +82,58 @@ PROBES=(
   'StreamChecksum::crc32 read|E0616|fn probe(c: &unified_archive::StreamChecksum) { let _ = c.crc32; }'
 )
 
-pass=0; fail=0
+# ONE compilation unit, ONE `cargo check`, one probe per line.
+#
+# This started as a loop that rewrote `src/main.rs` and re-invoked cargo per
+# probe, and that was not merely slow — it was WRONG. Cargo decides a local
+# source is fresh by mtime, and fifteen rewrites inside the same second look
+# unchanged to it, so as soon as one probe type-checked its success was
+# cached and every later probe reported "compiled" whatever its body said.
+# The failure mode is the dangerous direction: a demotion that had silently
+# regressed would have been reported as fifteen passes.
+#
+# Putting every probe on its own line of one file removes the loop, so there
+# is nothing to go stale: rustc reports all fifteen diagnostics in a single
+# pass, each carrying its own line, and a probe that type-checked is simply
+# one with no diagnostic on its line.
+# Probe N is written to line N+1 (the file starts at line 1).
+BODY_START=1
+: > "$SCRATCH/src/main.rs"
+line=0
 for probe in "${PROBES[@]}"; do
-  label="${probe%%|*}"; rest="${probe#*|}"
-  code="${rest%%|*}"; body="${rest#*|}"
-  case "$body" in
-    fn\ *) printf '%s\nfn main() {}\n' "$body" > "$SCRATCH/src/main.rs" ;;
-    *)     printf 'fn main() { %s }\n' "$body" > "$SCRATCH/src/main.rs" ;;
-  esac
-  out="$(cd "$SCRATCH" && cargo build --quiet --message-format=short 2>&1)"
-  rc=$?
-  if [ "$rc" -eq 0 ]; then
-    printf 'FAIL  %-40s compiled — the field is still reachable\n' "$label"
-    fail=$((fail + 1))
-  elif printf '%s' "$out" | grep -q "$code"; then
-    printf 'ok    %-40s rejected with %s\n' "$label" "$code"
-    pass=$((pass + 1))
-  else
-    printf 'FAIL  %-40s failed, but not with %s:\n%s\n' "$label" "$code" "$out"
-    fail=$((fail + 1))
-  fi
+    body="${probe##*|}"
+    case "$body" in
+        # Already a whole item; the rest are statements needing a wrapper.
+        fn\ *) printf '%s\n' "$body" >> "$SCRATCH/src/main.rs" ;;
+        *)     printf 'fn probe_%03d() { %s }\n' "$line" "$body" >> "$SCRATCH/src/main.rs" ;;
+    esac
+    line=$((line + 1))
+done
+printf 'fn main() {}\n' >> "$SCRATCH/src/main.rs"
+
+out="$(cd "$SCRATCH" && cargo check --message-format=short 2>&1)"
+
+pass=0; fail=0; idx=0
+for probe in "${PROBES[@]}"; do
+    label="${probe%%|*}"; rest="${probe#*|}"; code="${rest%%|*}"
+    lineno=$((BODY_START + idx))
+    idx=$((idx + 1))
+    diag="$(printf '%s' "$out" | grep "src/main\.rs:${lineno}:" || true)"
+    if [ -z "$diag" ]; then
+        printf 'FAIL  %-40s no diagnostic on line %s — it type-checked, so the field is still reachable\n' \
+            "$label" "$lineno"
+        fail=$((fail + 1))
+    elif printf '%s' "$diag" | grep -q "$code"; then
+        printf 'ok    %-40s rejected with %s\n' "$label" "$code"
+        pass=$((pass + 1))
+    else
+        printf 'FAIL  %-40s rejected, but not with %s:\n%s\n' "$label" "$code" "$diag"
+        fail=$((fail + 1))
+    fi
 done
 
 printf '\n%d probes rejected as expected, %d unexpected\n' "$pass" "$fail"
-[ "$fail" -eq 0 ] || exit 1
+if [ "$fail" -ne 0 ]; then
+    printf '\nFull checker output:\n%s\n' "$out"
+    exit 1
+fi
