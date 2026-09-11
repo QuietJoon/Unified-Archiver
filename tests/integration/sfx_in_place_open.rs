@@ -22,7 +22,6 @@
 // (AD 0058 format features).
 #![cfg(feature = "sfx")]
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use unified_archive::archive::PayloadAccess;
@@ -40,15 +39,8 @@ fn fixture(name: &str) -> PathBuf {
 /// password-aware extraction reopen resolves an embedded payload only
 /// through the SFX route.
 fn build_sfx(dir: &Path, name: &str, payload: &[u8]) -> (PathBuf, u64) {
-    let stub = b"#!/bin/sh\necho 'sfx stub'\n# payload follows\n";
-    let padding = vec![0u8; 512];
-    let path = dir.join(name);
-    let mut file = std::fs::File::create(&path).unwrap();
-    file.write_all(stub).unwrap();
-    file.write_all(&padding).unwrap();
-    file.write_all(payload).unwrap();
-    file.flush().unwrap();
-    (path, (stub.len() + padding.len()) as u64)
+    let stub = super::common::SFX_SHELL_STUB;
+    super::common::build_sfx(dir, name, stub, stub.len() + 512, payload)
 }
 
 fn tiny_ceiling() -> ExtractionLimits {
@@ -308,14 +300,10 @@ fn an_earlier_rar_marker_in_the_stub_declines_to_staging() {
     let mut stub = b"#!/bin/sh\n# decoy follows\n".to_vec();
     stub.extend_from_slice(b"Rar!\x1a\x07\x00");
     stub.extend_from_slice(&[0u8; 256]);
-    let offset = stub.len() as u64;
-
-    let path = dir.path().join("installer.sh");
-    let mut file = std::fs::File::create(&path).unwrap();
-    file.write_all(&stub).unwrap();
-    file.write_all(&bytes).unwrap();
-    file.flush().unwrap();
-    drop(file);
+    // The shared builder takes the stub, so a decoy one goes through it too
+    // rather than needing a second hand-rolled writer here.
+    let (path, offset) =
+        super::common::build_sfx(dir.path(), "installer.sh", &stub, stub.len(), &bytes);
 
     // `Archive` is not `Debug`, so match rather than `expect_err`.
     let err = match Archive::open_at_offset_with_limits(&path, offset, &tiny_ceiling()) {

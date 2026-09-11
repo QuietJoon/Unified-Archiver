@@ -44,8 +44,7 @@
 mod common;
 
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use unified_archive::archive::PayloadAccess;
 use unified_archive::{Archive, ExtractionOptions};
@@ -62,30 +61,17 @@ const PARTS: [&str; 3] = [
 /// The single entry in the set, split across all three volumes.
 const ENTRY: &str = "volume_payload.bin";
 
-/// An MZ-shaped stub followed by `payload`, written to `dir/name`.
-///
-/// Returns the payload offset. The stub is padded so the payload is not
-/// at a suspiciously round position, and the name is the caller's — every
-/// in-place arm is gated on an executable extension, and the whole point
-/// of these tests is which *names* work.
-fn build_sfx(dir: &Path, name: &str, payload: &Path) -> (PathBuf, u64) {
-    let stub = b"MZ\x90\x00\x03\x00\x00\x00 sfx stub; payload follows\n";
-    let padding = vec![0u8; 1024];
-    let path = dir.join(name);
-    let mut file = fs::File::create(&path).expect("create sfx");
-    file.write_all(stub).expect("write stub");
-    file.write_all(&padding).expect("write padding");
-    file.write_all(&fs::read(payload).expect("read volume 1"))
-        .expect("write payload");
-    file.flush().expect("flush");
-    (path, (stub.len() + padding.len()) as u64)
-}
-
 /// Stage an SFX chain: volume 1 wrapped in a stub named `outer`, with
 /// volumes 2 and 3 copied in as `sibling2` / `sibling3`.
 fn stage_chain(outer: &str, sibling2: &str, sibling3: &str) -> (PathBuf, PathBuf, u64) {
     let dir = common::temp_test_dir();
-    let (path, offset) = build_sfx(&dir, outer, &common::fixture(PARTS[0]));
+    let (path, offset) = common::build_sfx(
+        &dir,
+        outer,
+        common::SFX_MZ_STUB,
+        common::SFX_MZ_STUB.len() + 1024,
+        &fs::read(common::fixture(PARTS[0])).expect("read volume 1"),
+    );
     fs::copy(common::fixture(PARTS[1]), dir.join(sibling2)).expect("stage volume 2");
     fs::copy(common::fixture(PARTS[2]), dir.join(sibling3)).expect("stage volume 3");
     (dir, path, offset)

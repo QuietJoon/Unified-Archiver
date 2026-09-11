@@ -32,17 +32,10 @@
 // open, `zip-crypto` the encrypted read (AD 0058 format features).
 #![cfg(all(feature = "sfx", feature = "zip-read", feature = "zip-crypto"))]
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use unified_archive::archive::PayloadAccess;
 use unified_archive::{Archive, ExtractionOptions};
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
 
 /// `MAX_SCAN_SIZE` in `src/sfx/limits.rs`. Not imported — it is
 /// `pub(crate)` — so it is restated with the assertion that makes the
@@ -50,25 +43,27 @@ fn fixture(name: &str) -> PathBuf {
 /// big, and it checks that it is.
 const SFX_DETECTION_SCAN_WINDOW: usize = 1_048_576;
 
-/// A shebang stub of `stub_len` bytes followed by `payload`.
+/// Stage an in-place encrypted-ZIP SFX with a stub of `stub_len` bytes,
+/// and open it at its payload offset.
 ///
-/// The `.sh` name matters: every in-place arm is gated on an executable
-/// extension.
-fn build_sfx_with_stub_len(
-    dir: &Path,
-    name: &str,
-    stub_len: usize,
-    payload: &[u8],
-) -> (PathBuf, u64) {
-    let head = b"#!/bin/sh\necho 'sfx stub'\n# payload follows\n";
-    assert!(stub_len > head.len(), "stub must fit its own shebang");
-    let path = dir.join(name);
-    let mut file = std::fs::File::create(&path).unwrap();
-    file.write_all(head).unwrap();
-    file.write_all(&vec![0u8; stub_len - head.len()]).unwrap();
-    file.write_all(payload).unwrap();
-    file.flush().unwrap();
-    (path, stub_len as u64)
+/// All three tests want the same four steps — tempdir, read the encrypted
+/// fixture, wrap it in a stub, open at the offset — and differ only in
+/// `stub_len` and in what they then do with a password.
+fn open_in_place(stub_len: usize) -> (tempfile::TempDir, PathBuf, Archive) {
+    let dir = tempfile::tempdir().unwrap();
+    let zip_bytes = std::fs::read(super::common::fixture("test_encrypted.zip"))
+        .expect("read test_encrypted.zip");
+    let (path, offset) = super::common::build_sfx(
+        dir.path(),
+        // The `.sh` name matters: every in-place arm is gated on an
+        // executable extension, and which names work is the point here.
+        "installer.sh",
+        super::common::SFX_SHELL_STUB,
+        stub_len,
+        &zip_bytes,
+    );
+    let archive = Archive::open_at_offset(&path, offset).expect("in-place open at a known offset");
+    (dir, path, archive)
 }
 
 /// The load-bearing test.
@@ -79,18 +74,13 @@ fn build_sfx_with_stub_len(
 /// re-detects from scratch and the signature is out of its reach.
 #[test]
 fn password_extraction_of_an_in_place_handle_reopens_at_the_offset() {
-    let dir = tempfile::tempdir().unwrap();
-    let zip_bytes = std::fs::read(fixture("test_encrypted.zip")).expect("read test_encrypted.zip");
-
     let stub_len = SFX_DETECTION_SCAN_WINDOW + 4096;
-    let (path, offset) = build_sfx_with_stub_len(dir.path(), "installer.sh", stub_len, &zip_bytes);
+    let (dir, _path, archive) = open_in_place(stub_len);
     assert!(
-        offset as usize >= SFX_DETECTION_SCAN_WINDOW,
+        stub_len >= SFX_DETECTION_SCAN_WINDOW,
         "the payload must sit past the detection scan window, or this test \
          proves nothing: the staged reopen would find it"
     );
-
-    let archive = Archive::open_at_offset(&path, offset).expect("in-place open at a known offset");
     assert_eq!(
         archive.payload_access(),
         PayloadAccess::InPlace,
@@ -129,11 +119,7 @@ fn password_extraction_of_an_in_place_handle_reopens_at_the_offset() {
 /// narrowing of what the fix covers.
 #[test]
 fn password_extraction_still_works_when_detection_could_have_found_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let zip_bytes = std::fs::read(fixture("test_encrypted.zip")).expect("read test_encrypted.zip");
-    let (path, offset) = build_sfx_with_stub_len(dir.path(), "installer.sh", 4096, &zip_bytes);
-
-    let archive = Archive::open_at_offset(&path, offset).expect("in-place open");
+    let (dir, _path, archive) = open_in_place(4096);
     assert_eq!(archive.payload_access(), PayloadAccess::InPlace);
 
     let dest = dir.path().join("out");
@@ -154,11 +140,7 @@ fn password_extraction_still_works_when_detection_could_have_found_it() {
 /// being dropped and the fixture happened to be readable without one.
 #[test]
 fn a_wrong_password_is_still_refused_on_the_in_place_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let zip_bytes = std::fs::read(fixture("test_encrypted.zip")).expect("read test_encrypted.zip");
-    let (path, offset) = build_sfx_with_stub_len(dir.path(), "installer.sh", 4096, &zip_bytes);
-
-    let archive = Archive::open_at_offset(&path, offset).expect("in-place open");
+    let (dir, _path, archive) = open_in_place(4096);
     let dest = dir.path().join("out");
     let err = archive
         .extract_all(

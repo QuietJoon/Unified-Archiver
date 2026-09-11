@@ -510,6 +510,52 @@ pub enum ZipMember<'a> {
 /// be expressed. Replaces the `zip`/`zip --symlinks` CLI calls the fixture
 /// lanes used to skip on (OI-0056-010).
 #[allow(dead_code)]
+/// `[stub][padding][payload]` written to `dir/name`, returning the path and
+/// the payload's byte offset.
+///
+/// An SFX file is a stub program followed by archive bytes, and three test
+/// binaries were each carrying their own copy of this — byte-identical
+/// shebang and all. Each copy encodes what a stub the SFX detector
+/// recognises looks like, which is the thing under test in `src/sfx/`: when
+/// that signature set changes, a copy nobody updated stops exercising the
+/// SFX path and quietly starts exercising the non-SFX one, still passing.
+///
+/// `stub` is the caller's, because which stub matters — a shebang is a
+/// `ScriptInterpreter` stub and `MZ` is a PE one, and some tests need the
+/// payload pushed past the 1 MiB detection scan window, which is what
+/// `stub_len` is for. `stub_len` is padded up to with zeroes and must be at
+/// least `stub.len()`.
+pub fn build_sfx(
+    dir: &Path,
+    name: &str,
+    stub: &[u8],
+    stub_len: usize,
+    payload: &[u8],
+) -> (PathBuf, u64) {
+    use std::io::Write as _;
+    assert!(
+        stub_len >= stub.len(),
+        "stub_len {stub_len} cannot fit a {}-byte stub",
+        stub.len()
+    );
+    let path = dir.join(name);
+    let mut file = std::fs::File::create(&path).expect("create sfx fixture");
+    file.write_all(stub).expect("write stub");
+    file.write_all(&vec![0u8; stub_len - stub.len()])
+        .expect("write padding");
+    file.write_all(payload).expect("write payload");
+    file.flush().expect("flush sfx fixture");
+    (path, stub_len as u64)
+}
+
+/// The shebang stub the SFX detector recognises as `ScriptInterpreter`.
+#[allow(dead_code)] // Not every test binary that includes common/mod.rs uses this.
+pub const SFX_SHELL_STUB: &[u8] = b"#!/bin/sh\necho 'sfx stub'\n# payload follows\n";
+
+/// A minimal PE-shaped stub, for the cases that need an `.exe` outer name.
+#[allow(dead_code)] // Not every test binary that includes common/mod.rs uses this.
+pub const SFX_MZ_STUB: &[u8] = b"MZ\x90\x00\x03\x00\x00\x00 sfx stub; payload follows\n";
+
 pub fn build_zip(path: &Path, members: &[ZipMember<'_>], stored: bool) {
     use std::io::Write as _;
 
