@@ -1098,11 +1098,20 @@ reinterpreted as response files).
   are what blocks **removing** `Archive`, not deprecating it, and are tracked as ticgit `7dd69d`.
   `src/archive/facade.rs`'s module docs carry the same list.
 
-  *Nothing in this crate needed an `#[allow(deprecated)]`.* That is worth stating because the ticket
-  predicted the opposite — "`Archive` is used throughout src" — and it stopped being true when the
-  implementation moved to `ArchiveState` in the same pass. The suppressions are confined to the test
-  and example targets, which go on calling the facade deliberately, because something has to keep
-  testing it while it is still supported.
+  *No **production** module needed an `#[allow(deprecated)]`.* That is worth stating because the
+  ticket predicted the opposite — "`Archive` is used throughout src" — and it stopped being true
+  when the implementation moved to `ArchiveState` in the same pass. The suppressions sit on the test
+  targets, which go on calling the facade deliberately, because something has to keep testing it
+  while it is still supported.
+
+  *(This paragraph first read "Nothing in this crate needed an `#[allow(deprecated)]`", which was
+  wrong. The sweep that added them derived a target root from each warning's path, so
+  `src/ffi/zip_wrapper/tests.rs` mapped to `src/ffi.rs` — and an inner attribute covers every child
+  module, so seven `src/` modules ended up with one, the FFI one blanketing its whole subtree. The
+  effect was the opposite of deprecating anything: an accidental use of a deprecated API inside
+  `ArchiveState` or the wrappers would no longer have warned. Corrected in the tree and here rather
+  than quietly dropped, because the original sentence is exactly the kind of claim a reader would
+  rely on when deciding whether the deprecation is real.)*
 
 
 Six items now carry `since = "0.5.0"`. Three of them were written as `since = "0.4.0"`, which named
