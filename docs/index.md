@@ -32,7 +32,6 @@ okf_version: "0.1"
 * [Recursive creation emits every directory once, carrying source metadata, on both writers](records/DCR-013-recursive-creation-emits-directory-metadata.md) - Active
 * [Read handles are bound to the archive file's identity, not to a wider per-entry fingerprint](records/DCR-014-read-handle-bound-to-archive-file-identity.md) - Active
 * [In-place offset opens extended to RAR and 7z; libarchive deferred on gate strength, not on FFI cost](records/DCR-015-in-place-offset-opens-for-rar-and-sevenz.md) - Active
-* [Deferred OI Closure — Review-0075 Phase 2 Routing Implementation Plan](superpowers/plans/2026-04-29-deferred-oi-closure.md) - Implementation in deferred-OI-closure plan Phase 1.
 * `project/phase-state.yaml` - Machine-readable design/implementation state (not an OKF concept).
 
 ## Architecture
