@@ -11,6 +11,7 @@ okf_version: "0.1"
 * [Implementation Slice Checklists (Retrospective)](project/implementation-slice-checklists.md) - This is a retrospective record.
 * [MVP Intake: unified-archive](project/intake.md) - Retroactive intake record.
 * [Open Issues](project/open-issues.md) - ACCEPT (explicit user request to track the plan in Open Issues)
+* [Open Issues — Archive](project/open-issues-archive.md) - Discharged OI entries moved verbatim out of open-issues.md, kept for audit and historical context.
 * [Open Issues — Resolved Archive](project/open-issues-resolved.md) - Audit-trail archive of resolved OI entries, retired from the active open-issues ledger.
 * [Structural Skeleton Plan (Retrospective)](project/skeleton-plan.md) - This is a retrospective record.
 * [Project Status](project/status.md) - Design baseline ID: BL-001-retroactive

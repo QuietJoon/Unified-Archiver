@@ -10,8 +10,13 @@ status: active
 # Open Issues — Resolved Archive
 
 Resolved entries moved from `Open_Issues.md` on 2026-04-16 during ledger cleanup.
-Retained for audit trail. Do not add new entries here — resolved entries are no longer relocated
-out of [`open-issues.md`](open-issues.md); they stay there and carry a `RESOLVED` status line.
+Retained for audit trail. Do not add new entries here — this is a closed 2026-04 batch held in a
+condensed one-line-per-entry form, and mixing full-length bodies into it would give the file two
+incompatible shapes.
+
+Discharged entries leaving [`open-issues.md`](open-issues.md) from 2026-09-13 onward go verbatim to
+[`open-issues-archive.md`](open-issues-archive.md) instead, which keeps their full bodies and
+per-box evidence comments.
 
 > **Relocated 2026-08-04** from the retired `docs/records/legacy/Open_Issues_Resolved.md`
 > (originally `reviews/Open_Issues_Resolved.md`). Resolved-issue history is project
