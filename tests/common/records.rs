@@ -313,6 +313,7 @@ pub fn ledger_ids() -> &'static BTreeSet<String> {
         let root = repo_root();
         let sources = [
             "docs/project/open-issues.md",
+            "docs/project/open-issues-archive.md",
             "docs/project/open-issues-resolved.md",
             "docs/project/stub-manifest.md",
         ];
