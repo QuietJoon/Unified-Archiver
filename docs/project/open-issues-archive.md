@@ -25,7 +25,7 @@ the only surviving record of what was read to tick each box.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-04-30, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-04-30, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0065-002: `created` / `accessed` timestamps dropped during modify rewrite
 
@@ -122,7 +122,7 @@ landed in `src/ffi/piz_wrapper.rs::read_zip_extended_timestamps`:
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-04-30, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-04-30, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0075-002: Snapshot semantics and `unsafe Send` audit
 
@@ -197,7 +197,7 @@ non-`Send` type will fail compilation.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-04-30, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-04-30, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0075-003: Drop / finish error semantics for write archives
 
@@ -262,7 +262,7 @@ D2 implementation pass.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-07-06 (TicGit `2e546a2a`), all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-07-06 (TicGit `2e546a2a`), all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0076-002: Backend single-entry defense parity (`ValidatedEntry` token)
 
@@ -362,7 +362,7 @@ the 14 sites independently duplicates work that R0076-0090's
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-06-06, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-06-06, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0076-004: v2-api typed handle parity gaps
 
@@ -421,7 +421,7 @@ finalization with subtly different semantics.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-07-23, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-07-23, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0080-002: Piz mmap lifetime vs. external truncation/mutation (AD 0065 hardening)
 
@@ -459,7 +459,7 @@ accepts — but AD 0065's original wording over-promised immutability (now corre
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-07-19, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-07-19, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0080-003: Thread an entry-count budget into listing parsers
 
@@ -497,7 +497,7 @@ parse + allocation before rejection. Payload bytes are separately capped; this i
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-02, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-02, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0080-005: Manifest-based recursive creation (single-walk pinning)
 
@@ -592,7 +592,7 @@ on a filesystem root changed the shape of its output backed only by code comment
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-08-21 (ticgit `165103b8`, closed), all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-08-21 (ticgit `165103b8`, closed), all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0081-002: Typed compression-option builder invariants
 
@@ -653,7 +653,7 @@ promise is imperfect.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-07-19, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-07-19, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0081-003: Old / V7 tar content detection
 
@@ -690,7 +690,7 @@ covered by extension fallback).
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-02 (ticgit `12d4310b`, closed), all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-02 (ticgit `12d4310b`, closed), all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0080-006: Libarchive header-status policy is split across the six read walks
 
@@ -801,7 +801,7 @@ than the page hand-patched a second time.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-06, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-06, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0080-007: 7z backend fidelity gaps — error classification and integrity drain
 
@@ -879,7 +879,7 @@ libarchive (`classify_libarchive_error` on a non-EOF terminal status, R0080-0019
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-08-21 (ticgit `75db9f0f`, closed), all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-08-21 (ticgit `75db9f0f`, closed), all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0080-008: Zstd archives with a leading skippable frame are undetectable
 
@@ -941,7 +941,7 @@ which is why this is an open issue rather than a decision record.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-08-21 (ticgit `371828`, closed), all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-08-21 (ticgit `371828`, closed), all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0056-010: Test lanes that silently self-disable
 
@@ -1041,7 +1041,7 @@ the in-scope shapes, against 1.2x.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-08-12 (R0001-0011), all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-08-12 (R0001-0011), all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0001-001: Declared-size streams accept a clean early EOF as success
 
@@ -1109,7 +1109,7 @@ short file.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-02, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-02, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0001-003: ZIP duplicate-collapse guard is neither source-atomic nor applied across the API
 
@@ -1191,7 +1191,7 @@ method never learns the archive is ambiguous.
 
 ---
 
-> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-02, all verification boxes ticked, no pending work recorded.
+> Archived 2026-09-13. Reason: discharged — RESOLVED 2026-09-02, all verification boxes ticked, no unfinished work recorded.
 
 ## OI-0001-010: Recursive creation drops metadata for nonempty directories
 
