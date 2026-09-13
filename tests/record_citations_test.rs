@@ -145,13 +145,20 @@ struct CiteWaiver {
     why: &'static str,
 }
 
-const MAX_HISTORICAL_DOCUMENTS: usize = 3;
+const MAX_HISTORICAL_DOCUMENTS: usize = 4;
 /// 2026-08-17: ratcheted down from 22 to 3 once the 2026-08-16 mis-citation
 /// sweep landed and nineteen of the twenty-two entries self-pruned. The cap is
 /// a ratchet, not a budget: a table that may hold twenty-two rows while holding
 /// two lets the exemption list quietly regrow to swallow the finding it exists
 /// to surface. Raising it again is a deliberate act that belongs in the same
 /// commit as the entries that need the room.
+///
+/// 2026-09-13: raised 3 -> 4, in the commit that needs the room. `docs/backlog.md`'s
+/// retained "Closed since the previous run" section was relocated to
+/// `docs/backlog-archive.md`, and the tracked mis-citations travelled with the
+/// entries that are *about* them. This adds no new exemption — it follows an
+/// existing one to the file its content moved to, and `backlog.md` keeps its own
+/// row because live entries still carry the same evidence.
 const MAX_SUBJECT_WAIVERS: usize = 3;
 const MAX_DANGLING_WAIVERS: usize = 3;
 
@@ -177,6 +184,14 @@ const HISTORICAL_DOCUMENTS: &[FileWaiver] = &[
         why: "2026-08-16: the persistent backlog register whose entries are literally \
               about the wrong-citation defect; the ids it names are the evidence being \
               tracked, so correcting them in place would erase the finding.",
+    },
+    FileWaiver {
+        path: "docs/backlog-archive.md",
+        why: "2026-09-13: the discharged half of the backlog register, relocated out of \
+              `docs/backlog.md` when its retained closed section was retired. It inherits \
+              that file's exemption for the same reason and no other — the ids its entries \
+              name are the evidence those entries track, so correcting them would erase \
+              the finding. Ticket `d8262f` owns the live `AD 0027` occurrences.",
     },
 ];
 
