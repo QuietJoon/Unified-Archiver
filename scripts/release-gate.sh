@@ -276,6 +276,14 @@ run_lane() {
     return 0
 }
 
+# L0: documentation hygiene. Milliseconds, no build, so it runs before anything
+# that compiles. Added 2026-09-13 with the register compaction: the registers had
+# reached 3,934 and 3,811 lines because every write path appended and none
+# discharged, and a rule that lives only in prose is a rule the next agent skims.
+# This is the only gate in the repository that runs automatically over docs — the
+# pre-commit hook is fmt and clippy only — so if it is not here it is nowhere.
+run_lane doc-hygiene ./scripts/doc-hygiene.sh
+
 # L1-L2: cheap and fast, so they run first and fail early.
 run_lane fmt    cargo fmt --all -- --check
 run_lane clippy cargo clippy --all-targets --all-features -- -D warnings

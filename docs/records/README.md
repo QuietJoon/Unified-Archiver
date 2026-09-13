@@ -42,6 +42,19 @@ where the two conflict:
   its `legacy_log_split:` section resolves DD-/IG- ids cited against the retired logs.
 - Records are **content-immutable**: changes are appended as dated `## Amendment` sections; only
   IDs/paths were changed by the 2026-07-23 migration and the 2026-08-04 DD-/IG- split.
+- **A record at five `## Amendment` sections, or over 400 lines, takes no further amendment.** Its
+  next correction is a new focused record, registered in `index.yaml` with a `mentions:` link back
+  to the parent. The parent is not rewritten, not split, not deprecated, and its `index.yaml`
+  `status:` does not change — this is a rule about where the *next* correction goes, nothing else.
+  It is **not** a relaxation of content-immutability and it needed no new licence: the review gate's
+  pairing rule has always offered two branches — "either (a) an update to the affected ADR(s) … or
+  (b) a new ADR" — and this only fixes which branch applies above a threshold. Appending was never
+  the sole legal channel; treating it as one is how `AD-0058` reached 1,262 lines and 14 amendments
+  in eight days, with its operative specification buried in amendment 4 of 14 while its head still
+  described the superseded plan.
+  Six records were already over the cap on 2026-09-13 and are pinned, shrink-only, in
+  `scripts/doc-hygiene.sh`, which enforces this as the release gate's `doc-hygiene` lane. The rule
+  governs what is written from here on; nothing existing is rewritten to satisfy it.
 - Resolved open issues are **not** records — they live in
   [`../project/open-issues-resolved.md`](../project/open-issues-resolved.md).
 
