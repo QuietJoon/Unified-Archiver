@@ -102,3 +102,24 @@
 
 ## 2026-07-06
 * **Migration**: Brought docs/ to OKF v0.1 — prepended frontmatter to 130 docs (incl. legacy index.md renamed to project-index.md), regenerated index.md and 7 sub-indexes.
+
+## 2026-09-14 — `/reconcile-docs` coherence pass
+
+* **Repaired (1).** `docs/design-notes/index.md` — the OI-0065-002 entry read `Status: parked design
+  note.` while the note itself is `status: archived` and its description reads `Closed out
+  2026-08-06: OI-0065-002 was resolved 2026-04-30 and DCR-009 removed the piz reader the trade-off
+  concerned.` The index line now mirrors that description, which is the value its three sibling
+  entries already mirror.
+* **Skipped (13), and why.** Thirteen further stale index-description mirrors were approved for
+  repair in `docs/index.md`, then skipped: that file changed under the run (`d842328..2f02455`,
+  2026-09-13), and a write target whose bytes move mid-run is skipped rather than merged over. One
+  member of the class — the entry pointing at the retired deferred-OI-closure plan — was
+  independently fixed by `588d64e`, which removed the line and moved the plan to a cold archive.
+  The remainder is filed as a single ticket rather than re-derived against a moved file.
+* **Filed (46).** 45 verification tasks for findings that survived an adversarial refutation pass,
+  plus one covering the skipped index class. All tagged `unverified`; 11 whose resolution is an
+  authority question are `blocked` with the decision they need. 13 of 64 candidates were refuted and
+  dropped.
+* **Not repaired by design.** The scope-authority ladder was ruled not self-consistent — the
+  authority order and the currency order are inverted in both directions — so no scope-dependent
+  repair was applied.
