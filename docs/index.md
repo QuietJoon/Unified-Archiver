@@ -18,7 +18,7 @@ okf_version: "0.1"
 * [Stub Manifest (Retrospective)](project/stub-manifest.md) - This is a retrospective record.
 * [Documentation Taxonomy](project/taxonomy.md) - Approved vocabulary and directory governance for the staged OKF v0.2 migration.
 * [Design Change Record](records/DCR-001-in-flight-gap-remediation.md) - Approved.
-* [DCR-002: Review 0076 inline fixes — ratio guard hardening, libarchive return-code extension, public-API non-exhaustive markers](records/DCR-002-review-0076-inline-fixes.md) - Multiple ADR-tracked decisions had small steady-state extensions applied
+* [DCR-002: Review 0076 inline fixes — ratio guard hardening, libarchive return-code extension, public-API non-exhaustive markers](records/DCR-002-review-0076-inline-fixes.md) - Multiple ADR-tracked decisions had small steady-state extensions applied; still active, with the 2026-08-05 §B amendment correcting item 1's inverted AD 0014 citation (the gate-side precedent is AD 0003) and recording that item 5's piz cap fix and item 1's non-finite ratio guards no longer exist.
 * [DCR-003: Extend `Archive::open` extension-fallback set to LZMA / TAR.LZMA](records/DCR-003-review-0078-lzma-extension-fallback.md) - Archive::open's post-magic-byte fallback consulted only .tar and
 * [DCR-004: v2-api typed-handle full parity + unified Drop ownership](records/DCR-004-oi-0076-004-v2-api-parity-and-drop-ownership.md) - The v2-api typed handles (ReadArchive / WriteArchive /
 * [DCR-005: UnRAR listing memoised via fresh-handle walk (AD 0065 correction)](records/DCR-005-unrar-listing-memoisation.md) - AD 0065 recorded that UnRAR "already satisfied" the frozen-view caching
@@ -29,14 +29,14 @@ okf_version: "0.1"
 * [Extraction rejects non-regular, non-directory entries on every backend](records/DCR-010-extraction-rejects-special-entries.md) - FIFOs, sockets and device nodes are no longer materialised by the libarchive disk writer and are no longer decoded under file semantics by the 7z backend. The FR-022 skip class widens from links to every unsupported entry kind; the caller-visible warning for the new class is deferred.
 * [Digest methods hold CRC-less entries to their declared size exactly](records/DCR-011-digest-exactness-for-crc-less-entries.md) - calculate_content_multiset_digest_and_size and its shims return Corruption for a truncated CRC-less entry instead of digesting the short payload.
 * [Content-multiset digest drops the per-path occurrence ordinal](records/DCR-012-content-digest-drops-per-path-occurrence-ordinal.md) - Active
-* [Recursive creation emits every directory once, carrying source metadata, on both writers](records/DCR-013-recursive-creation-emits-directory-metadata.md) - Active
-* [Read handles are bound to the archive file's identity, not to a wider per-entry fingerprint](records/DCR-014-read-handle-bound-to-archive-file-identity.md) - Active
+* [Recursive creation emits every directory once, carrying source metadata, on both writers](records/DCR-013-recursive-creation-emits-directory-metadata.md) - add_directory_recursive emits an entry for every directory the walk observed — not only for empty leaves — carrying the mtime and unix mode of the source. Landed in two halves: the libarchive writers with the single-walk manifest (OI-0080-005), the ZIP writer here. Changes the entry count and the byte content of every recursively created archive, so a stored checksum over one must be recomputed.
+* [Read handles are bound to the archive file's identity, not to a wider per-entry fingerprint](records/DCR-014-read-handle-bound-to-archive-file-identity.md) - Every read backend now records the identity of the archive file its cached listing describes — (dev, ino, len) on Unix, len alone elsewhere — and re-checks it at every by-path re-open, refusing with OperationBlocked + "identity changed". OI-0001-002's own acceptance criteria asked for a per-entry metadata fingerprint instead; that alternative was rejected on false-positive risk, not on coverage, and this record says why.
 * [In-place offset opens extended to RAR and 7z; libarchive deferred on gate strength, not on FFI cost](records/DCR-015-in-place-offset-opens-for-rar-and-sevenz.md) - Active
 * `project/phase-state.yaml` - Machine-readable design/implementation state (not an OKF concept).
 
 ## Architecture
 * [Architecture: unified-archive](architecture/README.md) - Maintainer note: this directory is design and implementation material, not the release-facing contract.
-* [ADR / DCR corpus design review — revert, improve, innovate (incomplete)](architecture/adr-dcr-design-review-2026-07-19.md) - Incomplete: only the scope and method preamble was preserved; the findings were never part of this file. Superseded in practice by decision-review-2026-07-19.md.
+* [ADR / DCR corpus design review — revert, improve, innovate (incomplete)](architecture/adr-dcr-design-review-2026-07-19.md) - Incomplete: only the scope and method preamble was preserved; the findings were never part of this file. Superseded in practice by decision-review-2026-07-19.md, which covers the same 2026-07-19 corpus review and is complete.
 * [ADR / DCR design review — revert / improve / innovate](architecture/decision-review-2026-07-19.md) - Cross-cutting critique of all 93 decision records (57 architecture ADs + 30 review-gate MADRs + 8 DCRs), prioritising reversible decisions. Design-only; no code changes made.
 * [Bootstrap Config](architecture/bootstrap-config.md) - This document describes how the project is run locally, how processes are started, and where environment / configuration is sourced from.
 * [Config Surface](architecture/config-surface.md) - Configuration categories, ownership, and usage.
@@ -48,7 +48,7 @@ okf_version: "0.1"
 * [Scenario Matrix](architecture/scenario-matrix.md) - Scenario-to-system mapping for all mandatory MVP scenarios.
 * [Verification Matrix](architecture/verification-matrix.md) - Scenario-to-verification mapping.
 * [Walkthroughs](architecture/walkthroughs.md) - End-to-end architectural walkthroughs for mandatory scenarios.
-* [ZIP backend comparison: piz vs the `zip` crate (dual-backend revert input)](architecture/zip-piz-backend-comparison.md) - Advisory. Read-only investigation feeding the AD 0007 dual-ZIP-backend revert decision.
+* [ZIP backend comparison: piz vs the `zip` crate (dual-backend revert input)](architecture/zip-piz-backend-comparison.md) - Historical. Read-only investigation that fed the AD 0007 dual-ZIP-backend revert decision; the collapse landed 2026-07-23 as DCR-009, so the dual-backend tree it describes no longer exists.
 
 ## Implementation design
 * [Module Map](implementation/module-map.md) - Ownership and placement of key structural pieces.
@@ -58,7 +58,7 @@ okf_version: "0.1"
 * [AD: Single Archive Facade with Backend Enum](records/AD-0001-single-archive-facade-with-backend-enum.md) - Accepted
 * [AD: Hybrid Backend Selection](records/AD-0002-hybrid-backend-selection.md) - Accepted
 * [AD: Safety Gates Before Extraction](records/AD-0003-safety-gates-before-extraction.md) - Accepted
-* [AD: Entry Metadata Caching](records/AD-0004-entry-metadata-caching.md) - Accepted
+* [AD: Entry Metadata Caching](records/AD-0004-entry-metadata-caching.md) - Accepted; superseded in part by AD 0065 / OI-0065-003 — the OnceCell listing cache still governs but now holds an Arc shared with per-backend memoisation, and list_files_for_limits' CRC-avoidance premise died with MADR-0001 (amended 2026-08-05, §B).
 * [AD: Per-Entry Reopen for Parallel Extraction](records/AD-0005-per-entry-reopen-for-parallel-extraction.md) - Accepted
 * [AD: Staged SFX Detection Pipeline](records/AD-0006-staged-sfx-detection-pipeline.md) - Accepted
 * [AD: Dual ZIP Backend Strategy](records/AD-0007-dual-zip-backend-strategy.md) - Superseded by its own 2026-07-23 collapse amendment (DCR-009) — the dual piz/zip strategy is retired and the zip crate is the sole ZIP backend.
@@ -71,8 +71,8 @@ okf_version: "0.1"
 * [AD: Reject proposal to validate passwords at open time](records/AD-0014-reject-deferred-password-validation.md) - No change needed
 * [AD: SFX iterate all candidate signatures and demote CD signature](records/AD-0015-sfx-iterate-all-candidates-demote-cd-signature.md) - Implemented
 * [AD: Rename ShellScript to ScriptInterpreter and add Unknown stub variant](records/AD-0016-rename-shellscript-add-unknown-stub.md) - Implemented
-* [AD: Archive creation rejects existing files](records/AD-0017-archive-creation-rejects-existing-files.md) - Implemented
-* [AD: Remove standalone gz/bz2/xz support claims](records/AD-0018-remove-standalone-format-claims.md) - Implemented (documentation), tracked (feature)
+* [AD: Archive creation rejects existing files](records/AD-0017-archive-creation-rejects-existing-files.md) - Implemented; ruling unchanged and now enforced atomically — the racy path.exists() pre-check was replaced by OpenOptions::create_new(true) in both writer backends (amended 2026-08-05, §B).
+* [AD: Remove standalone gz/bz2/xz support claims](records/AD-0018-remove-standalone-format-claims.md) - Implemented (documentation); re-scoped 2026-08-05 (§B) to creation-only — standalone .gz/.bz2/.xz/.zst/.lz4/.lzma read/extract has shipped since 2026-04-14 (OI-0026-003, verified by MADR-0019); only creation/modification remain out of scope.
 * [AD: UnRAR FFI calls serialized behind a process-wide mutex](records/AD-0019-unrar-process-wide-mutex.md) - Implemented (Phase A.2 of the in-flight remediation plan).
 * [AD: `Archive::modify_with_options` is an additive extension, not a replacement](records/AD-0020-additive-modification-options-extension.md) - Implemented (Phase B.2 of the in-flight remediation plan).
 * [AD: Creation-side progress callbacks fire per entry, not per byte](records/AD-0021-per-entry-creation-progress.md) - Implemented (Phase B.1 of the in-flight remediation plan).
@@ -89,15 +89,15 @@ okf_version: "0.1"
 * [AD 0041: Remove hardcoded `/Volumes/Temp/claude` from library and examples](records/AD-0041-remove-hardcoded-temp-path-from-library.md) - Review 0062 raised three findings about a host-specific path leaking into shipped artefacts:
 * [AD 0042: `password_as_str` returns `Result`; reject non-UTF-8 passwords](records/AD-0042-password-as-str-returns-result-on-non-utf8.md) - Review 0062 R0062-0005 flagged that options::passwordasstr() — the helper that converts Option<SecStr> into Option<&str> for backend FFI calls —…
 * [AD 0044: Validate archive-internal paths at the creation/modification facade boundary](records/AD-0044-validate-archive-internal-paths-at-facade-boundary.md) - Review 0063 (R0063-0001 through R0063-0006) flagged that the public write-path APIs — Archive::addfilefromdata, addfilefrompathas, adddirectory,…
-* [AD 0046: Reject R0064 Windows-support messaging downgrade cluster](records/AD-0046-reject-r0064-windows-support-messaging-downgrade.md) - Review 0064 raised six Medium findings (R0064-0034 through R0064-0039) asking to downgrade every user-facing mention of Windows support from "present…
+* [AD 0046: Reject R0064 Windows-support messaging downgrade cluster](records/AD-0046-reject-r0064-windows-support-messaging-downgrade.md) - Rejected R0064-0034..0039's downgrade of Windows-support messaging; ruling reaffirmed under the 2026-07-17 first-class-platform directive (amended 2026-08-04, §B).
 * [AD 0047: Content-based manifest_digest on CRC-less formats](records/AD-0047-content-based-manifest-digest-on-crc-less-formats.md) - Archive::calculatemanifestdigest returns a stable, content-identity digest over an archive's entries.
 * [AD: Reject R0065-0017 — Windows rename locked-file retry test](records/AD-0049-reject-r0065-windows-rename-retry-test.md) - Closed
 * [AD 0050: Reject R0066-0003/0004 — `extract_to_{memory,stream}_with_options` options-ignored is documented](records/AD-0050-reject-r0066-extract-with-options-narrow-parameter.md) - Superseded by AD 0051 — the Review 0068 closure pass wired options.password through extract_to_{memory,stream}_with_options (R0068-0003/0004, R0072-0002), reversing this record's rejection of Option 1; the quoted limits-only rustdoc no longer exists. The narrowing rejection (R0066-0004) is unreversed.
-* [AD 0051: Review 0068 closure — bulk-reject stale findings, accept the residual fixes, supersede AD 0050](records/AD-0051-r0068-closure-and-stale-finding-bulk-reject.md) - Implemented for Groups A/B/C/E.
-* [AD 0052: Codify lazy-validation semantics for backend `open()` (Review 0068 D8)](records/AD-0052-r0068-d8-codify-lazy-backend-open-validation.md) - Documented; harmonisation deferred to D1.
+* [AD 0051: Review 0068 closure — bulk-reject stale findings, accept the residual fixes, supersede AD 0050](records/AD-0051-r0068-closure-and-stale-finding-bulk-reject.md) - Implemented for Groups A/B/C/E; Group D forward work is tracked in-repo via AD 0053 and its sub-phase records — the out-of-repo plan-file pointer is defunct (2026-08-04 amendment).
+* [AD 0052: Codify lazy-validation semantics for backend `open()` (Review 0068 D8)](records/AD-0052-r0068-d8-codify-lazy-backend-open-validation.md) - Active — first-operation validation is the official contract (libarchive/UnRAR check their first header eagerly); the deferral is retired and the cheap validate() probe landed on ReadBackend, Archive and ReadArchive, distinct from the full-decode validate_integrity() (see 2026-08-21 amendment).
 * [AD 0053: Review 0068 Group D — design baseline for the remaining architectural pass](records/AD-0053-r0068-group-d-architectural-pass-design-baseline.md) - Design baseline.
 * [AD 0054: Cache Piz mmap + ZIP `RawZipArchive` handle (D4 first cut)](records/AD-0054-r0068-d4-piz-and-zip-handle-caching.md) - Implemented for Piz and ZIP.
-* [AD 0055: `ValidatedSource` token replaces `_unchecked` extraction (D3)](records/AD-0055-r0068-d3-validated-source-token.md) - Implemented.
+* [AD 0055: `ValidatedSource` token replaces `_unchecked` extraction (D3)](records/AD-0055-r0068-d3-validated-source-token.md) - Implemented, but the named invariant is not structurally enforced (R0070-0008 live); convergence with the OI-0076-002 ValidatedEntry token is an open v0.4 question (see 2026-08-04 amendment).
 * [AD 0056: Defer the LibarchiveArchive read/write struct split (D9 deferred)](records/AD-0056-r0068-d9-libarchive-reader-writer-split-deferred.md) - Deferred.
 * [AD 0057: Defer D10 large-file refactors and `#[cfg(test)]` move-out](records/AD-0057-r0068-d10-large-file-refactor-deferred.md) - Deferred.
 * [AD 0058: Feature-first footprint split and facade crates](records/AD-0058-feature-first-footprint-split-and-facade-crates.md) - Stage 1 implemented 2026-09-07 (Required Actions 1–5 complete; twelve features, six release-gate profile lanes, 577,784-byte read-minimal floor). Stage 2 facade crates parked by the 2026-09-02 owner ruling.
@@ -114,11 +114,11 @@ okf_version: "0.1"
 * [AD 0023: Reject path-reference rewrites inside archived review documents](records/AD-0023-reject-archived-review-path-rewrites.md) - Implemented (no changes required); archived — imported from the pre-consolidation decisions/archive/ directory, no successor exists. Its ruling (append-only corrections to archived documents) still informs store governance.
 * [AD 0045: Reject R0063 Low-cluster doc-drift sweep; already covered by OI-0057-009 + post-v0.1.0 banners](records/AD-0045-reject-r0063-low-cluster-doc-drift-already-covered.md) - Archived — imported from the pre-consolidation decisions/archive/ directory, no successor exists. Rejects the R0063 Low-cluster doc-drift sweep (R0063-0011..0121) as already covered by OI-0057-009 and the post-v0.1.0 banners; reviewers still cite it as the governing carve-out.
 * [AD 0068: Reject Review 0067 as byte-identical duplicate of Review 0066](records/AD-0068-reject-review-0067-duplicate-of-0066.md) - Implemented (both reviews archived to reviews/reviewed/); archived 2026-08-07 — the ruling is discharged and nothing ever superseded it; the 2026-07-23 migration had mislabelled it superseded. Only in-repo explanation of why the review series skips 0067.
-* [AD 0069: Review closure is recorded in focused records, not in one omnibus routing table](records/AD-0069-focused-closure-records-replace-omnibus-routing-tables.md) - Active
+* [AD 0069: Review closure is recorded in focused records, not in one omnibus routing table](records/AD-0069-focused-closure-records-replace-omnibus-routing-tables.md) - Accepted (2026-08-20) — retires the omnibus closure-record form used by AD-0059, AD-0060, AD-0061, AD-0063 and AD-0067.
 * [AD 0070: CI means recorded per-platform verification, not a hosted service](records/AD-0070-ci-means-recorded-per-platform-verification.md) - Active; amended 2026-09-08 (AD-0058 Stage 1 now satisfies condition 1; the `test-no-default-features` lane was removed)
 * [AD 0071: libarchive owns ZIP modification; the zip crate owns everything else ZIP](records/AD-0071-libarchive-owns-zip-modification.md) - Active; the reason `modify` implies `libarchive` and there is no libarchive-free modify profile
-* [AD 0072: The uniform interface is the product; the crate absorbs dependency gaps](records/AD-0072-the-uniform-interface-is-the-product.md) - Active; names the AD-0058 feature split as the counterweight that makes per-format cost affordable
-* [AD 0073: an abandoned integrity scan is a third outcome class, not a corruption verdict](records/AD-0073-integrity-scan-aborted-is-a-third-class.md) - Active
+* [AD 0072: The uniform interface is the product; the crate absorbs dependency gaps](records/AD-0072-the-uniform-interface-is-the-product.md) - Accepted (2026-09-05, owner ruling) — this library exists to provide one common interface across every archive format. One dependency per format is preferred, not required: when a dependency cannot provide every feature, or performance differs greatly, the crate uses several and pays the code cost itself. This governs every design decision, and it inverts several reasoning shapes previous records were built on.
+* [AD 0073: an abandoned integrity scan is a third outcome class, not a corruption verdict](records/AD-0073-integrity-scan-aborted-is-a-third-class.md) - Accepted (2026-09-06, owner ruling on OI-0080-007 item 2) — `ArchiveError::IntegrityScanAborted` expresses "the scan could not trust itself past this point", which neither of the two existing classes could say. Records the measurement that answered Required Action 3 and narrowed why the guard matters.
 * [AD 0074: the ZIP central-directory extended-timestamp convention is not pursued](records/AD-0074-zip-central-extended-timestamp-not-pursued.md) - Active (declined; closes OI-0081-004)
 * [AD: `Archive::list_files()` skips the libarchive CRC walk](records/MADR-0001-r045-list-files-skips-crc-walk.md) - Implemented (2026-04-14).
 * [AD: RAR extraction progress pre-scan uses an isolated handle](records/MADR-0002-r045-rar-progress-prescan-isolation.md) - Implemented (2026-04-14).
@@ -135,12 +135,12 @@ okf_version: "0.1"
 * [AD: Multipart detection heuristic tightening + ZIP sort fix](records/MADR-0013-r0001-multipart-detection-heuristic-tightening.md) - Implemented
 * [AD: SfxDetectionResult probable() confidence clamped to [0.0, 0.99]](records/MADR-0014-r0001-sfx-probable-confidence-clamp.md) - Superseded by I3 — confidence clamp retired with the f32 score
 * [AD: SFX confirmed detection (confidence 1.0) — known patterns](records/MADR-0015-r0002-sfx-confirmed-detection-patterns.md) - Documented — implementation deferred to future work
-* [AD: Eliminate redundant middle open in modify()](records/MADR-0016-r0002-modify-eliminate-redundant-open.md) - Implemented
+* [AD: Eliminate redundant middle open in modify()](records/MADR-0016-r0002-modify-eliminate-redundant-open.md) - Implemented at the time; the eliminated middle open was later reintroduced as a format-native encryption probe — see the 2026-08-04 amendment.
 * [AD: Bit-level BZIP2 EOS marker scanning](records/MADR-0017-r0002-bzip2-bit-level-eos-scanning.md) - Implemented
 * [AD: Clippy lint baseline restoration and dead code strategy](records/MADR-0018-r0003-clippy-lint-baseline-and-dead-code-strategy.md) - Implemented
 * [AD: Raw format test verification and entry name normalization](records/MADR-0019-r0003-raw-format-verification-and-entry-name-normalization.md) - Implemented
 * [AD: Feature-gate UnRAR build behind `rar-support` Cargo feature](records/MADR-0020-r0056-feature-gate-rar-build.md) - Implemented
-* [AD: Reject symlinks in ZIP recursive creation](records/MADR-0021-r0056-zip-creation-reject-symlinks.md) - Implemented
+* [AD: Reject symlinks in ZIP recursive creation](records/MADR-0021-r0056-zip-creation-reject-symlinks.md) - Implemented; still active, with the 2026-08-05 §B amendment correcting the false "ZIP has no symlinks" premise (ZIP stores them via S_IFLNK in the external attributes) and re-basing the reject-on-creation ruling on FR-022 link policy.
 * [AD: AD 0007 ZIP-AES Creation Regression — Track as Open Issue](records/MADR-0022-r0057-zip-aes-creation-regression.md) - Superseded by MADR-0027 (as amended 2026-07-20) — OI-0057-001 resolved 2026-04-18; successor tracking: OI-0081-006.
 * [AD: `Archive::open_at_offset` Returns `NotImplemented`, Not a Forged-Format `Unsupported`](records/MADR-0023-r0057-open-at-offset-format-agnostic-error.md) - Superseded — Archive::open_at_offset shipped 2026-04-18 (DEF-001 closure); the NotImplemented return this record mandated no longer exists.
 * [AD: Non-ZIP Creation Rejects Passwords With `OperationBlocked`](records/MADR-0024-r0057-libarchive-non-zip-passwords-hard-fail.md) - Superseded by MADR-0027, which generalised the rejection to every format including ZIP; the rejection site itself survives. See the 2026-08-07 amendment.
@@ -152,6 +152,7 @@ okf_version: "0.1"
 * [AD: NULL-pathname libarchive headers are uniformly omitted, not format errors](records/MADR-0030-r0080-reject-null-header-format-error.md) - Rejected R0080-0017's recommendation to error on nameless headers — it would reverse the R0079-0022 bijectivity design.
 * [AD: Files too small to carry magic bytes fall back to any extension mapping](records/MADR-0031-r0001-tiny-file-extension-precedence.md) - Rejected R0001-0035's recommendation to apply the `is_extension_fallback` whitelist to the sub-four-byte branch of format detection; the tiny-file branch and the post-magic fallback answer different questions and are deliberately governed by different rules.
 * [AD: For selective extraction the archive-ratio guard is informational; the byte caps bind](records/MADR-0032-r0001-selective-ratio-denominator.md) - Disposes of R0001-0041: `extract_some` divides the selected uncompressed sum by the whole archive's on-disk size, which is more permissive than a true per-entry ratio on CRC-less formats. The decoded-byte caps are the binding check for subsets; the ratio result is advisory there.
+* [AD: SC-010 is scoped to a defined measurement; the 1.2x ceiling stands](records/MADR-0033-sc010-measurement-scope-and-profile.md) - Disposes of ticket 2cc90a77. The reported 5.14x shortfall against 7-Zip was a build-profile artifact — the comparison ran under `cargo test` at opt-level 0 against a release 7zz. SC-010's ceiling is unchanged at 1.2x; what changes is that the criterion now names its baseline, profile, destination, fixture set and per-shape scope. On the corrected measurement SC-010 is not met, by 1.27x-1.38x rather than 5.14x.
 * [Review Decision Records (moved)](decisions/README.md) - Redirect stub; this store was consolidated into `docs/records/` on 2026-07-23.
 * [Decision records](records/README.md) - Single, unified store for all project decision records (AD / MADR / DCR / legacy DD-IG); index.yaml is the authoritative machine-readable catalogue.
 * [DD-003: Review 0003 Improvements](records/DD-003-review-0003-improvements.md) - **Partial Extraction:** Enforced password/limits on partial extraction. **Libarchive Checks:** Added return code checks. **Piz Mmap:** Added platform-specific mmap size limits (4GB/100MB). **Options:** Enforced…
@@ -206,14 +207,15 @@ okf_version: "0.1"
 ## Other
 * [libzstd-rs-sys (Trifecta Tech Foundation) — adoption evaluation](design-notes/libzstd-rs-sys-evaluation.md) - Status: research note, evaluated 2026-06-10.
 * [OI-0058-001 — Feature-first footprint split & facade crates: cons / pros](design-notes/oi-0058-001-feature-footprint.md) - Status: Stage 1 shipped 2026-09-07 (v0.4.0); Stage 2 (facade crates) parked.
-* [OI-0065-002 — Piz reader 0x5455/0x000A extra-field parsing: cons / pros](design-notes/oi-0065-002-piz-extra-fields.md) - Status: parked design note.
+* [OI-0065-002 — Piz reader 0x5455/0x000A extra-field parsing: cons / pros](design-notes/oi-0065-002-piz-extra-fields.md) - Closed out 2026-08-06: OI-0065-002 was resolved 2026-04-30 and DCR-009 removed the piz reader the trade-off concerned.
 * [OI-0075-002 — Snapshot semantics & per-backend caching baseline: cons / pros](design-notes/oi-0075-002-snapshot-caching.md) - Status: parked design note.
 
 * [API Reference](API_REFERENCE.md) - API reference for the unified-archive library.
+* [Capability Matrix](CAPABILITY_MATRIX.md) - What each archive format can and cannot do in this library, and why — the canonical per-format, per-platform capability reference.
 * [Getting Started with unified-archive](GETTING_STARTED.md) - This guide will walk you through installing and using unified-archive for the first time.
 * [unified-archive Documentation](README.md) - Public documentation for unified-archive v0.4.0.
 * [Stream Checksums and Archive Integrity](STREAM_CRC32.md) - Comprehensive guide to understanding checksums in compression and archive formats.
 * [unified-archive User Manual](USER_MANUAL.md) - This manual is the practical guide for using unified-archive v0.4.0.
-* [SFX Module Test Coverage Report](sfx_coverage_report.md) - Date: 2025-11-13
-* [Backlog](backlog.md) - Persistent record of WIP / not-yet-implemented / deferred work, derived from docs/project/open-issues.md and the TicGit follow-up backlog. Regenerated by `/reopen`.
+* [SFX Module Test Coverage Report](sfx_coverage_report.md) - Measured 2026-08-05 with cargo-llvm-cov: 99.4% line coverage across src/sfx/ — the T110a >90% threshold is verified.
+* [Backlog](backlog.md) - Shared open-work register — ready / needs-decision / blocked items.
 * [Backlog — Archive](backlog-archive.md) - Discharged backlog entries moved verbatim out of docs/backlog.md, kept for audit and historical context.
