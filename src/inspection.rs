@@ -684,13 +684,16 @@ impl ArchiveState {
         // downstream consumers are audited; for now the existing
         // shape is preserved to keep the test suite stable.
         //
-        // This gate is also what keeps 7z numeric splits away from the
-        // parser: `SevenZip::supports_multipart()` is false, so a 7z
-        // `.001` set exits here and is never grouped. Routing it is a
-        // capability decision tracked separately (R0080-0093); the
-        // parser already understands `VolumeScheme::Numeric`, so when
-        // that decision is taken it is a capability flip plus its own
-        // fixtures, not a change to this body.
+        // This gate no longer excludes 7z. It did while
+        // `SevenZip`'s `multipart_read` was `Support::None`; that field
+        // became `Support::Full` on 2026-09-05 (OI-0080-004) and
+        // `supports_multipart()` is derived from it, so a 7z `.001` set
+        // now passes here and reaches the parser, which already
+        // understands `VolumeScheme::Numeric`. The capability flip this
+        // comment anticipated therefore happened without the fixtures it
+        // said were the other half, and R0080-0093 is still recorded as
+        // the open routing question. No test asserts what a 7z volume set
+        // reports through this path; that gap is tracked on its own ticket.
         if !self.format.supports_multipart() {
             return Ok(unvolumed());
         }

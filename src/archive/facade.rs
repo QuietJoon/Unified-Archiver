@@ -1101,8 +1101,10 @@ impl Archive {
     /// # Multi-Part Archives
     ///
     /// End-to-end split-volume extraction is currently supported for RAR/RAR5
-    /// archives only. ZIP split volumes (`.z01`, `.z02`, ...) and 7z numeric
-    /// split volumes (`.001`, `.002`, ...) are not supported.
+    /// archives only. ZIP split volumes (`.z01`, `.z02`, ...) are not supported.
+    /// 7z numeric split volumes (`.001`, `.002`, ...) are *read* as one
+    /// concatenated archive since 2026-09-05 (OI-0080-004); it is their routing
+    /// through the volume-set parser that remains the open question R0080-0093.
     ///
     /// # Examples
     ///
@@ -2147,7 +2149,8 @@ impl Archive {
     /// split-volume support currently covers RAR/RAR5 archives only.
     /// ZIP split-volume names may be discovered heuristically, but ZIP split
     /// extraction is not supported end-to-end. 7z numeric split volumes are
-    /// not supported.
+    /// read as one concatenated archive (OI-0080-004, 2026-09-05); their
+    /// grouping through the volume-set parser is the open question R0080-0093.
     ///
     /// Recognized naming schemes: ZIP split sets (`x.zip` + `x.zNN`),
     /// new-style RAR volumes (`x.partN.rar`), old-style RAR volumes
@@ -2217,9 +2220,11 @@ impl Archive {
     ///
     /// A format whose `supports_multipart()` is false reports
     /// [`crate::format::multipart::VolumeSetReport::Unvolumed`] without scanning the directory at all.
-    /// That includes 7z numeric splits today: the parser understands
-    /// `VolumeScheme::Numeric`, but routing 7z through it is a capability
-    /// decision that has not been taken (R0080-0093).
+    /// It no longer includes 7z: `multipart_read` became `Support::Full` on
+    /// 2026-09-05 (OI-0080-004) and `supports_multipart()` derives from it, so
+    /// a 7z set is scanned rather than reported `Unvolumed`. R0080-0093, the
+    /// routing question, is still recorded as open and no test pins what a 7z
+    /// volume set reports here.
     #[deprecated(
         since = "0.5.0",
         note = "use unified_archive::v2::ReadArchive::volume_set_report"
