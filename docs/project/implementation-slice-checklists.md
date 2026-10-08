@@ -10,6 +10,8 @@ status: active
 # Implementation Slice Checklists (Retrospective)
 
 > This is a retrospective record. Items are marked as completed or deferred based on actual implementation status.
+>
+> **"Deferred" here means deferred as an MVP capability, not absent from the tree.** A slice item may record a code path as shipped while the capability it serves stays out of scope; the external WinRAR CLI in Slice 3 is the case to read first. `design-baseline.md` supplies the scope sense of the word: "These features are explicitly out of MVP scope."
 
 ## Slice 1: Inspection (SCN-INS-01 through SCN-INS-05)
 
@@ -76,11 +78,11 @@ status: active
 - [x] Password encryption for ZIP
 - [x] Resolved (OI-025-003, AD 0021): Progress callbacks during creation — per-entry invocation with `total=None` by both ZIP and libarchive backends
 - [x] Drop impl ensures cleanup if finish() not called
-- [x] **Resolved (2026-08-04 re-verification):** RAR creation via external WinRAR CLI — implemented behind the optional `external-rar-create` feature (`src/external/rar.rs`, `RarCreator`, Windows-only argv-guarded wrapper). Two design holes remain tracked as OI-0076-006; the capability itself shipped.
+- [x] **Resolved (2026-08-04 re-verification):** RAR creation via external WinRAR CLI — implemented behind the optional `external-rar-create` feature (`src/external/rar.rs`, `RarCreator`, Windows-only argv-guarded wrapper). Two design holes remain tracked as OI-0076-006; the **code path** shipped. The **capability** stays out of MVP scope and is not reachable in a default build — AD-0053 records it as an "external-CLI feature and never a backend of this crate's own", and AD-0058 keeps `external-rar-create` out of `full`.
 - [x] Tests: integration/creation.rs (13 tests)
 
 **Status:** Complete with deferred gaps (split_size, RAR creation). Creation progress resolved (OI-025-003, AD 0021).
-**Deferred:** split_size (DEF-002), RAR creation via WinRAR CLI (mvp-scope). Standalone GZIP/BZIP2/XZ creation is out-of-scope per AD 0018 (these compressors are only supported as TAR compound formats).
+**Deferred:** split_size (DEF-002), RAR creation via WinRAR CLI as an MVP *capability* — its optional, Windows-only code path shipped 2026-08-04, see the Slice 3 item above (mvp-scope). Standalone GZIP/BZIP2/XZ creation is out-of-scope per AD 0018 (these compressors are only supported as TAR compound formats).
 
 ---
 
