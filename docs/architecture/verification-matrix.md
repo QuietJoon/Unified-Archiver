@@ -50,8 +50,11 @@ Scenario-to-verification mapping. Links each mandatory scenario to its verificat
 > The same row is also the one where the scenario matrix (`Critical Negative Path? = Yes`)
 > and the design baseline (`No`) diverge, which is consistent with the flags having been
 > reworked at different times when `MADR-0027` turned "create password-protected archive"
-> into a rejection path. Which value is authoritative is an **owner ruling that has not been
-> made**; none of the three documents should be edited to match another until it is.
+> into a rejection path. **The row's *description* was corrected in all three documents on
+> 2026-10-09** to name the `MADR-0027` rejection, which no ruling was needed for — commit
+> `9d22a69` had simply skipped those rows. The *flag* values are deliberately left as they
+> stand: which of them is authoritative is still an owner ruling that has not been made, and
+> it is tracked as its own ticket. Do not derive one flag column from another for this row.
 >
 > This matrix carries no `Critical Negative Path?` column — read that flag from the scenario
 > matrix, not from `Smoke?`.

@@ -39,7 +39,7 @@ status: active
   - **DEF-006 Closed**, **DEF-007 Closed**, **DEF-008 Closed** (2026-04-14) in stub manifest.
 
   Remaining tracked gaps:
-  - DEF-002 (split creation), DEF-004 (true streaming for non-libarchive backends), DEF-005 (some ZIP modify edge cases) — out-of-MVP-scope and tracked as DEFERRED. DEF-001 (`open_at_offset`) closed 2026-04-18 (tempfile-backed implementation; see AD 0040). DEF-003 (SecStr migration) closed 2026-04-17 (OI-0057-003).
+  - DEF-002 (split creation), DEF-004 (true streaming for non-libarchive backends), DEF-005 (some ZIP modify edge cases) — out-of-MVP-scope and tracked as DEFERRED. DEF-001 (`open_at_offset`) closed 2026-04-18 (tempfile-backed implementation; see AD 0040) — **superseded 2026-09-01 (DCR-015):** ZIP, RAR and 7z now read the payload in place; only the TAR/ISO arms stage a copy. DEF-003 (SecStr migration) closed 2026-04-17 (OI-0057-003).
 
 ## Immediate Next Actions
 - No critical Phase C gaps remain. Focus shifts to polish, test coverage, and deferred items for v0.2.0.

@@ -45,7 +45,7 @@ status: active
 | SCN-EXT-05 | Monitor extraction progress | No | No |
 | SCN-CRE-01 | Create archive in multiple formats | Yes | No |
 | SCN-CRE-02 | Create with max compression | No | No |
-| SCN-CRE-03 | Create password-protected archive | No | No |
+| SCN-CRE-03 | Create password-protected archive (rejected per MADR-0027 — `OperationBlocked` for every format; encrypted *reading* stays supported via `open_encrypted()`) | No | No |
 | SCN-CRE-04 | Create from large dataset with progress | No (RESOLVED -- OI-025-003: per-entry progress with `total=None`, AD 0021) | No |
 | SCN-CRE-05 | Create with compression level control | No | No |
 | SCN-MOD-01 | Add files to existing archive | Yes | No |

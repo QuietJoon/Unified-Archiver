@@ -22,12 +22,14 @@ status: active
 
 ## Mandatory MVP Scenarios
 
+> **Legend, `Critical?`** (adopted 2026-10-09; the column shipped undefined). `Yes` marks a scenario that must be verified before handoff. It corresponds to `Core Verification?` **or** `Critical Negative Path?` in `docs/architecture/scenario-matrix.md` and `docs/project/design-baseline.md` — the reading under which 25 of the 27 shared rows agree. This is an adopted definition, not a recovery of the original intent, and nothing in `src/`, `tests/` or `scripts/` consumes the flag. The two rows that still disagree are tracked on ticket `2fd231a6`.
+
 | ID | Scenario | Trigger/Input | Expected Output | Critical? |
 |---|---|---|---|---|
 | SCN-INS-01 | Inspect archive contents (unified API) | Archive file (ZIP, 7z, RAR, RAR5, TAR/.tar.gz/.tar.bz2/.tar.xz, ISO — see support matrix in specs/) | List of entries with path, size, compressed size, dates, CRC32 (format-dependent — available for ZIP, 7z, RAR; not available for TAR/ISO) | Yes |
 | SCN-INS-02 | Inspect password-protected archive metadata | Encrypted archive without password | Filenames and metadata accessible; content protected | Yes |
 | SCN-INS-03 | Validate archive integrity via CRC32 | Archive file | Corruption detected and reported per-file | Yes |
-| SCN-INS-04 | Inspect multi-part archive (RAR/RAR5 multipart) | First part of split RAR/RAR5 archive | Complete file list from all parts (other multipart formats not yet supported) | No |
+| SCN-INS-04 | Inspect multi-part archive (RAR/RAR5 multipart) | First part of split RAR/RAR5 archive | Complete file list from all parts. **Updated 2026-09-05 (OI-0080-004):** a 7z numeric volume set (`.001`, `.002`, …) is read as the concatenation of its members through `VolumeChain`, so "other multipart formats not supported" no longer holds for 7z *reading*. Whether such a set is *grouped* by the volume-set parser is the open routing question R0080-0093. ZIP `.z01` split extraction remains unsupported. | No |
 | SCN-INS-05 | Filter large archive listings | Archive with 1000+ files + filter predicate | Filtered entries with metadata preserved | No |
 | SCN-EXT-01 | Extract all files (unified API) | Archive + destination path | All files extracted with correct structure/content | Yes |
 | SCN-EXT-02 | Extract password-protected archive | Encrypted archive + correct password | Decrypted files extracted | Yes |
@@ -50,7 +52,7 @@ status: active
 | SCN-SFX-05 | Detect script-interpreter SFX (`ScriptInterpreter` variant per AD 0016) | Shell script + embedded ZIP | is_sfx=true, format detected, offset returned | Yes |
 | SCN-SFX-06 | Reject standard archive (not SFX) | Regular archive file | is_sfx=false | Yes |
 | SCN-SFX-07 | Reject non-archive executable | Regular binary | `SfxDetectionResult::not_sfx()` returns `is_sfx=false` (does not separately certify absence of embedded archives) | Yes |
-| SCN-SFX-08 | Detect SFX with unknown stub | SFX with custom stub | `StubType::Unknown` proceeds to signature scanning (OI-027-001 resolved) | No |
+| SCN-SFX-08 | Detect SFX with unknown stub | SFX with custom stub | ~~`StubType::Unknown` proceeds to signature scanning (OI-027-001 resolved)~~ — **Superseded 2026-08-16 (R0070-0076):** an `Unknown` stub is *rejected* at Stage 1 and `detect_sfx` returns `not_sfx()` before the scan (`src/sfx/detection.rs`). | No |
 
 ## Explicit Non-Goals
 - ISO format creation (read-only via libarchive)
