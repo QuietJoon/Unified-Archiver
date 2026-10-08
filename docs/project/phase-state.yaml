@@ -30,7 +30,7 @@ implementation:
   allowed_parallel_slices: []
   active_impact_report: IIR-001
   status: complete_with_gaps
-  notes: "DCR-001 closed Phases A+B (2026-04-13): SCN-SFX-08 (OI-027-001), RAR concurrency, SCN-CRE-04 (OI-025-003 creation progress), and ModificationOptions wiring (OI-025-003) all resolved. OI-025-001 and OI-025-002 resolved 2026-04-14. DEF-008 closed 2026-04-14; DEF-005 still open."
+  notes: "DCR-001 closed Phases A+B (2026-04-13): SCN-SFX-08 (OI-027-001), RAR concurrency, SCN-CRE-04 (OI-025-003 creation progress), and ModificationOptions wiring (OI-025-003) all resolved. OI-025-001 and OI-025-002 resolved 2026-04-14. DEF-008 closed 2026-04-14; DEF-005 still open. Entry written 2026-04-18 and kept as a dated record: the SCN-SFX-08 (OI-027-001) outcome above was reversed on 2026-08-16 (R0070-0076) — an Unknown stub is now rejected at Stage 1 — see docs/project/status.md."
 
 artifacts:
   intake: docs/project/intake.md
