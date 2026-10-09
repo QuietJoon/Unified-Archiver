@@ -1,5 +1,42 @@
 # Documentation Log
 
+## 2026-10-09 — the impact-report rule retired, and what four lenses took out of the record first
+
+* **Owner decision.** Asked to choose between filing the successor impact report and retiring the
+  rule that demands one per change record, the owner chose to retire it. AD-0075 records that, and
+  does one thing the ticket had not asked for because the ticket had not noticed it was missing:
+  it defines `phase-state.yaml`'s `active_impact_report`, which the methodology ships as `null` and
+  defines nowhere, so the retired local rule had been its only governing text.
+* **The decision rests on a distinction two reconciliation passes missed.** The methodology keeps
+  the impact report at one fixed path and tells the author to *update* it once implementation has
+  started. This repository layered two things on top: file a further **numbered** report per change
+  record, and move a pointer key to it. Only the layer goes. The methodology's own update step is
+  untouched and the record says so, because retiring the wrong half would have removed the only
+  place a future rewind gets recorded.
+* **Why filing the reports would have been worse than not.** The report answers three questions —
+  which slices are blocked, which may run in parallel, how far to rewind. None of the three answers
+  has moved since 2026-04-13, so each successor report would have restated one unchanged assessment
+  while appearing to document a fresh design change's impact. The material is in the change records
+  at higher resolution than the digest would have had.
+* **Four lenses over the finished text, before it was committed — all four returned
+  `needs-change`.** The record was written by hand, applied to the working tree unstaged, and read
+  by independent facts, registration, harm and scope-fidelity passes. What they took out is the
+  point of recording this: an evidence bullet that named a section two of the five records it cited
+  do not have — **the third time running that same bullet has had to be corrected**, and the first
+  time it was the hand-written version rather than a draft; the same quantity given as fourteen in
+  one section and fifteen in two others; a claim that three answers "read empty" when one of them
+  reads "All slices are allowed in parallel"; a quotation of the methodology carrying bold emphasis
+  the source does not have, inside a record whose argument is what the methodology *actually says*;
+  and a Decision paragraph that disclaimed inventing a checklist while stating one.
+* **One finding was about the citation rather than the text.** The record named the ticket as where
+  the owner's decision was taken, and the ticket's last comment still read "open, the ruling is
+  yours". A reader following the citation would have found the question unanswered. The decision is
+  now recorded on the ticket, dated, before the record citing it landed.
+* **Also carried:** DCR-001's ticked box promising a successor report "if Phase C lands" — Phase C
+  landed on 2026-04-14 — is disposed of by a dated amendment rather than left standing, since a
+  ticked box is a claim a reader acts on. It is DCR-001's second amendment of the day and its
+  first; both are under the cap.
+
 ## 2026-10-09 — the four record-store corrections, drafted by agents and cut back by their verifiers
 
 * **Shape of the pass.** The four tickets the batch review above left open all needed a write into
@@ -35,9 +72,11 @@
   is kept — the repository's rule is stricter than the methodology it derives from, the gate the
   artifact exists for has had empty input throughout, and the information is not missing, only the
   artifact type is. But creating a record to retire a convention is a process ruling, and the draft
-  failed three blocking checks besides. What landed instead is a note in the impact report itself
-  recording that its own successor rule has gone unapplied fifteen times. It states a fact and
-  decides nothing; the ruling stays with the owner, with both routes worked out on the ticket.
+  failed three blocking checks besides. What landed instead was a note in the impact report itself
+  recording that its own successor rule had gone unapplied. It stated a fact and decided nothing;
+  the ruling went to the owner with both routes worked out. **They took it the same day — see the
+  entry above, which supersedes that note.** (The count in it read fifteen; fourteen is right, since
+  the rule's trigger is a *future* change record and DCR-001 carries the report's own date.)
 * **Spun out.** Two findings surfaced by the verification rather than by the tickets: a record
   claiming two test fixtures were re-pointed to a neutral scratch path when one still is not, plus
   a later file that bakes the path in again; and a governing record's sentence that was falsified
