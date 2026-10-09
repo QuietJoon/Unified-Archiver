@@ -83,3 +83,28 @@ OI-025-001 (compression-setting preservation) and OI-025-002 (per-entry metadata
 - **Decision:** Approved. All phases (A, B, C) of the remediation plan are merged.
 - **Approval:** User-approved on 2026-04-13 (plan cuddly-wibbling-gray).
 - **Closed date:** 2026-04-13 (Phases A + B); 2026-04-14 (Phase C — OI-025-001/002 resolved).
+
+## Amendment (2026-10-09, ticgit `d81bc2ef` — the closure is recorded here, not rewritten above)
+
+**DCR-001 is closed.** The `design-first-architecture` skill's change-control reference gives
+closing a DCR four steps: flip the body `Status:` to `closed` and fill its `Closed date:`, remove
+the id from `design.open_change_records`, reset `design.rewind_required_to_phase` to `null`, and
+drop the slices it named from `implementation.blocked_slices`. Three were carried out —
+`docs/project/phase-state.yaml` lists DCR-001 under `design.closed_change_records` with
+`open_change_records: []` and `rewind_required_to_phase: null`, and the Impacted slices section
+above already reads "**Blocked slices:** None." Only the `Status:` flip was missed, and the
+Resolution section above carries its evidence: "**Decision:** Approved. All phases (A, B, C) of
+the remediation plan are merged." beside "**Closed date:** 2026-04-13 (Phases A + B); 2026-04-14
+(Phase C — OI-025-001/002 resolved)." A filled closed date next to `Status: approved` is
+self-contradictory inside one record.
+
+**The `Status:` line above is deliberately not edited, and a second surface also lags.** Record
+bodies in this store are content-immutable, so the correction is this section rather than a rewrite
+of the token. A reader who greps that line finds `approved`; so does this record's frontmatter
+`description:`, which reads "Approved." Both are lagging tokens and this amendment is the later
+statement. `index.yaml`'s `status:` answers a different question — the decision lifecycle rather
+than the change record's open/closed state — and is left as found.
+
+**Scope.** This settles DCR-001 only. DCR-002 through DCR-015 carry no body `Status:` line at all,
+so their listing under `closed_change_records` is unverifiable from the records rather than
+contradicted by them. That is an evidentiary gap, and not this amendment's subject.
