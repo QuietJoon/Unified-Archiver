@@ -88,3 +88,27 @@ conflates them reports dozens of false contradictions.
 
 Numbering note: `AD-0068` is the former archived `archive/0051` (renumbered to resolve its collision
 with the top-level `AD-0051`). `AD-0023`/`AD-0045` are former archived rejects that filled number gaps.
+
+### DCR impact sections — two headings, and no in-repo reader
+
+Recorded 2026-10-09 (ticgit `1dece1fc`) so the question stops being re-derived. **No convention is
+adopted here.** What is the case:
+
+- The store carries two artifact-list headings and one absence. `DCR-001` heads its list
+  `## Impacted artifacts`; `DCR-002` through `DCR-010` use `## Affected Areas`; `DCR-011` through
+  `DCR-015` carry neither and name their artifacts in prose. The information is present in all
+  fifteen — only its addressability differs.
+- **Nothing in this repository reads either heading.** Neither string appears in `scripts/`, in
+  this file, or in any test, and [`index.yaml`](index.yaml) — the catalogue this file designates
+  authoritative — carries no artifact list by design.
+- The two headings come from two authoring routes, both still live. The
+  `design-first-architecture` skill's design-change-record template heads the list
+  `## Impacted artifacts`, which is where `DCR-001`'s shape comes from. `/indy-review-prune` names
+  `## Affected Areas` when it inventories a DCR — but it globs
+  `docs/project/design-change-records/`, a directory this repository does not use, so it reads
+  nothing here unless the agent applies the repo-local path override in the root `CLAUDE.md`.
+
+A required heading would therefore have to pick against one of those two routes, and retro-fitting
+the store is unavailable in any case: `DCR-012` and `DCR-015` are over the 400-line cap and pinned
+shrink-only in `scripts/doc-hygiene.sh`, so neither can take the amendment that would add one.
+Write whichever heading your authoring route produces, and do not re-file the divergence as drift.
