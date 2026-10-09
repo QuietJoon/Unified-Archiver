@@ -1,5 +1,49 @@
 # Documentation Log
 
+## 2026-10-09 — the four record-store corrections, drafted by agents and cut back by their verifiers
+
+* **Shape of the pass.** The four tickets the batch review above left open all needed a write into
+  `docs/records/`, so each was drafted by an agent that wrote no files and then run past three
+  independent lenses — factual (every quotation and anchor re-checked against the tree), legality
+  (content-immutability, the amendment cap, the two `status` fields, the no-line-numbers rule), and
+  harm (a skeptic asked to show the draft is subtly wrong). **All twelve verdicts came back
+  `needs-change`**, three of them blocking. The text that landed is hand-revised from the drafts
+  against those findings; no draft was applied as written. That is the result worth recording: on
+  work this small, the drafting was the cheap half.
+* **The finding that justifies the whole arrangement.** The AD-0070 draft ended its
+  successor-policy sentence "…and no absolute scratch path is baked into committed source." A test
+  file in the tree defines exactly such a constant and creates the directory. Publishing that into
+  a content-immutable record would have repeated the defect the amendment was written to repair,
+  and could afterwards have been corrected only by another amendment. The same over-reach in weaker
+  form on the MADR-0029 side went with it; both amendments now name the successor policy by record
+  id and certify nothing about the current state of the source tree.
+* **Applied (four commits).** AD-0070 and MADR-0029 each take a dated amendment naming the right
+  decision — the reversal, not the rejection it had already replaced six weeks earlier; the two are
+  mutually referential and landed together. DCR-001 takes one recording its closure, with the
+  `Status:` token above it deliberately unedited and both lagging surfaces named, so a grep of
+  either leads to the amendment. Every record involved was under the amendment cap, which is what
+  made the amendment branch legal here where the companion batch kept finding it closed.
+* **A convention declined, which is an answer.** `docs/records/README.md` now records that the DCR
+  store carries two artifact-list headings and one absence, that **nothing in this repository reads
+  either**, and that the two headings come from two live authoring routes — so a required heading
+  would have to pick against one of them, and retro-fitting is unavailable regardless because two
+  of the five unsectioned records are over the line cap and pinned shrink-only. The draft had
+  proposed binding one heading forward; its own verifier found that the design-first template emits
+  the other, and that a claim it published about which command reads this store was false.
+* **One remedy refused.** The impact-report ticket's draft retired a project convention by creating
+  a new numbered decision record plus three index registrations. The analysis under it is good and
+  is kept — the repository's rule is stricter than the methodology it derives from, the gate the
+  artifact exists for has had empty input throughout, and the information is not missing, only the
+  artifact type is. But creating a record to retire a convention is a process ruling, and the draft
+  failed three blocking checks besides. What landed instead is a note in the impact report itself
+  recording that its own successor rule has gone unapplied fifteen times. It states a fact and
+  decides nothing; the ruling stays with the owner, with both routes worked out on the ticket.
+* **Spun out.** Two findings surfaced by the verification rather than by the tickets: a record
+  claiming two test fixtures were re-pointed to a neutral scratch path when one still is not, plus
+  a later file that bakes the path in again; and a governing record's sentence that was falsified
+  one hour after it was written, by the next commit on the same ticket, and has stood for a month.
+  The second is forced to a new focused record — its parent is over the cap and pinned.
+
 ## 2026-10-09 — the 2026-09-14 batch re-examined, and 0 of 11 held
 
 * **Result.** The companion pass to the entry below, run inline rather than by agents. Every one of the eleven tickets the 2026-09-14 `/reconcile-docs` run put in TicGit `blocked` was re-opened against the tree under the same three lenses, and **none met the state's own criterion.** Six were stale documentation with governing text on one side; one was a duplicate of two siblings filed in the same minute against the same line; one was a one-sided absence; three were decidable but need a record-store amendment, which this pass was not authorised to write. With these, **no `reconcile-docs` finding is in `blocked` any more** — blocked tickets 21 → 10, and all ten that remain are real deferred engineering.
