@@ -25,7 +25,7 @@ In-memory entity structure for unified-archive. This library has no database —
 | path | `PathBuf` | Path to archive file on disk |
 | mode | `ArchiveMode` | Read, Write, or Modify |
 
-- **Owned by:** `archive.rs`
+- **Owned by:** `archive.rs`, as the crate-private `ArchiveState`; the public `Archive` handle is defined in `archive/facade.rs` and holds one
 - **Primary identifier:** `path` (file path)
 - **Relationships:** Contains 0..N ArchiveEntry (via entry_cache), has 1 ArchiveFormat
 - **Constraints:** `Send` but not `Sync`; one handle per thread

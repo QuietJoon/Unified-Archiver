@@ -16,7 +16,8 @@ Ownership and placement of key structural pieces.
 | Binary / Process | Module | Responsibility | Owns Entities / DTOs / Repos / Caches / Config |
 |---|---|---|---|
 | library | `src/lib.rs` | Public crate surface and re-exports | Re-exports only |
-| library | `src/archive.rs` | Core Archive type, format detection, backend routing, mode lifecycle | `Archive`, `ArchiveBackend`, `ArchiveMode`, `entry_cache: OnceCell<Vec<ArchiveEntry>>`, `finish()` |
+| library | `src/archive.rs` | Archive module root: crate-private handle state, format detection, backend routing, mode lifecycle. Declares `facade` and `mode_split`; re-exports `Archive` without defining it | `ArchiveState` (`pub(crate)` — carries the fields and the implementation of every public `Archive` method), `ArchiveBackend`, `ArchiveMode`, `entry_cache: OnceCell<Arc<Vec<ArchiveEntry>>>`, `finish()` |
+| library | `src/archive/facade.rs` | Defines the public `Archive` handle: one-line forwarders onto `ArchiveState`, and the rustdoc for every one of them | `Archive` (`pub struct Archive { state: ArchiveState }`) |
 | library | `src/entry.rs` | Entry metadata types | `ArchiveEntry`, `EntryType`, `FileAttributes` |
 | library | `src/error.rs` | Unified error types | `ArchiveError` (`#[non_exhaustive]`; current variants include Io, Format, Corruption, Password, Unsupported, CodecUnavailable, WriteModeOnly, ReadOnlyBackend, NotImplemented, OperationBlocked, InvalidPath, Cancelled) |
 | library | `src/format.rs` | Format enumeration and detection | `ArchiveFormat` (`#[non_exhaustive]`; 18 variants today: Rar, Rar5, Zip, SevenZip, Tar, TarGzip, TarBzip2, TarXz, TarZst, TarLz4, TarLzma, Gzip, Bzip2, Xz, Zst, Lz4, Lzma, Iso), magic byte tables, capability matrix |

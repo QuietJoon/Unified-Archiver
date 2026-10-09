@@ -17,7 +17,7 @@ Repo layout, package members, and structural conventions.
 unified-archive/
 ├── src/
 │   ├── lib.rs                      # Public crate surface
-│   ├── archive.rs                  # Core Archive type + backend routing + finish()
+│   ├── archive.rs                  # Archive module root: ArchiveState + backend routing + finish()
 │   ├── entry.rs                    # ArchiveEntry, EntryType, FileAttributes
 │   ├── error.rs                    # ArchiveError enum
 │   ├── format.rs                   # ArchiveFormat detection + capabilities
@@ -36,7 +36,8 @@ unified-archive/
 │   ├── volume_chain.rs             # Multi-volume 7z part chaining (sevenzip)
 │   ├── backend.rs                  # ReadBackend dispatch trait
 │   ├── backend/                    # Backend dispatch tests
-│   ├── archive/
+│   ├── archive/                    # Also holds tests.rs and three *_tests.rs children
+│   │   ├── facade.rs               # The public Archive type: one-line forwarders onto ArchiveState
 │   │   └── mode_split.rs           # v2 typed handles (ReadArchive/WriteArchive/ModifyArchive)
 │   ├── ffi.rs                      # FFI / native-backend module root (file-as-module: no mod.rs)
 │   ├── ffi/

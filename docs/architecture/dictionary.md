@@ -15,7 +15,7 @@ Project terminology for unified-archive. Started in Phase 0, updated throughout.
 
 | Term | Project Meaning | Common Meaning | Defined In |
 |---|---|---|---|
-| Archive | Handle to an opened archive file providing inspection, extraction, creation, and modification operations via a format-agnostic API | A compressed file containing other files | `src/archive.rs` |
+| Archive | Handle to an opened archive file providing inspection, extraction, creation, and modification operations via a format-agnostic API | A compressed file containing other files | `src/archive/facade.rs` |
 | ArchiveEntry | Metadata for a single file or directory within an archive, normalized across all formats (path, size, compressed size, timestamps, CRC32, encryption status) | A file inside a compressed archive | `src/entry.rs` |
 | ArchiveFormat | Enumeration of the supported archive and stream format variants, with capability queries (compression, encryption, multipart, modification). Standalone `Gzip`/`Bzip2`/`Xz`/`Zst`/`Lz4`/`Lzma` are independently openable via `Archive::open()` per MADR-0019; only *creation* of standalone raw streams is out of scope per AD 0018. | The type of compression used | `src/format.rs` |
 | ArchiveBackend | Internal enum dispatching operations to the correct native library (UnRAR, SevenZ, Libarchive, ZipReader) | N/A | `src/archive.rs` |

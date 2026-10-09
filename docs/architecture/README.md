@@ -43,7 +43,7 @@ Single library crate (`unified-archive`). No bundled CLI or service. Consumers a
 | Layer | Modules | Responsibility |
 |---|---|---|
 | Public API | `src/lib.rs` | Crate surface and re-exports |
-| Orchestration | `src/archive.rs`, `src/inspection.rs`, `src/extraction.rs`, `src/creation.rs`, `src/modification.rs` | Core `Archive` type, format detection, backend routing, operation workflows |
+| Orchestration | `src/archive.rs`, `src/archive/facade.rs`, `src/inspection.rs`, `src/extraction.rs`, `src/creation.rs`, `src/modification.rs` | Core `Archive` type, format detection, backend routing, operation workflows |
 | Domain / Policy | `src/entry.rs`, `src/error.rs`, `src/format.rs`, `src/options.rs`, `src/security.rs`, `src/streaming.rs`, `src/stream_crc.rs` | Data types, error types, configuration objects, path sanitization, extraction limits |
 | Backend Adapters | `src/ffi/wrapper.rs`, `src/ffi/libarchive_wrapper.rs`, `src/ffi/sevenz_wrapper.rs`, `src/ffi/zip_wrapper.rs`, `src/ffi/zip_writer.rs` | Safe wrappers translating backend-specific behavior into unified domain types |
 | Native Bindings | `src/ffi/unrar.rs`, `src/ffi/libarchive.rs`, `src/ffi/common.rs` | Raw C FFI declarations and shared backend utilities |
@@ -53,7 +53,8 @@ Single library crate (`unified-archive`). No bundled CLI or service. Consumers a
 
 ## Ownership Overview
 
-- **`archive.rs`** owns `Archive`, `ArchiveBackend`, `ArchiveMode`
+- **`archive.rs`** owns `ArchiveState`, `ArchiveBackend`, `ArchiveMode`, and re-exports `Archive`
+- **`archive/facade.rs`** owns `Archive`, the public handle forwarding to `ArchiveState`
 - **`entry.rs`** owns `ArchiveEntry`, `EntryType`, `FileAttributes`
 - **`error.rs`** owns `ArchiveError`
 - **`format.rs`** owns `ArchiveFormat` variants and capabilities
