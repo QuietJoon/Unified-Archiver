@@ -98,3 +98,12 @@ These items are tracked independently of the implementation gaps and represent d
 
 - This report is the initial impact report for the retroactive baseline. Subsequent reports should be filed when design changes are made (new DCRs), when implementation slices are rewound, or when new drift is discovered that affects the synced baseline version.
 - When a future design change record is opened, bump `phase-state.yaml` → `implementation.active_impact_report` to point at the new report ID.
+- **The rule above has not been applied, recorded here 2026-10-09 (ticgit `87391a80`).** Fifteen
+  change records have been opened and closed since this report was dated; no successor report
+  exists anywhere under `docs/`, and `phase-state.yaml` still names IIR-001. `DCR-001` also
+  carries a ticked checkbox — "Update `implementation-impact-report.md` (Closed rows for the
+  addressed items; new IIR-002 if Phase C lands)" — whose condition fired when Phase C landed on
+  2026-04-14. So the rule has gone unapplied fifteen times and one record claims otherwise.
+  Whether the answer is to file a successor report or to retire the one-report-per-change-record
+  rule is open, and is tracked as ticket `87391a80`. This note records that the rule is unmet and
+  decides nothing.
