@@ -73,9 +73,10 @@ conflates them reports dozens of false contradictions.
   be named; use `archived` when there is none. This is the field reviewer tooling should trust,
   and the one a supersession must flip.
 - **A record's own frontmatter `status:`** is an OKF documentation-trust marker. Where a
-  supersession is recorded, three surfaces are kept in step with `index.yaml`: the frontmatter
-  `status:` and `description:`, the top-of-body `Status:` line, and the `— _superseded_` suffix
-  in [`index.md`](index.md).
+  supersession is recorded, two surfaces are kept in step with `index.yaml`: the frontmatter
+  `status:` and `description:`, and the `— _superseded_` suffix in [`index.md`](index.md). A third,
+  the top-of-body `Status:` line, is flipped with them in the records that carry one — but most
+  records carry none at all; see the note at the end of this file before filing its absence.
 - Two divergences between the two fields are **deliberate and expected**:
   - `AD-0003`, `AD-0009`, `AD-0014` and `AD-0040` read `draft` in frontmatter because the OKF
     v0.2 migration resets legacy-provenance documents (`generated.by: unknown/unknown`) to
@@ -112,3 +113,26 @@ A required heading would therefore have to pick against one of those two routes,
 the store is unavailable in any case: `DCR-012` and `DCR-015` are over the 400-line cap and pinned
 shrink-only in `scripts/doc-hygiene.sh`, so neither can take the amendment that would add one.
 Write whichever heading your authoring route produces, and do not re-file the divergence as drift.
+
+### The top-of-body `Status:` line — a surface only some records have
+
+Recorded 2026-10-09 (ticgit `0f62c2fe`) so the question stops being re-derived. What is the case:
+
+- At 2026-10-09, 46 of the 161 catalogued records open their body with a `Status:` line and 115 do
+  not. The 46 are `AD-0001`–`AD-0010`, `DCR-001`, the 24 legacy `DD-` files, and `AD-0050`,
+  `AD-0051`, `AD-0053`, `AD-0054`, `AD-0058`, `AD-0062`, `MADR-0007`, `MADR-0011`, `MADR-0012`,
+  `MADR-0022` and `MADR-0023`. All 24 legacy `IG-` files lack it. Neither this file nor any script
+  requires it.
+- Seven of the 14 `superseded` records therefore had no such line to flip: `AD-0011`, `MADR-0006`,
+  `MADR-0008`, `MADR-0014`, `MADR-0024`, `MADR-0029` and the legacy `IG-020-003`. For each of the
+  seven the other two surfaces are in step — frontmatter `status: superseded` with a `description:`
+  naming the successor, and the `— _superseded_` suffix in [`index.md`](index.md); `IG-020-003`
+  keeps the v0.1 legacy frontmatter covered by the second expected divergence above.
+- **Nothing in this repository reads the line.** It appears in no script and in no test, and
+  `scripts/doc-hygiene.sh`'s only `Status` matcher reads `docs/project/open-issues.md` entries, not
+  record bodies. The lifecycle answer is `index.yaml`'s.
+
+So a record that never opened with a `Status:` line is not a contradiction when its lifecycle flips,
+and not a finding. The 2026-08-05 and 2026-08-07 batches flipped the line where one already existed,
+treating it as a trust-marker surface alongside the frontmatter; inserting one where none exists is
+a body edit, which nothing licenses. Do not re-file the absence as drift.
