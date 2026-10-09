@@ -18,7 +18,7 @@ status: active
 - Current phase: 5 (Design Validation and Handoff)
 - Highest completed phase: 5
 - Open change records: none
-- Closed change records: DCR-001 (in-flight gap remediation, 2026-04-13)
+- Closed change records: ~~DCR-001 (in-flight gap remediation, 2026-04-13)~~ — **Corrected 2026-10-09:** DCR-001 through DCR-015, per `docs/project/phase-state.yaml`'s `design.closed_change_records`, which is the source of truth for this field; this mirror lagged it. DCR-002 through DCR-015 carry no body `Status:` line, so their closure is unverifiable from the records rather than contradicted by them — see `docs/records/AD-0075-change-records-carry-their-own-impact.md`.
 - Rewind required to phase: n/a
 - Summary: All design-first-architecture artifacts created retroactively. Phases 0–3 and 5 structurally complete; Phase 4 (skeleton generation) retroactively satisfied by existing implementation. ADRs 0019–0021 added under DCR-001 to record the architectural decisions taken during in-flight gap remediation (UnRAR mutex; additive `modify_with_options`; per-entry creation progress).
 
@@ -39,7 +39,7 @@ status: active
   - **DEF-006 Closed**, **DEF-007 Closed**, **DEF-008 Closed** (2026-04-14) in stub manifest.
 
   Remaining tracked gaps:
-  - DEF-002 (split creation), DEF-004 (true streaming for non-libarchive backends), DEF-005 (some ZIP modify edge cases) — out-of-MVP-scope and tracked as DEFERRED. DEF-001 (`open_at_offset`) closed 2026-04-18 (tempfile-backed implementation; see AD 0040) — **superseded 2026-09-01 (DCR-015):** ZIP, RAR and 7z now read the payload in place; only the TAR/ISO arms stage a copy. DEF-003 (SecStr migration) closed 2026-04-17 (OI-0057-003).
+  - DEF-002 (split creation), DEF-004 (true streaming for non-libarchive backends), ~~DEF-005 (some ZIP modify edge cases)~~ — out-of-MVP-scope and tracked as DEFERRED. **DEF-005 struck 2026-09-03 (owner ruling):** its three remaining caveats are decided rather than pending — ZIP64 above 4 GiB is an accepted permanent caveat, encrypted-ZIP re-encryption is rejected, and crash-recovery journaling is settled by the tempfile + atomic-rename design — so the remainder is a standing caveat list against the libarchive rewriter (AD-0071) rather than out-of-scope work; see `docs/project/stub-manifest.md` and `Limitations.md` §2. DEF-001 (`open_at_offset`) closed 2026-04-18 (tempfile-backed implementation; see AD 0040) — **superseded 2026-09-01 (DCR-015):** ZIP, RAR and 7z now read the payload in place; only the TAR/ISO arms stage a copy. DEF-003 (SecStr migration) closed 2026-04-17 (OI-0057-003).
 
 ## Immediate Next Actions
 - No critical Phase C gaps remain. Focus shifts to polish, test coverage, and deferred items for v0.2.0.
@@ -47,6 +47,6 @@ status: active
 ## Supporting Artifacts
 - Local run / bootstrap notes: `docs/architecture/bootstrap-config.md`
 - Active impact report: `docs/project/implementation-impact-report.md` (IIR-001) — drift items closed; in-flight gap rows now reflect Phase A+B closures.
-- Design change records: `docs/records/DCR-001-in-flight-gap-remediation.md`
+- Design change records: ~~`docs/records/DCR-001-in-flight-gap-remediation.md`~~ — **Corrected 2026-10-09:** `docs/records/`, catalogued in `docs/records/index.yaml`; DCR-001 is the first of fifteen, not the only one.
 - New ADRs: `docs/records/AD-0019-unrar-process-wide-mutex.md`, `docs/records/AD-0020-additive-modification-options-extension.md`, `docs/records/AD-0021-per-entry-creation-progress.md`
 - Source-of-truth table: N/A (single-crate library; the design-first-architecture skill marks this artifact "multi-binary only").

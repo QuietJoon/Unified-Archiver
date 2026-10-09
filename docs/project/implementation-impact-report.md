@@ -26,7 +26,12 @@ status: active
 The project was implemented before the design-first-architecture skill was applied. All design artifacts (Phases 0–5) were created retroactively to describe the as-built system. As a result, `phase-state.yaml` records:
 
 - `design.status: approved_with_acknowledged_drift`
-- `implementation.sync_status: synced_with_documentation_drift`
+- ~~`implementation.sync_status: synced_with_documentation_drift`~~ — **Corrected 2026-10-09
+  (ticgit `ff64c3bf`):** the key reads `sync_status: synced`, and has read `synced` in every
+  revision of `phase-state.yaml`, including the one current when this report was written.
+  `synced_with_documentation_drift` is not a value the key admits — the enumeration is
+  `not_started | synced | partial | blocked` — so this was a misquotation when written, not
+  later drift.
 - `implementation.status: complete_with_gaps`
 
 This report enumerates the gaps between the approved baseline and the current implementation/documentation so that future work has a structured ledger to close against.
@@ -51,7 +56,7 @@ These gaps are explicitly out of MVP scope. They are architecturally present but
 | DEF-002 | `CompressionOptions::split_size` not honored | — | SCN-CRE-* split creation | Open |
 | DEF-003 | Passwords stored in `Option<String>`; no SecStr | OI-0057-003 | All password scenarios | **Closed 2026-04-17** (password fields migrated to `Option<SecStr>`) |
 | DEF-004 | Non-libarchive backends buffer then wrap in `Cursor` | — | SCN-EXT-* streaming | Open |
-| DEF-005 | ZIP `commit_changes()` edge cases | — | SCN-MOD-* | Open (some ZIP-specific scenarios remain; OI-025-001/OI-025-002 resolved 2026-04-14) |
+| DEF-005 | ZIP `commit_changes()` edge cases | — | SCN-MOD-* | ~~Open~~ (some ZIP-specific scenarios remain; OI-025-001/OI-025-002 resolved 2026-04-14) — **Closed 2026-09-03 (owner ruling):** the three remaining caveats are decided rather than pending — ZIP64 above 4 GiB accepted as a permanent caveat, encrypted-ZIP re-encryption rejected, crash-recovery journaling settled by the tempfile + atomic-rename design — so the remainder is a standing caveat list against the libarchive rewriter (AD-0071), not open work. See `docs/project/stub-manifest.md` and `Limitations.md` §2. |
 | DEF-006 | `CompressionOptions::progress` not consumed | OI-025-003 | SCN-CRE-04 | **Closed 2026-04-13** (DCR-001 Phase B.1, AD 0021) |
 | DEF-007 | `StubType::Unknown` scanning deferred | OI-027-001 | SCN-SFX-08 | **Closed 2026-04-13** (DCR-001 Phase A.1) — **superseded 2026-08-16 (R0070-0076):** unknown stubs are now rejected at Stage 1 rather than proceeding to the signature scan; see SCN-SFX-08 in `docs/architecture/scenario-matrix.md`. |
 | DEF-008 | `ModificationOptions` fields not consumed | OI-025-003 | SCN-MOD-* | **Closed 2026-04-14** (DCR-001 Phases B.2 + C): all fields honored including `preserve_metadata` and `compression` |
