@@ -1038,7 +1038,7 @@ pub enum StubType {
 
 ##### Methods
 
-**`StubType::detect(bytes: &[u8]) -> StubType`** -- Classify executable format from the leading bytes of a file. Returns `StubType::Unknown` (not an error) when the bytes don't match any recognized format, allowing callers to proceed with heuristic signature scanning.
+**`StubType::detect(bytes: &[u8]) -> StubType`** -- Classify executable format from the leading bytes of a file. Returns `StubType::Unknown` (not an error) when the bytes don't match any recognized format. Note what SFX detection then does with that value: since R0070-0076 / AD-0060 (2026-08-16) an `Unknown` stub is *rejected* at Stage 1 — `detect_sfx` returns `not_sfx()` before the signature scan — so a file carrying incidental archive magic behind an unrecognised header is not classified as SFX. Earlier revisions of this page said an `Unknown` classification let callers proceed to a heuristic scan; that has not been the behaviour since 2026-08-16.
 
 **`StubType::description(&self) -> &'static str`** -- Human-readable description (e.g., `"Windows PE executable"`).
 
