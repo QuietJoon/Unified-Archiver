@@ -104,7 +104,8 @@ status: active
 
 ## Placeholder Policy
 
-- **STUB entries expected:** 0 (implementation complete for in-scope scenarios; SCN-CRE-04 and SCN-SFX-08 are deferred)
+- **STUB entries expected:** 0 (implementation complete for in-scope scenarios; ~~SCN-CRE-04 and SCN-SFX-08 are deferred~~)
+  - **Corrected 2026-10-09.** Neither scenario is deferred. SCN-CRE-04 was resolved by OI-025-003 — per-entry creation progress with `total=None` (AD 0021) — and SCN-SFX-08 by OI-027-001, whose outcome R0070-0076 then superseded with Stage-1 rejection of an `Unknown` stub. Both are recorded that way under **Why DEFERRED exists** below, the Mandatory Scenarios table core-verifies SCN-SFX-08, and `docs/project/stub-manifest.md`'s DEF-006 and DEF-007 rows are both closed (2026-04-13).
 - **DEFERRED entries allowed:** 8 (see `docs/project/stub-manifest.md`)
 - **Why DEFERRED exists:** These features are explicitly out of MVP scope. Item-by-item status:
   - `open_at_offset` -- RESOLVED 2026-04-18 (DEF-001): `Archive::open_at_offset()` ships a tempfile-backed implementation (16 GiB payload ceiling per AD 0040). ~~A backend-native in-place offset-aware opening path that avoids the tempfile copy is still a future item.~~ — **Superseded 2026-09-01 (DCR-015):** that path shipped for ZIP (2026-08-21), RAR and 7z (2026-09-01), which open in place with no copy and no AD 0040 ceiling. Only libarchive-backed payloads still stage, and per DCR-015's 2026-09-05 amendment that is the decision, not a future item.
