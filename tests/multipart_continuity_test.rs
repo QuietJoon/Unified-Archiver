@@ -7,9 +7,13 @@
 //! list that `Archive::detect_multipart` actually produced from disk.
 //!
 //! Scope note: `parse_volume_set` recognises the ZIP-split and numeric naming
-//! schemes so it can tell a mixed-scheme set from a single-scheme one, but ZIP
-//! `.z01` and 7z `.001` split *extraction* remains unsupported. Nothing here
-//! implies otherwise.
+//! schemes so it can tell a mixed-scheme set from a single-scheme one. ZIP
+//! `.z01` split *extraction* remains unsupported — `Zip`'s `multipart_read` is
+//! `Support::Partial` precisely because detection is name-level only. 7z
+//! `.001` is no longer in that bracket: it has read and extracted end to end
+//! since 2026-09-05 (OI-0080-004), pinned by
+//! `tests/sevenz_multivolume_test.rs`. Nothing here implies anything about
+//! either beyond that.
 
 #![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
 // cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).

@@ -684,16 +684,25 @@ impl ArchiveState {
         // downstream consumers are audited; for now the existing
         // shape is preserved to keep the test suite stable.
         //
-        // This gate no longer excludes 7z. It did while
-        // `SevenZip`'s `multipart_read` was `Support::None`; that field
-        // became `Support::Full` on 2026-09-05 (OI-0080-004) and
-        // `supports_multipart()` is derived from it, so a 7z `.001` set
-        // now passes here and reaches the parser, which already
-        // understands `VolumeScheme::Numeric`. The capability flip this
-        // comment anticipated therefore happened without the fixtures it
-        // said were the other half, and R0080-0093 is still recorded as
-        // the open routing question. No test asserts what a 7z volume set
-        // reports through this path; that gap is tracked on its own ticket.
+        // This gate no longer excludes 7z, and the predicate is why. It
+        // excluded 7z while `SevenZip`'s `multipart_read` was
+        // `Support::None`; that field became `Support::Full` on 2026-09-05
+        // (OI-0080-004) and `supports_multipart()` is derived from it, so a
+        // 7z `.001` set now passes here and reaches the parser, which
+        // already understood `VolumeScheme::Numeric`.
+        //
+        // That was a side effect rather than a choice: the commit making the
+        // flip touched `src/volume_chain.rs`, `src/ffi/sevenz_wrapper.rs`,
+        // the fixtures and `tests/sevenz_multivolume_test.rs`, and touched
+        // neither this file nor any inspection test. The routing question it
+        // deferred to (R0080-0093) therefore got answered by observation: what
+        // the parser reports for a real 7z set is correct — `Complete` with
+        // the volumes numbered in order, `Incomplete` naming the missing file
+        // when there is a hole. The fixtures this comment used to call the
+        // missing other half now exist, in
+        // `tests/sevenz_multivolume_test.rs`, so narrowing the predicate fails
+        // there with the coupling named instead of silently turning those
+        // answers back into `unvolumed()` (ticgit `b997ddd4`).
         if !self.format.supports_multipart() {
             return Ok(unvolumed());
         }

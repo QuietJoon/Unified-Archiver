@@ -37,7 +37,8 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use unified_archive::{Archive, ArchiveFormat, Support};
+use unified_archive::format::multipart::{VolumeScheme, VolumeSetDefect, VolumeSetReport};
+use unified_archive::{Archive, ArchiveFormat, MultipartLayout, Support};
 
 const PARTS: [&str; 4] = [
     "test_split.7z.001",
@@ -238,4 +239,158 @@ fn an_ordinary_archive_still_reads() {
     let archive = Archive::open(common::fixture("test.7z")).expect("open an ordinary 7z");
     let entries = archive.list_files().expect("list");
     assert!(!entries.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// The inspection path (ticgit `b997ddd4`).
+//
+// `src/inspection.rs`'s volume-set scan opens with
+// `if !self.format.supports_multipart() { return Ok(unvolumed()); }`, and
+// `supports_multipart()` is derived from the `multipart_read` capability. So
+// the 2026-09-05 flip of 7z's `multipart_read` to `Full` also admitted 7z sets
+// to the volume-set parser — a side effect, not a choice: the commit that made
+// the flip touched `src/volume_chain.rs`, `src/ffi/sevenz_wrapper.rs`, the
+// fixtures and this file, and touched neither `src/inspection.rs` nor any
+// inspection test. Its own pinning comment framed the change purely as reading.
+//
+// The gate's comment had predicted the flip and called the missing half
+// "its own fixtures". These are those fixtures. The routing question the
+// comment deferred to (R0080-0093) turns out to be answered by observation
+// rather than by decision: the parser already understood
+// `VolumeScheme::Numeric`, and what it reports for a real 7z set is correct.
+// Pinning it is what stops a later narrowing of the predicate from silently
+// turning these answers back into `Unvolumed`.
+// ---------------------------------------------------------------------------
+
+/// A complete set is `Complete`, numbered 1..=n, in volume order.
+#[test]
+fn a_complete_split_set_reports_complete_through_the_inspection_path() {
+    let (dir, first) = stage(&PARTS);
+    let archive = Archive::open(&first).expect("open volume 1");
+
+    let report = archive.volume_set_report().expect("volume_set_report");
+    let VolumeSetReport::Complete { set, unrelated, .. } = &report else {
+        panic!("a complete 7z set must report Complete, got {report:?}");
+    };
+    assert_eq!(set.scheme, VolumeScheme::Numeric);
+    assert_eq!(set.base, "test_split.7z");
+    assert!(
+        unrelated.is_empty(),
+        "nothing else is staged: {unrelated:?}"
+    );
+    assert_eq!(
+        set.volumes.iter().map(|v| v.number).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4],
+        "volumes come back numbered and in order"
+    );
+
+    // The two older surfaces agree with the typed one.
+    let layout = archive.multipart_layout().expect("multipart_layout");
+    let MultipartLayout::Multi { parts } = &layout else {
+        panic!("expected Multi, got {layout:?}");
+    };
+    assert_eq!(parts.len(), PARTS.len());
+    for (part, name) in parts.iter().zip(PARTS) {
+        assert_eq!(
+            part.file_name().unwrap(),
+            name,
+            "parts stay in volume order"
+        );
+    }
+
+    let (is_multi, tuple_parts) = archive.detect_multipart().expect("detect_multipart");
+    assert!(is_multi);
+    assert_eq!(
+        &tuple_parts, parts,
+        "the legacy tuple is an adapter over the same report"
+    );
+
+    common::cleanup(&dir);
+}
+
+/// A hole names the volume that is missing, which is the whole point of the
+/// typed report: `multipart_layout` cannot say it, and does not pretend to.
+#[test]
+fn an_incomplete_split_set_names_its_missing_volume_through_the_inspection_path() {
+    // Volumes 1, 2 and 4 — a hole at 3.
+    let (dir, first) = stage(&[PARTS[0], PARTS[1], PARTS[3]]);
+    let archive = Archive::open(&first).expect("open volume 1");
+
+    let report = archive.volume_set_report().expect("volume_set_report");
+    let VolumeSetReport::Incomplete { set, defects, .. } = &report else {
+        panic!("a set with a hole must report Incomplete, got {report:?}");
+    };
+    assert_eq!(set.scheme, VolumeScheme::Numeric);
+    assert_eq!(
+        defects.len(),
+        1,
+        "one hole is one defect, not a per-volume complaint: {defects:?}"
+    );
+    match &defects[0] {
+        VolumeSetDefect::MissingVolumes {
+            first,
+            last,
+            expected_first,
+            ..
+        } => {
+            assert_eq!((*first, *last), (3, 3));
+            assert_eq!(
+                expected_first, "test_split.7z.003",
+                "the defect names the file to supply, not just the number"
+            );
+        }
+        other => panic!("expected MissingVolumes, got {other:?}"),
+    }
+
+    // The untyped surfaces still report a set, and carry no gap data. That is
+    // their documented limitation rather than a defect — a caller who needs the
+    // hole asks `volume_set_report`.
+    let layout = archive.multipart_layout().expect("multipart_layout");
+    let MultipartLayout::Multi { parts } = &layout else {
+        panic!("expected Multi, got {layout:?}");
+    };
+    assert_eq!(parts.len(), 3, "three staged files, three parts");
+
+    common::cleanup(&dir);
+}
+
+/// The same content unsplit is not a set, so the gate's other side still works.
+#[test]
+fn the_unsplit_archive_reports_unvolumed_through_the_inspection_path() {
+    let (dir, whole) = stage(&[WHOLE]);
+    let archive = Archive::open(&whole).expect("open the unsplit archive");
+
+    let report = archive.volume_set_report().expect("volume_set_report");
+    assert!(
+        matches!(report, VolumeSetReport::Unvolumed { .. }),
+        "an unsplit archive is not a volume set: {report:?}"
+    );
+    let layout = archive.multipart_layout().expect("multipart_layout");
+    assert!(
+        matches!(layout, MultipartLayout::Single { .. }),
+        "expected Single, got {layout:?}"
+    );
+
+    common::cleanup(&dir);
+}
+
+/// The coupling the three tests above depend on, asserted where it can be read.
+#[test]
+fn the_inspection_gate_is_derived_from_the_multipart_read_capability() {
+    let caps = ArchiveFormat::SevenZip.capabilities();
+    assert_ne!(
+        caps.multipart_read,
+        Support::None,
+        "the read half is what admits 7z to the volume-set parser"
+    );
+    assert_eq!(
+        caps.multipart_write,
+        Support::None,
+        "and it is the only half that does — writing split sets is still None"
+    );
+    assert!(
+        ArchiveFormat::SevenZip.supports_multipart(),
+        "`src/inspection.rs` gates its volume-set scan on this predicate; narrowing \
+         it turns the three tests above into assertions about Unvolumed"
+    );
 }
