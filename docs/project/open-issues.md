@@ -1720,6 +1720,25 @@ machine and its use is deferred by owner ruling 2026-09-03.
   and never calls the parser, so there are two implementations of "is this a volume name" in the
   crate; and Required Action 3 — the 7z `.001` routing question (R0080-0093) is untouched, with the
   parser's own scope note confirming ZIP `.z01` and 7z `.001` remain unsupported end to end.
+- **Updated 2026-10-09 (ticgit `b997ddd4`) — Required Actions 3 and 4 both landed, and the status
+  above had not noticed.** *RA4:* `src/inspection.rs` imports and calls
+  `format::multipart::parse_volume_set_for`; `detect_multipart` is now a pure adapter over
+  `volume_set_report` ("Adapt the typed report to the legacy tuple"), and `multipart_layout` builds
+  on `detect_multipart`. The three ad-hoc predicates the box note below named — `is_zip_split_ext`,
+  `zip_part_boundary`, `parse_rar_part_suffix` — exist nowhere in `src/` any more. One parser, two
+  call sites (`src/inspection.rs` and `src/ffi/sevenz_wrapper.rs`). *RA3:* answered, but **by
+  observation rather than by decision**, which is why nobody recorded it. The 2026-09-05 flip of
+  7z's `multipart_read` to `Support::Full` rode in on the commit that added
+  `docs/CAPABILITY_MATRIX.md`; because `inspection.rs`'s gate tests `supports_multipart()`, which is
+  derived from that field, the flip also admitted 7z to the parser. That commit touched neither
+  `inspection.rs` nor any inspection test, so the routing branch went live unchosen and untested.
+  It is now tested: a complete set reports `Complete` with volumes numbered in order, a set with a
+  hole reports `Incomplete` carrying `MissingVolumes { first: 3, last: 3, expected_first:
+  "test_split.7z.003" }`, and the unsplit archive reports `Unvolumed` — four tests in
+  `tests/sevenz_multivolume_test.rs`, including one pinning the predicate coupling itself.
+  **Still open:** RA2's API question (surface incompleteness on `MultipartLayout` itself) is
+  unanswered — `multipart_layout` reports `Multi` for a holed set and carries no gap data, by
+  design, so a caller must ask `volume_set_report`. And RA5's non-7z test list is unverified here.
 
 ### Problem
 
@@ -1727,9 +1746,12 @@ machine and its use is deferred by owner ruling 2026-09-03.
 complete multipart set. There is no sequence-continuity validation — a set missing `.z02`
 (present: `.zip`, `.z01`, `.z03`) still reports as multipart with no incomplete-set signal.
 `MultipartLayout::Multi { parts: Vec<PathBuf> }` (R0075-0083) carries no numbering or gap data,
-so callers cannot detect the gap either. Additionally (R0080-0093), the numeric `.001` branch is
+so callers cannot detect the gap either. ~~Additionally (R0080-0093), the numeric `.001` branch is
 unreachable for SevenZip-detected content because `SevenZip.supports_multipart()` is `false` —
-the branch today only serves zip/rar-magic `.001` splits, and no test exercises it.
+the branch today only serves zip/rar-magic `.001` splits, and no test exercises it.~~
+**Superseded 2026-10-09:** `SevenZip.supports_multipart()` has been `true` since the 2026-09-05
+`multipart_read` flip, so the numeric branch is reachable for 7z, serves it correctly, and is now
+tested. See the dated Status update above.
 
 ### Impact
 
@@ -1748,10 +1770,11 @@ Review 0080 anchored-parser fixes, but the parser remains string-heuristic).
 
 ### Verification
 
-- [ ] Typed parser is the single source of truth (no residual ad-hoc `.part`/digit scanning)
-  <!-- Deliberately unticked 2026-08-21: load-bearing, and the criterion is the part that did not land. Verified by reading src/inspection.rs::detect_multipart, which still builds its own lowercased-name predicates and walks the sibling directory itself, and by grepping the whole of src/ for `parse_volume_set`, `continuity_defects` and `VolumeSet`: outside src/format/multipart.rs and its tests child, the only hits are the unrelated `VolumeSetSize` local in the vendored UnRAR C++ sources. Two parsers now exist where the criterion asks for one. -->
+- [x] Typed parser is the single source of truth (no residual ad-hoc `.part`/digit scanning)
+  <!-- Ticked 2026-10-09 (ticgit b997ddd4). The 2026-08-21 note below was true when written and is no longer: src/inspection.rs now imports parse_volume_name and parse_volume_set_for and calls the latter; detect_multipart opens "Adapt the typed report to the legacy tuple" and delegates to volume_set_report; multipart_layout delegates to detect_multipart. The three predicates that note named -- is_zip_split_ext, zip_part_boundary, parse_rar_part_suffix -- return nothing from a grep over src/. The only two consumers of the parser are src/inspection.rs and src/ffi/sevenz_wrapper.rs, and a grep for residual ad-hoc `.partN` / `.z0` / `.001` scanning over src/ outside src/format/multipart.rs returns only comments, doc examples and test fixtures. One parser, as the criterion asks.
+  Superseded note, kept for the trail: "Deliberately unticked 2026-08-21: load-bearing, and the criterion is the part that did not land. Verified by reading src/inspection.rs::detect_multipart, which still builds its own lowercased-name predicates and walks the sibling directory itself ... Two parsers now exist where the criterion asks for one." -->
 - [ ] Incomplete sets produce a first-class diagnostic before any backend open
-  <!-- Deliberately unticked 2026-08-21: the *diagnostic* exists, the *before any backend open* does not. `continuity_defects` is public and returns a per-volume defect list, and tests/multipart_continuity_test.rs exercises it, but no open, extract or detect path in the crate calls it — so an incomplete set still fails wherever it failed before, and a caller only gets the actionable answer if they know to ask for it themselves. -->
+  <!-- Still unticked 2026-10-09 (ticgit b997ddd4), but its 2026-08-21 reason no longer holds and the criterion is now met for one format rather than none. "No open, extract or detect path in the crate calls it" is false: src/ffi/sevenz_wrapper.rs calls parse_volume_set_for on the regular-file siblings and returns OperationBlocked -- "7z volume set <base> is incomplete (<defects>) ... Supply every volume and retry" -- before reading starts, pinned by an_incomplete_set_is_refused_by_name_not_as_corruption; and src/inspection.rs's volume_set_report surfaces the same defect list on the detect path, pinned by an_incomplete_split_set_names_its_missing_volume_through_the_inspection_path. So for 7z the criterion holds end to end. It stays unticked because the box is written for every multipart format and the ZIP .z01 and RAR paths were not checked by this pass -- Zip's multipart_read is Support::Partial precisely because its detection is name-level only. Whoever checks those two can tick it. -->
 - [x] Existing multipart integration tests remain green through the adapter
   <!-- Ticked 2026-08-21 with its premise corrected: there is no adapter — `detect_multipart` was not migrated — so this box is satisfied trivially rather than meaningfully. The suite is green at 38 suites / 1865 passed / 0 failed / 13 ignored (1833 was the pre-change baseline; the
   figure first recorded here was that baseline rather than the observed run), and the multipart lanes are green because the code under them is unchanged. Recorded rather than quietly ticked, because a green result here is not evidence for the criterion the box was written to test. -->
