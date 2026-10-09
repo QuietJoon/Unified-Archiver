@@ -260,7 +260,8 @@ says so rather than reading as if the work had always been in scope.
 **And one correction, made the same day it was filed.** `05e2de` was registered here as Type 1 and
 is not — it is re-typed to Type 2 and moved. The verdict came from reading the ticket's Problem and
 Expected sections; its Background says the opposite, and `docs/architecture/mvp-scope.md` had
-already said so too. This file's own header names that failure three times over for entry bodies;
+already said so too. (That mvp-scope sentence was itself superseded by DCR-015's 2026-09-05
+amendment; see the re-grounding note on the entry.) This file's own header names that failure three times over for entry bodies;
 it applies to ticket bodies identically, and a same-day correction is cheaper than the alternative
 of an agent claiming a decision-blocked item as ready work.
 
@@ -445,6 +446,15 @@ owner ruling and unsupported by RA 5's measurements. Neither had a decision left
   explicitly rather than bolted on", plus a registered decision record. That is a decision owed, so
   Type 2. `docs/architecture/mvp-scope.md` has said "blocked on gate policy, not on FFI" since
   before this entry existed, and the Type 1 reading contradicted it.
+
+  **Re-grounded 2026-10-09.** The mvp-scope sentence quoted above was superseded on 2026-09-05 by
+  DCR-015's amendment, which names that row and rules "in-place opening is for ZIP, RAR and 7z.
+  libarchive-backed payloads stage a copy, and that is the answer, not a pending item." So the
+  Type 2 typing no longer rests on a pending gate policy — nothing is pending and nobody is waiting
+  on a review. What remains open is only whether to build in-place libarchive opening anyway, which
+  DCR-015 calls "reconsiderable if the cost becomes real for someone". Its Follow-through adds that
+  the ticket "is closed by this decision rather than by implementation; closing it is its filer's
+  call", so the disposition of `05e2de` is the owner's, not a verifier's.
 
 
 ### Decide whether the in-place SFX-shaped-path gate can be lifted (ticgit `b0818b`)
