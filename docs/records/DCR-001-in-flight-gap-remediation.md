@@ -108,3 +108,20 @@ than the change record's open/closed state — and is left as found.
 **Scope.** This settles DCR-001 only. DCR-002 through DCR-015 carry no body `Status:` line at all,
 so their listing under `closed_change_records` is unverifiable from the records rather than
 contradicted by them. That is an evidentiary gap, and not this amendment's subject.
+
+## Amendment (2026-10-09, AD-0075 — the IIR-002 box named a report that is no longer owed)
+
+The Required actions list above carries a ticked box: "Update `implementation-impact-report.md`
+(Closed rows for the addressed items; new IIR-002 if Phase C lands)". Its two halves came apart.
+The first was performed — IIR-001 records this record's closures inline, in its own table. The
+second was not: Phase C landed on 2026-04-14, the condition fired, and no successor report was ever
+filed.
+
+Under AD-0075 no successor report is owed. Opening a change record no longer obliges a numbered
+impact report; design-change effect is recorded in the change record that caused it, and
+`phase-state.yaml`'s `implementation.active_impact_report` names the single standing report rather
+than pointing into a series. So the unfiled report is not a debt, and the box is accurate on the
+half that was performed and void on the half that is no longer required.
+
+The box itself is not edited — bodies in this store are content-immutable — so a reader who meets
+it should take it as discharged by AD-0075 rather than as evidence that a second report exists.
