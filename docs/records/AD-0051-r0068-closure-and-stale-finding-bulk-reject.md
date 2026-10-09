@@ -248,3 +248,27 @@ R0068 **Group D** sequencing, as the surrounding text states — it is not the l
 "Group A" pass, which is separately recorded as AD 0062 (v0.3 API shaping) and closed under
 OI-0069-001 (RESOLVED 2026-04-28). The original text stands unedited per the immutability
 policy, and this record remains **active** as the Review 0068 closure record.
+
+## Amendment (2026-10-09, the "per AD 0014" citation resolves to a superseded record)
+
+The stale-findings discard table above drops R0068-0059 with the reason "`probable()` clamps
+confidence to `[0.5, 0.99]` per AD 0014; floor cited in the function's rustdoc." That citation
+resolves to **MADR-0014**, which `index.yaml` catalogues `superseded`: its amendment of 2026-07-22
+(R0081 I3) opens "Status: Superseded — the clamp no longer exists" and records that the clamp was
+retired along with the entire `f32` confidence score. Nothing in the row says so, and this record's
+2026-08-04 amendment — written after that supersession — names neither MADR-0014 nor the
+retirement.
+
+Neither half of the reason still describes the code. `SfxDetectionResult::confidence` is the
+tri-state `SfxConfidence` enum (`NotSfx` / `Probable` / `Confirmed`); `probable()` fixes the state
+to `SfxConfidence::Probable` and takes a `Vec<String>` evidence list, so there is no float to clamp
+and no floor for the rustdoc to cite — what that rustdoc cites now is the retired MADR-0014 clamp
+itself.
+
+The rejection of R0068-0059 nevertheless stands, and by a stronger argument than the row gave.
+The finding asked whether `probable()` can return a contradictory confirmed result; it cannot,
+because `probable()` has no way to set the `Confirmed` variant. A clamp keeping a float off the
+confirmed value has been replaced by a structural impossibility.
+
+The row stands unedited per the immutability policy, and the discard it records is still the right
+disposition — only its stated reason has expired.
