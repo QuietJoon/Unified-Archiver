@@ -75,14 +75,14 @@ status: active
 - [x] `finish()` finalize and close archive
 - [x] Compression levels: Store, Fastest, Fast, Normal, Maximum, Ultra
 - [x] Format support: ZIP (zip crate), 7z creation (libarchive; note: 7z read uses native SevenZ backend), TAR/TAR.GZ/TAR.BZ2/TAR.XZ (libarchive)
-- [x] Password encryption for ZIP
+- [ ] ~~Password encryption for ZIP~~ — **Corrected 2026-10-09 (MADR-0007 / MADR-0027):** never shipped. MADR-0007 accepted ZIP AES-256 creation encryption and the implementation was never built; MADR-0027 then rejected creation passwords for every format. `CompressionOptions::validate_for_format` returns `ArchiveError::OperationBlocked` for any `password: Some(_)` before reaching a format branch, and `ZipWriter::create` refuses again at the writer. The `zip-crypto` feature carries `zip/aes-crypto` for encrypted-ZIP *reading* only (`Archive::open_encrypted()`); the one `with_aes_encryption` call in the tree is a read-side test fixture. Shipping the capability behind an explicit opt-in is deferred to OI-0081-006 (OPEN).
 - [x] Resolved (OI-025-003, AD 0021): Progress callbacks during creation — per-entry invocation with `total=None` by both ZIP and libarchive backends
 - [x] Drop impl ensures cleanup if finish() not called
 - [x] **Resolved (2026-08-04 re-verification):** RAR creation via external WinRAR CLI — implemented behind the optional `external-rar-create` feature (`src/external/rar.rs`, `RarCreator`, Windows-only argv-guarded wrapper). Two design holes remain tracked as OI-0076-006; the **code path** shipped. The **capability** stays out of MVP scope and is not reachable in a default build — AD-0053 records it as an "external-CLI feature and never a backend of this crate's own", and AD-0058 keeps `external-rar-create` out of `full`.
 - [x] Tests: integration/creation.rs (13 tests)
 
-**Status:** Complete with deferred gaps (split_size, RAR creation). Creation progress resolved (OI-025-003, AD 0021).
-**Deferred:** split_size (DEF-002), RAR creation via WinRAR CLI as an MVP *capability* — its optional, Windows-only code path shipped 2026-08-04, see the Slice 3 item above (mvp-scope). Standalone GZIP/BZIP2/XZ creation is out-of-scope per AD 0018 (these compressors are only supported as TAR compound formats).
+**Status:** Complete with deferred gaps (split_size, RAR creation, creation-time encryption). Creation progress resolved (OI-025-003, AD 0021).
+**Deferred:** split_size (DEF-002), RAR creation via WinRAR CLI as an MVP *capability* — its optional, Windows-only code path shipped 2026-08-04, see the Slice 3 item above (mvp-scope). Standalone GZIP/BZIP2/XZ creation is out-of-scope per AD 0018 (these compressors are only supported as TAR compound formats). Creation-time encryption for every format — rejected at every boundary per MADR-0027, with the opt-in deferred to OI-0081-006; see the Slice 3 item above.
 
 ---
 
