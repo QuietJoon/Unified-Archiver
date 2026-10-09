@@ -23,6 +23,15 @@ per-box evidence comments.
 > tracking, not a decision record, so it now sits beside the active ledger
 > [`open-issues.md`](open-issues.md). Entry bodies are unchanged.
 
+> **Gap recorded 2026-10-09 (ticgit `3cb93b88`).** This batch has one hole. `OI-0026-004` (RAR
+> concurrent-call serialization) has no entry here, and none in [`open-issues.md`](open-issues.md)
+> or [`open-issues-archive.md`](open-issues-archive.md) either, while its neighbours OI-0026-001,
+> -002, -003, -005 and -006 are all present. `DCR-001` records the flip to RESOLVED against the
+> ledger this file was moved out of, so there was an entry before the 2026-04-16 move. Nothing is
+> reconstructed: Review 0026 is not in the cold archive, so the `- **Source:**` line every entry
+> here carries cannot be recovered for it. A citation by that id resolves to
+> `docs/records/AD-0019-unrar-process-wide-mutex.md` and DCR-001 Phase A.2.
+
 ---
 
 ## OI-0022-002: ZipWriter creation drops file metadata

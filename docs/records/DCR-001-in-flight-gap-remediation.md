@@ -125,3 +125,37 @@ half that was performed and void on the half that is no longer required.
 
 The box itself is not edited — bodies in this store are content-immutable — so a reader who meets
 it should take it as discharged by AD-0075 rather than as evidence that a second report exists.
+
+## Amendment (2026-10-09, ticgit `3cb93b88` — the open-issues row's register, and the missing OI-0026-004 entry)
+
+The Impacted artifacts row keyed `docs/project/open-issues.md` names five status flips:
+"OI-026-004 and OI-027-001 → RESOLVED; OI-025-003 → RESOLVED (2026-04-13) for wiring portion;
+OI-025-001/OI-025-002 → RESOLVED (2026-04-14) …". That file has never held any of the five ids,
+and neither has `docs/project/open-issues-archive.md` — both spellings, `OI-026-004` and
+`OI-0026-004`, return nothing from either. The flips happened; the row points at the wrong
+successor file, and one of the five has no entry left anywhere.
+
+**The path is a migration artifact.** The row named `reviews/Open_Issues.md` when it was written,
+and still did at v0.1.1; a later path migration rewrote it to the live register. But
+`reviews/Open_Issues.md`'s resolved entries never went to the live register — they went to
+`docs/project/open-issues-resolved.md`, which says so in its own preamble: "Resolved entries moved
+from `Open_Issues.md` on 2026-04-16 during ledger cleanup." Four of the five are there, condensed
+one line per entry: `OI-0025-001`, `OI-0025-002`, `OI-0025-003` and `OI-0027-001`. Read the row's
+register as `docs/project/open-issues-resolved.md`.
+
+**`OI-0026-004` is the fifth, and it is in none of the three registers.** It is a hole in an
+otherwise contiguous run — the same batch carries `OI-0026-001`, `-002`, `-003`, `-005` and
+`-006` — and it reads as an entry lost at the 2026-04-16 cleanup rather than one never opened: the
+row above flips its status, which presupposes an entry, and the Trigger section counts it among
+"five tracked open issues". Nothing is reconstructed here, and nothing can be: Review 0026 is not
+in the cold archive, so the `- **Source:**` provenance line that every entry in that batch carries
+cannot be written for this one without inventing it.
+
+**The resolution itself is intact, and that is what the id's citations resolve to.** Phase A.2
+above records it, `AD-0019-unrar-process-wide-mutex.md` is its record and is `active` in
+`index.yaml`, `UNRAR_LOCK` is in `src/ffi/wrapper.rs`, and
+`tests/integration/concurrency.rs::test_concurrent_rar_open_and_list` still guards it. Two places
+still cite the id as a tracker — `index.yaml` lists it under both AD-0019 and AD-0031, and AD-0031
+names "OI-0026-004 (RAR)" among the canonical trackers whose existence made cross-document caveat
+deduplication unnecessary. Both are sound as pointers to this record and to AD-0019, and AD-0031's
+ruling does not turn on there being a register row; neither is edited.
