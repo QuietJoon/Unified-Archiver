@@ -14,7 +14,7 @@ status: active
 ## Product Goal
 - Goal: Unified, format-agnostic Rust library for archive operations (inspection, extraction, creation, modification, SFX detection) across ZIP, 7z, RAR, RAR5, TAR family (`.tar`, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.tar.lz4`, `.tar.lzma`), standalone GZIP/BZIP2/XZ/ZST/LZ4/LZMA (read-only, MADR-0019), and ISO — inspired by 7zip-JBinding's design philosophy. Standalone compressed-file *creation* is out of scope per AD 0018; the TAR.ZST/TAR.LZ4/TAR.LZMA variants are read *and* write as of 0.3.1, which wired the libarchive `zstd` / `lz4` / `lzma` write filters and their compression levels.
 - Local run target: `cargo test` (full test suite across unit, contract, and integration suites)
-- Definition of "working": All five user stories implemented with tracked gaps (`open_at_offset` ships tempfile-backed per AD 0040 with a 16 GiB payload ceiling; native streaming buffers entries). Creation progress is now wired per-entry (OI-025-003 resolved). Library compiles on macOS (primary), with Windows/Linux as secondary targets. Bounded memory streaming (target: <100MB for 10GB+ archives) applies only to libarchive-backed extraction paths; native backends (ZIP, SevenZ, UnRAR) buffer entries in memory.
+- Definition of "working": All five user stories implemented with tracked gaps (`open_at_offset` opens ZIP, RAR and 7z payloads in place per DCR-015, and ships tempfile-backed with a 16 GiB payload ceiling per AD 0040 for libarchive-backed payloads; native streaming buffers entries). Creation progress is now wired per-entry (OI-025-003 resolved). Library compiles on macOS (primary), with Windows/Linux as secondary targets. Bounded memory streaming (target: <100MB for 10GB+ archives) applies only to libarchive-backed extraction paths; native backends (ZIP, SevenZ, UnRAR) buffer entries in memory.
 
 ## Actors and Roles
 - Actor: Rust developer
@@ -58,11 +58,11 @@ status: active
 - ISO format creation (read-only via libarchive)
 - True streaming extraction (native backends — ZIP, SevenZ, UnRAR — buffer full entries before constructing StreamingExtractor; true streaming limited to libarchive-backed formats)
 - Split archive creation (`split_size` field exists but is unused — IG-005-08)
-- In-place `open_at_offset` (without tempfile staging) — the shipped `Archive::open_at_offset()` copies the payload tail to a tempfile (capped at 16 GiB per AD 0040) before backend dispatch; a backend-native offset-aware opening path is still a future item (IG-005-01).
+- In-place `open_at_offset` *for the staging backends* — ~~the shipped `Archive::open_at_offset()` copies the payload tail to a tempfile (capped at 16 GiB per AD 0040) before backend dispatch; a backend-native offset-aware opening path is still a future item (IG-005-01).~~ **Superseded 2026-09-01 (DCR-015):** ZIP, RAR and 7z payloads open where they lie, with no copy and no AD 0040 ceiling. The tempfile path and its ceiling now reach only libarchive-backed payloads, which stage by decision per DCR-015's 2026-09-05 amendment rather than for want of an implementation.
 - ~~SecStr migration for all password fields~~ — **Resolved 2026-04-17** (OI-0057-003): `ExtractionOptions.password` and `CompressionOptions.password` are `Option<SecStr>` with zeroize-on-drop.
-- Backend trait abstraction (manual dispatch is explicit and performant — IG-014-001)
+- *Write/modify* backend trait abstraction ~~(manual dispatch is explicit and performant — IG-014-001)~~ — **Narrowed 2026-10-09:** the read half landed in v0.2.0. `src/backend.rs` defines the crate-internal `ReadBackend` trait with four implementations (R0070-0001 / R0070-0002); `WriteBackend` and `ModifyBackend` traits remain deferred per AD 0053. (`src/creation.rs`'s `WriteBackend` is a local enum, not that trait.) The IG-014-001 rationale — manual dispatch being explicit and performant — is superseded for the read path and still stands for the write/modify path.
 - Interactive password prompts (password must be provided before extraction)
-- Windows/Linux production-grade support (macOS is primary target; wchar_t layout issue on Linux — IG-020-003)
+- Windows/Linux production-grade support (macOS is primary target) — ~~wchar_t layout issue on Linux — IG-020-003~~ **Superseded 2026-07-17 (R0080-0001):** IG-020-003 was reopened and fixed with the `RarWchar` alias in `src/ffi/unrar.rs`, and is catalogued `superseded` in `docs/records/index.yaml`. The standing reason is the one `docs/architecture/mvp-scope.md` gives for the same row: no verification record exists under `docs/verification/` for a Linux host, per AD-0070. The non-goal stands; only its stated reason changed.
 
 ## Persistent State
 | Entity / State | Why it must persist | Source of truth |
@@ -113,7 +113,7 @@ status: active
 
 - Item: SFX detection with malicious executables
 - Why critical: Security scanning is a primary use case for SFX detection.
-- Required negative path behavior: Detection scans only first 1MB. No execution of the SFX stub. `open_at_offset()` ships as a tempfile-backed implementation (AD 0040) with a 16 GiB payload ceiling — an invalid archive at the detected offset surfaces as a format/corruption error from the chosen backend.
+- Required negative path behavior: Detection scans only first 1MB. No execution of the SFX stub. `open_at_offset()` opens ZIP, RAR and 7z payloads in place (DCR-015) and stages libarchive-backed payloads through a tempfile with a 16 GiB payload ceiling (AD 0040) — on either route an invalid archive at the detected offset surfaces as a format/corruption error from the chosen backend.
 
 ## Estimation Preference
 - Default: dependency-ordered slices with risk notes

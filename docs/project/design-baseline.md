@@ -27,7 +27,8 @@ status: active
 - SFX detection (PE, ELF, Mach-O, ScriptInterpreter per AD 0016) with 3-stage pipeline
 
 ### Out-of-Scope
-- ISO creation, true in-place `open_at_offset` (the shipped API is tempfile-backed per AD 0040), split creation, true streaming, backend trait abstraction, interactive prompts, Windows/Linux production support. (SecStr migration completed 2026-04-17 per OI-0057-003; `open_at_offset` itself closed 2026-04-18 per DEF-001.)
+- ISO creation, true in-place `open_at_offset` *for the staging backends*, split creation, true streaming, *write/modify* backend trait abstraction, interactive prompts, Windows/Linux production support. (SecStr migration completed 2026-04-17 per OI-0057-003; `open_at_offset` itself closed 2026-04-18 per DEF-001.)
+  - **Narrowed 2026-10-09.** Two of these exclusions had partly shipped and the line above still read them as flat. *In-place `open_at_offset`:* ZIP landed 2026-08-21 (ticket `1ddc37ec`), RAR and 7z landed 2026-09-01 (ticket `5858e17b`) — a payload behind an SFX stub is opened where it lies, with no tempfile copy and no AD 0040 ceiling. libarchive-backed payloads still stage, and DCR-015's 2026-09-05 amendment rules that the answer rather than a pending item. *Backend trait abstraction:* `src/backend.rs` ships the crate-internal `ReadBackend` trait with four implementations (v0.2.0, R0070-0001 / R0070-0002); `WriteBackend` and `ModifyBackend` traits remain deferred per AD 0053, and `src/creation.rs`'s `WriteBackend` is a local enum, not that trait. Both exclusions survive in the narrowed form; neither survives as first written.
 
 ## Mandatory Scenarios
 
@@ -106,7 +107,7 @@ status: active
 - **STUB entries expected:** 0 (implementation complete for in-scope scenarios; SCN-CRE-04 and SCN-SFX-08 are deferred)
 - **DEFERRED entries allowed:** 8 (see `docs/project/stub-manifest.md`)
 - **Why DEFERRED exists:** These features are explicitly out of MVP scope. Item-by-item status:
-  - `open_at_offset` -- RESOLVED 2026-04-18 (DEF-001): `Archive::open_at_offset()` ships a tempfile-backed implementation (16 GiB payload ceiling per AD 0040). A backend-native in-place offset-aware opening path that avoids the tempfile copy is still a future item.
+  - `open_at_offset` -- RESOLVED 2026-04-18 (DEF-001): `Archive::open_at_offset()` ships a tempfile-backed implementation (16 GiB payload ceiling per AD 0040). ~~A backend-native in-place offset-aware opening path that avoids the tempfile copy is still a future item.~~ — **Superseded 2026-09-01 (DCR-015):** that path shipped for ZIP (2026-08-21), RAR and 7z (2026-09-01), which open in place with no copy and no AD 0040 ceiling. Only libarchive-backed payloads still stage, and per DCR-015's 2026-09-05 amendment that is the decision, not a future item.
   - `split_size` -- split archive creation not yet implemented; field exists but no writer honors it.
   - SecStr migration -- RESOLVED 2026-04-17 (OI-0057-003): password fields are `Option<SecStr>` across `ExtractionOptions`, `CompressionOptions`, and the UnRAR/WinRAR wrappers.
   - True streaming -- non-libarchive backends buffer then wrap in Cursor.
