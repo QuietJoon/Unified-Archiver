@@ -422,6 +422,12 @@ records:
     status: active
     file: AD-0074-zip-central-extended-timestamp-not-pursued.md
     mentions: [AD-0072]
+  - id: AD-0075
+    type: AD
+    title: "AD 0075: design-change effect is recorded in the change records themselves, not in a numbered impact-report series"
+    status: active
+    file: AD-0075-change-records-carry-their-own-impact.md
+    mentions: [AD-0069, DCR-001, DCR-011, DCR-012, DCR-013, DCR-014, DCR-015]
   - id: DCR-001
     type: DCR
     title: "Design Change Record"
