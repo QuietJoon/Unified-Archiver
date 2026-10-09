@@ -130,4 +130,13 @@ status: active
 
 ## Linked Design Change Records
 
-None (initial baseline).
+~~None (initial baseline).~~ — **Corrected 2026-10-09.** This is no longer the initial baseline, and
+the section was never re-linked after the records store moved to `docs/records/`.
+`docs/project/phase-state.yaml`'s `design.closed_change_records` lists fifteen closed records
+(DCR-001 through DCR-015) and is the catalogue; this list is the subset that reaches *this
+document's own text*:
+
+- **DCR-015** (landed 2026-09-01, amended 2026-09-05) — in-place offset opens for ZIP, RAR and 7z,
+  with libarchive-backed payloads staging by decision. It is why the in-place `open_at_offset`
+  exclusion in `### Out-of-Scope` is narrowed rather than flat, and why the DEFERRED item note no
+  longer calls that path a future item.
