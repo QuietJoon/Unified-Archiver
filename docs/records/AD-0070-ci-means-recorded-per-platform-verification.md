@@ -150,3 +150,27 @@ That change strengthens rather than weakens this record's argument: two of the f
 isolation lanes found real defects on their first run — `rar-support` a coverage loss
 predating the split, `sevenzip` an undocumented cross-feature dependency — neither of
 which either extreme lane could reach.
+
+
+## Amendment (2026-10-09, MADR-0029's rejection was already reversed when this was written)
+
+The "What this supersedes" section above says, of the two records this one amends: "**Their
+substantive decisions are untouched** — MADR-0029's rejection of the scratch-path portability
+sweep and AD-0046's rejection of the Windows support-messaging downgrade both stand on their own
+reasoning." Half of that is wrong, and was wrong on the day it was written.
+
+MADR-0029's rejection does not stand. The amendment this record names as its source for
+"committed Windows CI" — MADR-0029's owner-reversal amendment of 2026-07-20 — opens "**The REJECT
+above is reversed.**", six weeks before this record was dated, and by the time this record was
+written `index.yaml` already catalogued MADR-0029 `status: superseded`. The successor policy that
+reversal names is AD-0036 (Option 3) and AD-0041.
+
+What this record is entitled to say about MADR-0029 is narrower: it changes the verification
+mechanism, and the only words of MADR-0029 it corrects are "committed Windows CI", inside the
+premise of the reversal. It does not reinstate the REJECT, it does not reopen the scratch-path
+question, and it leaves MADR-0029's lifecycle as it found it.
+
+The AD-0046 half of the sentence is accurate and stands: AD-0046 is `status: active`, and its
+rejection of the Windows support-messaging downgrade rests on reasoning this record does not
+touch. The same mistaken claim was written into MADR-0029's 2026-09-03 amendment in the same
+commit; it is corrected there by an amendment dated 2026-10-09.

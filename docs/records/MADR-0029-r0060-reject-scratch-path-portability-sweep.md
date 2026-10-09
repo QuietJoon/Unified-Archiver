@@ -184,3 +184,27 @@ exist and conclude the premise had failed.
 See AD-0070 for the definition of what counts as verified, and for why three of
 the four items previously blocked on "no CI" were never blocked on a service at
 all.
+
+## Amendment (2026-10-09, the decision left untouched is the reversal, not the REJECT)
+
+The 2026-09-03 amendment above says "**This changes nothing about the
+decision.** The rejection of the scratch-path portability sweep stands on its
+own reasoning". It names the wrong decision. The REJECT recorded in "Decision
+Outcome" above was reversed by the owner-reversal amendment of 2026-07-20 —
+"**The REJECT above is reversed.**" — six weeks before AD-0070 was written,
+and by the time AD-0070 was written `docs/records/index.yaml` already
+catalogued this record `status: superseded`. What the 2026-09-03 amendment
+leaves untouched is the reversal, and the first-class Win / macOS / Linux
+platform matrix the reversal rests on. The rejection was already gone.
+
+Nothing else in that amendment changes. Its scope is the phrase "committed
+Windows CI" in the reversal's premise, corrected because "a reader checking
+whether this record's premise holds would go looking for a CI configuration
+that does not exist and conclude the premise had failed". Substituting
+AD-0070's owner-run per-platform verification for the hosted job leaves that
+premise intact, which is what the amendment set out to say.
+
+The operative scratch-path policy is where the 2026-07-20 amendment left it:
+AD 0036 (Option 3) and AD 0041. Nothing here reopens, re-rejects or re-decides
+the portability sweep. AD-0070 makes the same mistaken claim in its "What this
+supersedes" section and is corrected there by an amendment dated 2026-10-09.
