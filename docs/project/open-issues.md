@@ -427,6 +427,38 @@ once the typed enum stabilises.
   issue as the OI-0058-001 footprint plan; resolved alongside the
   facade-crate work, not as a separate task.
 
+### Update (2026-10-09, ticgit `d8f6b11a`) — both forward-looking clauses, read against the tree
+
+Flagged for pending/deferred language in the body. Neither clause is work this entry waits on.
+
+- **"resolved alongside the facade-crate work, not as a separate task" (R0070-0092).** The
+  visibility half did not wait for the facade crates — it landed as A.1. `src/lib.rs` declares
+  `pub(crate) mod creation` / `extraction` / `inspection` / `modification` under the comment
+  "Operation modules. AD 0062 A.1: visibility tightened to `pub(crate)` — the curated facade
+  re-exports below are the only public entry points", and `ffi` is `#[doc(hidden)] pub mod ffi`,
+  kept `pub` only so the three integration tests named in that comment can reach backend types.
+  R0070-0080's doc half matches the tree too: `docs/API_REFERENCE.md` lists the backend wrapper
+  types as "`pub` only because their parent module is `pub mod`, not because they are part of the
+  supported API" and states "The `ffi` module is `#[doc(hidden)]`". OI-0058-001 RA 6 (facade
+  crates) stays parked by the 2026-09-02 owner ruling; nothing in this entry depends on it.
+- **Option γ.** AD 0062 records it as "intentionally **not in scope for v0.3**", so it is a
+  cross-reference, not a Required Action here, and no box depends on it. It is also not writable
+  as spelled: `src/modification.rs` declares `pub(crate) enum EntrySource` and the tree carries no
+  `From` impls for it, so the polymorphic signature would first have to promote the enum to `pub`
+  — which AD 0062 gates on observing the variant set in real use.
+
+Two shape notes, so a later pass does not re-derive them as gaps. A.2's named
+`extract_to_stream_unbounded` does not exist: DCR-006's 2026-07-22 amendment deleted it and its
+`_with_options` twin in favour of a required `bound: StreamBound` argument
+(`enum StreamBound { DeclaredSize, Cap(u64), Unbounded }`, `src/streaming.rs`), which binds harder
+than the plan did — there is no default to fall through. And the four implementation commits above
+are unreachable: `2c7f349` (2026-08-20) reconstructed the repository after the object-store loss,
+after the 2026-08-12 tick, so the second box is no longer re-derivable from `git log`. The
+sub-fixes themselves are in the tree — the R0069-0052 create-side gate in `src/creation.rs` over
+`src/write_namespace.rs`, `assert_verify_crc32_supported` in `src/extraction.rs`, the 33 KiB ISO
+magic window in `src/format.rs`, and the tar-stream confirmation in
+`src/ffi/libarchive_wrapper/reader.rs`.
+
 ### Verification
 
 - [x] Group A plan recorded in an ADR (per-finding outcomes documented).
@@ -592,10 +624,25 @@ the public surface stays unchanged. Existing RAR unit and
 normalisation-divergent fixture has been observed yet but the
 recompute-mismatch class is now structurally impossible.
 
+### Update (2026-10-09) — the "no divergent fixture yet" caveat is retired: UnRAR never names the file
+
+That closing clause reads as deferred work, a fixture still owed. It is not, and the reason is
+stronger than the clause states. On this path UnRAR is never asked to derive an output name at all:
+`unrar_extract_atomic` creates a `NamedTempFile` sibling of `safe_path`, encodes *that* path as
+`UnrarDestName`, and passes it as `RARProcessFile`'s `DestName` with a null `DestPath`; on success
+the crate itself installs the staged file onto `safe_path` via `rename_with_overwrite` /
+`persist_noclobber`. The only string the SDK's normalisation can reach is the entry name it reports
+through `list_files()`, and that single string is what `extract_file_core` pins with its drift guard
+(`entry.path != validated_path`), sanitises into `safe_path`, writes to, and returns. A
+normalisation-divergent fixture has nothing left to diverge from, so none is owed and nothing in
+this entry waits on one.
+
 ### Verification
 
 - [x] No silent `NotFound` path on the secondary read.
+  <!-- Ticked 2026-10-09 (ticgit d8f6b11a): this box carried no evidence comment, so the 2026-08-21 rule is satisfied here rather than at the 2026-04-28 resolution. Read `extract_file_core` in src/ffi/wrapper.rs: it computes `let safe_path = sanitize_entry_path(&validated_path, &abs_dest)?` once, passes that same `safe_path` to `unrar_extract_atomic`, and returns it as the first element of its `(PathBuf, Option<u64>)`. `extract_to_memory_with_limit_op` binds it as `extracted_path` and the next statement is `std::fs::File::open(&extracted_path)` mapped to `ArchiveError::io("open_extracted", extracted_path.clone(), e)`. The secondary read opens the identical binding the write targeted, and a failure is a named io error, not a NotFound on a re-derived sibling. -->
 - [x] All existing RAR memory-extract tests still pass.
+  <!-- Ticked 2026-10-09 (ticgit d8f6b11a): re-run, not inherited from the 2026-04-28 closure. `TMPDIR=/Volumes/Temp/claude/7zip cargo test --lib --test unrar_crc32_test --test rar_multivolume_test --test rar_sfx_multivolume_test --test rar_header_fidelity_test -- --test-threads=2` — lib 1000 passed, rar_header_fidelity_test 4, rar_multivolume_test 19, rar_sfx_multivolume_test 16, unrar_crc32_test 4; 0 failed in every lane, CARGO_EXIT=0. The three integration suites are the ones that actually drive `extract_to_memory` over RAR fixtures (rar_multivolume_test on a split entry and on `tail_marker.txt`, rar_sfx_multivolume_test on its SFX chain, rar_header_fidelity_test on the header-fidelity entries), and the lib lane runs `ffi::wrapper::tests::the_identity_refusal_names_the_operation_that_asked`, which exercises the memory path's refusal on a swapped archive. -->
 
 ### Related
 
@@ -608,7 +655,19 @@ recompute-mismatch class is now structurally impossible.
 - **Source:** R0075-0007, R0075-0023, R0075-0055, R0075-0082 (Review 0075)
 - **Date:** 2026-04-29
 - **Decision:** ACCEPT (explicit user route into Open_Issues during Phase 2 D-D — "preserve raw_path, keep as open issue")
-- **Status:** RESOLVED 2026-04-29 (Option A landed for libarchive + UnRAR PathBuf migration; add_file_from_path rejects non-UTF-8 loudly; detect_multipart rustdoc-noted)
+- **Status:** PARTIALLY RESOLVED — recorded on the day as "RESOLVED 2026-04-29 (Option A landed
+  for libarchive + UnRAR PathBuf migration; add_file_from_path rejects non-UTF-8 loudly;
+  detect_multipart rustdoc-noted)", kept verbatim here because it is accurate for the Unix half.
+  **Narrowed 2026-10-09 (ticgit `d8f6b11a`):** the `detect_multipart` deferral this entry recorded
+  is discharged — R0075-0083 landed 2026-04-30 and the stem-coalescing case closed 2026-09-03 in
+  `bf430c2` — but the Windows halves of two Required Actions never landed.
+  `src/ffi/common.rs::path_to_cstring` still takes the `to_string_lossy` arm under
+  `cfg(not(unix))`; `src/ffi/libarchive.rs` binds only `archive_read_open_filename` and
+  `archive_write_open_filename`, so Required Action 2's `archive_entry_copy_pathname_w` bullet is
+  unimplemented; and no `#[cfg(windows)]` non-UTF-8 path test exists (Required Action 3). Not
+  scheduled — there is no Windows host (AD-0070) and the call is the owner's. The live owner of
+  that `cfg(not(unix))` arm is OI-0076-001, which names it under "**Still open:**", not
+  OI-0065-001 as the last verification box below says.
 - **Resolution:** AD 0064 + commits 8a0bd4f, c4b6c28, 8782033, 48c702b in deferred-OI-closure plan Phase 1
 
 ### Problem
@@ -687,9 +746,41 @@ the archive-level metadata does not.
       case where two byte-divergent stems coalesce into the same
       lossy form is deferred to v0.4 alongside R0075-0083 (typed
       MultipartLayout return shape).
-- [x] Platform-specific tests cover the non-UTF-8 round-trip
+      <!-- Update 2026-10-09 (ticgit d8f6b11a): this deferral is discharged; both halves of it
+      landed, so it no longer counts as pending work in this entry's body. R0075-0083 is recorded
+      RESOLVED 2026-04-30 in OI-0075-004 — `Archive::multipart_layout()` returns the typed
+      `MultipartLayout::{Single { path }, Multi { parts }}`. The stem-coalescing case closed
+      2026-09-03 in commit bf430c2 (R0076-0092, OI-0076-001 RA6): set membership now keys on
+      `format::multipart::base_key`, the ASCII-lowercased raw `OsStr` base, so two byte-different
+      non-UTF-8 names that render to the same U+FFFD form are no longer merged into one set.
+      `src/inspection.rs::volume_set_report` carries the replacement note where the deferral used
+      to sit: "That coalescing edge case — previously deferred here to OI-0075-004 / R0075-0083 —
+      is closed." What stays lossy there is `parse_volume_name`'s `&str` API and the
+      human-readable `base`, which AD 0064 Option A permits. -->
+- [ ] Platform-specific tests cover the non-UTF-8 round-trip
       (tests/integration/non_utf8_paths.rs, Unix-only). Windows
       wide-char path support deferred to OI-0065-001 follow-up.
+      <!-- Unticked 2026-10-09 (ticgit d8f6b11a): a half-satisfied criterion that was ticked with
+      its missing half named in its own text, which is the shape this register's 2026-08-21 rule
+      says must be left unticked instead. Required Action 3 asks for `#[cfg(unix)]` *and*
+      `#[cfg(windows)]` tests. `tests/integration/non_utf8_paths.rs` is `#![cfg(unix)]` at file
+      level and its own header says "Unix-only: Windows path-name testing is deferred to the
+      OI-0065-001 follow-up"; the only files under `tests/` carrying a `cfg(windows)` arm are
+      `windows_rename_test.rs` and `common/mod.rs`, neither about path encoding. The Windows test
+      cannot be written yet because the code it would exercise does not exist:
+      `src/ffi/common.rs::path_to_cstring` still takes the `to_string_lossy` arm under
+      `cfg(not(unix))`, and `src/ffi/libarchive.rs` binds only `archive_read_open_filename` and
+      `archive_write_open_filename` — no wide entry point and no `archive_entry_copy_pathname_w`,
+      so Required Action 2's libarchive bullet is unimplemented too and both
+      `archive_entry_set_pathname` call sites in `libarchive_wrapper/writer.rs` are narrow. Not
+      scheduled: no Windows host (AD-0070), owner's call. Forward-link correction — the live owner
+      of that `cfg(not(unix))` arm is OI-0076-001, whose Status reads "**Still open:** … 
+      `path_to_cstring`'s `cfg(not(unix))` arm", not OI-0065-001, whose Required Actions and boxes
+      are libarchive discovery/linking, the README and a recorded Windows release-gate run. The
+      UnRAR destination half did move meanwhile: OI-0076-001 RA4 (commit 607c949) gave
+      `UnrarDestName` in `src/ffi/wrapper.rs` a `cfg(windows)` UTF-16 arm driving
+      `RARProcessFileW`, but `UnrarArchive::open_with_mode_and_password` still opens through the
+      narrow `path_to_cstring_checked`. -->
 
 ### Related
 
@@ -845,6 +936,46 @@ violates the AD 0065 contract for the bypass path.
 - [x] Memory profile of the typical extract-then-list flow shows a
       single `Vec<ArchiveEntry>` instead of two.
   <!-- Ticked 2026-08-12: reopen verified all four against the tree. Two wording defects noted and left for the OKF pass: the Status says "all five backend impls" where DCR-009 leaves four, and it cites `list_files_for_limits_with_mmap_cap`, which OI-0080-003 renamed to `list_files_for_limits_budgeted`. -->
+  <!-- Verified 2026-10-09 (ticgit d8f6b11a): all four boxes re-read against the tree and all four still hold — `ReadBackend::list_files_budgeted` returns `Arc<Vec<ArchiveEntry>>` in `src/backend.rs`; `ArchiveState::entry_cache` is `OnceCell<Arc<Vec<ArchiveEntry>>>` and `list_files_shared_budgeted` hands out `Arc::clone` of the cell the backend filled; `tests/integration/backend_caching_baseline.rs` passes (`--all-features`, 2 passed, 0 failed). The deferral the comment above records is discharged in the Update below, not re-deferred. -->
+
+### Update (2026-10-09) — the two deferred wording defects, corrected; and the Sequencing section is moot, not pending
+
+The 2026-08-12 comment ticked all four boxes and left two wording defects "for the OKF pass". Both
+are still in the Status line above, and no OKF pass will collect them: `docs/backlog.md`'s "OKF v0.2
+documentation migration continuation" entry was re-typed to Type 3 on 2026-09-04 when ownership of
+that migration moved outside this repository, and its scope is legacy `DD-`/`IG-` record frontmatter,
+not this register's prose. The corrections are therefore made here. The Status line itself is left
+intact — it is dated 2026-07-06 and was accurate then, and falsifying a dated finding is worse than
+appending to it.
+
+**"all five backends" is four.** DCR-009 deleted the `piz` backend on 2026-07-23, after the Status
+was written. `src/backend.rs` carries four `impl ReadBackend` blocks today, and the cells behind them
+are `ZipArchive::listing` (`src/ffi/zip_wrapper.rs`), `SevenZArchive::listing`
+(`src/ffi/sevenz_wrapper.rs`), `UnrarArchive::listing` (`src/ffi/wrapper.rs`) and
+`LibarchiveArchive::cached_listing` (`src/ffi/libarchive_wrapper.rs`), each
+`OnceCell<Arc<Vec<ArchiveEntry>>>`. `docs/records/AD-0004-entry-metadata-caching.md` states the same
+count and names AD 0065 and this entry as the two documents that still said five.
+
+**`list_files_for_limits_with_mmap_cap` no longer exists.** The name has zero occurrences in `src/`,
+`tests/` and `examples/`. The comment above calls it a rename by OI-0080-003; DCR-009's own record is
+the more exact account — it lists the name under the mmap-cap plumbing it removed — and what stands
+in its place is OI-0080-003's `ArchiveState::list_files_for_limits_budgeted` (`src/archive.rs`). Two
+further names in the Status line drifted with the facade split, recorded here so the next reader does
+not re-derive them: the cell and the shared-listing helper live on `ArchiveState`, not on `Archive`,
+and the helper is `list_files_shared_budgeted`, not `list_files_shared`. What the Status asserts in
+substance is unchanged — the preflight returns the shared `Arc`, and the public
+`list_files_for_limits()` still returns an owned `Vec` through one clone (`src/inspection.rs`).
+
+**The Sequencing section below is moot, not deferred work.** It recommends executing this alongside
+AD 0053 D2's typed-handle migration so the listing-cache plumbing is touched once. The plumbing
+landed on 2026-07-06 without waiting, and the reason the recommendation existed is gone: `ReadArchive`
+in `src/archive/mode_split.rs` is a newtype over the same `ArchiveState`, so the typed handles and the
+legacy `Archive` facade already share one `entry_cache` and there is no second plumbing to redesign.
+Its parenthetical has drifted too — `v2-api` is no longer merely a feature gate, it is listed in both
+`default` and `full` in `Cargo.toml` (AD 0058 Stage 1). Nothing is owed by that section.
+
+With both corrections made and the Sequencing recommendation disposed of, this entry records no
+pending work.
 
 ### Sequencing
 
@@ -1090,6 +1221,10 @@ Each is a real boundary defect:
   accessor prerequisite and then the field demotion landed 2026-09-10 under ticgit `c1296744`.
   All eight structs in scope carry non-`pub` fields, proved from outside the crate by
   `scripts/encapsulation-probe.sh`. See the two 2026-09-10 updates below.
+  **Amended 2026-10-09 (ticgit `d8f6b11a`):** the API work above is resolved and both verification
+  boxes now tick, but this entry is **not discharged** — the `write-diataxis-manual` sync it created
+  remains open, and the live register it names as that work's owner no longer holds it. See
+  the 2026-10-09 update below.
 
 ### Problem
 
@@ -1127,9 +1262,11 @@ struct-literal initialiser in the wild.
 - [x] `ExtractionLimits::builder` is the documented primary API (R0081 I1) — public fields removed outright (pre-1.0), not `#[deprecated]`
 - [x] `ArchiveEntry::new` / `directory` carry `#[deprecated]`
   <!-- Ticked 2026-09-01, verified by reading `src/entry.rs` rather than inferred from a closing report: `ArchiveEntry::new`, `ArchiveEntry::directory` and `ArchiveEntry::symlink` all carry `#[deprecated(since = "0.5.0", …)]`, each note naming its builder replacement (`file(..).build()`, `dir_at(..).build()`, `symlink_at(..).build()`) and the 0.6.0 removal. The 2026-08-21 note above ("still unticked, item 2 untouched") was true when written and is superseded. The rest of item 2 — demoting `ArchiveEntry`'s public fields to `pub(crate)` — is NOT done; what landed instead is `#[non_exhaustive]` on the struct, which closes external construction and exhaustive matching while leaving the fields `pub` and assignable. That is a different guarantee (field-addition freedom, not invariant enforcement) and is recorded as such in the 2026-09-01 Progress section below. OI-0001-005 (ticgit deff990a) still owns the entry-kind invariant half. -->
-- [ ] `CompressionOptions` deprecation pathway documented
+- [x] `CompressionOptions` deprecation pathway documented
+  <!-- Ticked 2026-10-09 (ticgit d8f6b11a), from `src/options.rs` rather than from a closing report: the type carries an `# Encapsulation timeline (OI-0076-005)` doc block whose last stage reads "**0.6.0** — [`Self::new`] is removed; construct through [`Self::for_writable`], [`Self::try_new`], or a typed builder", and `CompressionOptions::new` carries its own `# Deprecation timeline (OI-0076-005)` block — 0.4.x un-attributed, 0.5.0 attributed, 0.6.0 removed — plus `#[deprecated(since = "0.5.0", note = "… Removed in 0.6.0.")]`. Required Action 3's decision is made and written down, and it is not "deprecate the bag": the flat `CompressionOptions` stays, its loose constructor is scheduled out, and the typed builders are "deliberately left alone" because every method on a builder is a setter and nothing competes for a name there. The comment below was true the day it was written — the attribute landed 2026-08-22 in `01e65bd`, the following day. -->
   <!-- Deliberately unticked 2026-08-21: partly satisfied, and the tick would overstate it. What landed (ticgit 165103b8) is a documented pathway for the *loose libarchive constructor* and for the *7z-style password setter*: `LibarchiveCompressionOptions::new` and `CompressionOptions::password` are both `#[deprecated(since = "0.4.0")]` with notes naming the replacement (`for_writable` / `try_new`) or the condition that lifts the deprecation (OI-0081-006). The flat-bag `CompressionOptions` itself is NOT deprecated and no timeline for it is recorded — `CompressionOptions::new` is the ordinary construction path for ZIP and 7z creation and carries no attribute. Item 3's decision, "the deprecation timeline alongside the format-specific builders", is therefore still unmade. -->
-- [ ] Internal call sites migrated to builders
+- [x] Internal call sites migrated to builders
+  <!-- Ticked 2026-10-09 (ticgit d8f6b11a): the `ArchiveEntry` axis the comment below calls untouched landed 2026-08-22 in `01e65bd` — 187 sites, of which 48 entry constructions moved to `ArchiveEntry::file(path, id).build()`, 132 literal formats to `CompressionOptions::for_writable` and 7 computed ones to `::try_new`. Re-derived from the tree rather than taken from that commit message: `ArchiveEntry::new(` and `ArchiveEntry::directory(` appear nowhere under `src/`, `tests/`, `examples/` or `benches/`, and the one `ArchiveEntry::symlink(` left is the equivalence test `deprecated_symlink_constructor_matches_symlink_at` in `src/entry.rs`. Four loose-constructor call sites remain and all four are the kept-with-a-reason shape this box's own comment below already accepts — `WritableFormat` cannot express `Iso` or `Rar`, so migrating would delete the test's subject: `src/options/writable_format.rs`, `src/options.rs`, `tests/integration/creation.rs` and `tests/integration/compression_builder_split.rs`, each `#[allow(deprecated)]` with the reason written above it. What this tick does NOT claim: in-crate field-by-field construction stays, by the decision recorded in the 2026-09-10 second update — the backend parse paths finish through `pub(crate) build_unchecked()`, and `make_entry` in `src/extraction/tests.rs` is still a struct literal. -->
   <!-- Deliberately unticked 2026-08-21: satisfied for the typed-options work, not for this entry's scope. Three in-crate callers of the deprecated loose libarchive constructor were migrated to `for_writable`, and two are kept on the loose path with recorded reasons rather than by oversight (one because `WritableFormat` cannot express `Rar`, so migrating the test would delete its subject; one to pin the loose path's back-compat behaviour). That is the CompressionOptions axis. The `ArchiveEntry` axis of this box is untouched, so the box stays open with the item it belongs to. -->
 
 ### Progress (2026-07-22, R0081 I1)
@@ -1318,6 +1455,37 @@ encapsulated behind a validating builder (Innovation I1).
 today and the manual-sync debt it created is tracked in `docs/backlog.md` and is a
 `write-diataxis-manual` job, not an API one.
 
+### Update (2026-10-09) — both boxes tick; the residual's pointer does not resolve
+
+The two boxes 2026-08-21 left open are ticked above, each comment naming what was read. Nothing in
+the API half of this entry is owed: `CompressionOptions::new` is `#[deprecated(since = "0.5.0")]`
+with a 0.6.0 removal, the `ArchiveEntry` constructor migration landed 2026-08-22 in `01e65bd`, and
+all eight structs parse out at zero `pub` fields.
+
+What keeps this entry live is the third discharge condition, not a box. The sentence immediately
+above says the manual-sync debt "is tracked in `docs/backlog.md`"; it is not. The entry it names was
+discharged to `docs/backlog-archive.md` on 2026-09-10, and that discharge note reads "**Residual:**
+none owed by this entry. The `manual/` bundle's snippets go stale against the renamed setters and the
+removed field access; that is a `write-diataxis-manual` sync job, recorded on OI-0076-005 and not
+hand-patchable." Each register hands the work to the other. `ti list --all --search OI-0076-005`
+returns no open ticket that owns it — `c1296744`, `479aa5b8` and `deff990a` are all closed, and
+`9af70b15` is open but scoped to `docs/API_REFERENCE.md`, which is a different document and has its
+own filing.
+
+The debt itself is unchanged, re-checked in the bundle today.
+`manual/reference/user/en/options-and-defaults.md` still says "All fields are public and the struct
+is not `#[non_exhaustive]`", now false on both halves;
+`manual/reference/user/en/public-api-surface.md` still says "Nine public types are marked
+`#[non_exhaustive]`"; and seven English pages under `manual/how-to/user/en/` and
+`manual/tutorials/user/en/` still show `ExtractionOptions { … }` struct literals that no longer
+compile outside the crate. The snippet lane's headroom is exactly what the 2026-09-02 update
+measured and no more — `tests/fixtures/manual/unmarked_fragments.txt` holds 32 entries against
+`MAX_UNMARKED_FRAGMENTS = 34` in `tests/manual_snippets.rs` — so the sync has to fix the pages
+rather than widen the allowlist.
+
+This entry becomes archive-eligible the moment that sync has a live owner. It is not API work and it
+is not hand-patchable, so what is owed is the filing decision, not the edit.
+
 ### Related
 
 - R0075-0078 / R0075-0081 (builder + format-specific options shipped)
@@ -1449,11 +1617,46 @@ entry while the loop continues.
    than discarding via `let _ =` (R0076-0044) — return the IO
    error to the caller.
 
+### Update (2026-10-09) — the sweep held through the module split; nothing is outstanding
+
+Re-checked against the tree for ticgit `d8f6b11a`, which flagged this entry for pending/deferred
+language in the body. The flag is a keyword match, not a finding: every such phrase here — the
+Decision line's "mechanical follow-up to AD 0059", the Problem's "the sweep was partial" and "the
+remaining 8 unchecked sites", the Related line's "this OI completes it" — belongs to the problem
+statement and describes the 2026-05 tree this entry was opened against. No clause in the body
+records work still owed. Three things have moved since the resolution, recorded here rather than by
+rewriting the dated Status above:
+
+- **Path drift.** `src/ffi/libarchive_wrapper.rs` is now a module root with the reader in
+  `src/ffi/libarchive_wrapper/reader.rs`, and that is where `checked_data_skip` and every call site
+  live. The per-site line numbers quoted in the Status and in Required Action 2 are from the 2026-05
+  tree and no longer resolve; the helper name is what to grep for. It has 18 call sites now rather
+  than the 12 this entry enumerates, because skips added since were written through it.
+- **The UnRAR half is stronger than the Status describes.** The Status says a failed recovery skip
+  `break`s the best-effort integrity walk. R0080-0020 has since replaced that `break` with a typed
+  `ArchiveError::operation_blocked` naming how many entries were tested and which files were already
+  damaged, so a wedged handle can no longer return an `Ok` list a caller would read as a complete
+  integrity result. The criterion this entry sets is met more strongly, not less.
+- **Required Action 3's `keep()` half is subsumed, not deferred.** `build_staging_path` still reads
+  `let _ = temp_path.keep();`, under an in-code comment calling the failure "benign and
+  intentionally ignored". Checked rather than taken: in `tempfile` 3.23.0, the version `Cargo.lock`
+  resolves, the unix implementation of `keep` is `Ok(())` unconditionally; where the platform
+  implementation can fail it hands the `TempPath` back inside the error, and `TempPath`'s `Drop`
+  unlinks the file because `disable_cleanup(true)` runs only on the success branch. Both outcomes
+  converge on "placeholder gone", which is the end state the function wants, and the very next
+  statement — the checked `remove_file` — grades that end state and surfaces anything other than
+  `NotFound`. The discarded-result hazard R0076-0044 names is closed; there is no second half
+  waiting, which is why the verification box below is scoped to the removal and is not an
+  overstating tick.
+
 ### Verification
 
 - [x] All skip sites use the checked helper (10 libarchive sites + the UnRAR `RAR_SKIP` site; the 2 pre-existing `list_files` checks also folded into the helper)
+  <!-- Re-verified 2026-10-09 (ticgit d8f6b11a); the tick itself is 2026-06-06 and is left standing. `checked_data_skip` now lives in `src/ffi/libarchive_wrapper/reader.rs` after the module split, still `unsafe fn checked_data_skip(archive: *mut Archive) -> Result<()>` with ARCHIVE_OK/ARCHIVE_WARN as success and everything else through `classify_libarchive_error`. It has 18 call sites there, not the 12 this box counts — the file grew and the new skips were written through the helper. Greping `src/` for `archive_read_data_skip` returns only the `extern` declaration in `src/ffi/libarchive.rs`, the one call inside the helper, and two doc-comment mentions: no bare call site survives. The UnRAR half is in `src/ffi/wrapper.rs`, where both `skip_entry()` and the post-`RAR_TEST` recovery skip test their result against `ERAR_SUCCESS`. -->
 - [x] `build_staging_path` surfaces non-`NotFound` placeholder-removal failures as `ArchiveError::io`
+  <!-- Re-verified 2026-10-09 (ticgit d8f6b11a): `build_staging_path` in `src/ffi/libarchive_wrapper/reader.rs` matches `std::fs::remove_file(&path)` three ways — `Ok(())`, `Err(e) if e.kind() == std::io::ErrorKind::NotFound`, and `Err(e) => return Err(ArchiveError::io("remove_staging_placeholder", path.clone(), e))` — under a comment naming R0076-0044. The companion `temp_path.keep()` result is still discarded; see the 2026-10-09 update above for why that is subsumption rather than a missing half. -->
 - [x] Existing libarchive tests still pass (full `--all-features` suite green; per-site handle cleanup adversarially verified — no leak/double-free)
+  <!-- Re-verified 2026-10-09 (ticgit d8f6b11a), narrower than the original evidence and said so rather than implied: `cargo test --lib libarchive -- --test-threads=2` on default features reports `ok. 42 passed; 0 failed; 0 ignored; 0 measured; 958 filtered out` with a native exit status of 0. That is the libarchive-scoped lane, not a reproduction of the 2026-06-06 full `--all-features` run, and the adversarial handle-cleanup audit this box also cites was not re-performed — both remain 2026-06-06 evidence. -->
 
 ### Related
 
@@ -1514,6 +1717,7 @@ codec is not exercised end-to-end.
 - [x] No regression in build time or fixture footprint beyond a small
       delta.
   <!-- Ticked 2026-08-12: reopen verified the six fixtures, their sizes, the generation commands in tests/fixtures/README.md, and the three tests, none `#[ignore]`d. Note "committed" is not yet literally true — the fixtures are untracked along with the rest of the working tree. -->
+  <!-- Ticked 2026-10-09 (ticgit d8f6b11a): the 2026-08-12 caveat above is spent. All six fixtures, `tests/fixtures/README.md` and `tests/integration/readonly_codec_formats.rs` are tracked (`git ls-files`), added by `2c7f349` "reconstruct the repository after object-store loss" (2026-08-20), and `git status --porcelain --untracked-files=all tests/fixtures/` is empty — "committed" is now literally true. `cargo test --test integration_tests readonly_codec_formats -- --test-threads=2`: 3 passed, 0 failed, 0 ignored, native status 0. Fixture footprint 663 bytes across the six files. On "every backend matrix": `src/archive.rs` routes Zst/Lz4/Lzma/TarZst/TarLz4/TarLzma to the single `LibarchiveArchive::open` arm, so the file's `#![cfg(feature = "libarchive")]` gate is the whole matrix, not a slice of it. -->
 
 ### Related
 
@@ -1527,8 +1731,11 @@ codec is not exercised end-to-end.
 - **Source:** R0076-0009, 0012, 0013, 0015, 0018, 0023, 0024, 0025, 0026, 0046, 0047, 0048, 0062, 0063, 0064, 0065, 0069, 0070, 0074, 0075, 0091, 0093 (Review 0076)
 - **Date:** 2026-05-01
 - **Decision:** ACCEPT (Phase 2 routing — auto mode default, residual small items deferred to keep this session bounded)
-- **Status:** RESOLVED 2026-07-06 — all 22 sub-items landed (or verified moot),
-  per-item disposition:
+- **Status:** RESOLVED (code) 2026-07-06; **verification outstanding** 2026-10-09 — all 22
+  sub-items landed (or verified moot), but neither `### Verification` box ticks: R0076-0015 has
+  no regression anywhere, and no recorded run covers the backend matrix (the `test-v2-api-only`
+  lane of `scripts/release-gate.sh` does not build today — ticgit `ca2ac0`, open).
+  Per-item disposition:
   - **0009 / 0062** — cap honoured *before* buffering via the new
     `ffi::common::read_entry_to_memory_capped` (declared > cap rejected up
     front, no over-reserve): Piz threads `max_bytes` through its memory chain
@@ -1611,10 +1818,27 @@ sub-item is independently mergeable.
 | R0076-0091 | Manifest digest can stream unbounded payloads → reuse bounded stream extractor |
 | R0076-0093 | Format detection skips extension fallback for tiny files → run extension check first |
 
+### Update (2026-10-09) — two sub-item descriptions name mechanisms the tree has since dropped
+
+Read while re-deciding the boxes (ticgit `d8f6b11a`). Both are drift in the 2026-07-06 prose, not
+regressions — the properties survived the substrate changes, and the Status above is left as
+written:
+
+- **0009 / 0062** credit `piz` with threading `max_bytes` through its memory chain. DCR-009 removed
+  that backend. The cap moved with it: `ZipArchive::extract_to_memory_capped`
+  (`src/ffi/zip_wrapper.rs`) and `SevenZArchive::extract_to_memory_capped`
+  (`src/ffi/sevenz_wrapper.rs`) both call `ffi::common::read_entry_to_memory_capped`, which still
+  rejects a declared size above the cap before it reserves.
+- **0023 / 0026** describe honouring `MAKE` with a `make` fallback. `build.rs` no longer invokes
+  `make` at all — the vendored UnRAR sources are compiled by the `cc` crate and the vendored
+  makefile "is no longer a build input" — so the `MAKE` handling is moot rather than regressed. The
+  recursive rerun-if-changed walk (0025) and the pkg-config delegation (0023's other half) are both
+  still in `build.rs`.
+
 ### Verification
 
-- [ ] Each sub-item has a regression where applicable — in practice these live in `#[cfg(test)]` modules under `src/`, not under `tests/`  <!-- Reworded 2026-08-12: no `tests/` file references any of the 22 sub-items. Reopen also found five sub-items with no regression anywhere (R0076-0009/0062, R0076-0015 among them); those remain genuinely unverified and are NOT covered by this box. -->
-- [ ] Gate green on the typical backend matrix  <!-- Reworded 2026-09-03 (AD-0070). This read "CI green ..." and was marked "cannot be satisfied ... the repository has no CI configuration at all". AD-0070 retires that: CI here means a committed recipe run on an observing host with the native exit status recorded against a fingerprint, and `scripts/release-gate.sh` is the recipe. The backend matrix is observable on the dev host, so this box is now decidable rather than blocked -- it needs a recorded run under docs/verification/, not a service. Only the Windows arm needs a different machine (OI-0065-001). -->
+- [ ] Each sub-item has a regression where applicable — in practice these live in `#[cfg(test)]` modules under `src/`, not under `tests/`  <!-- Reworded 2026-08-12: no `tests/` file references any of the 22 sub-items. Reopen also found five sub-items with no regression anywhere (R0076-0009/0062, R0076-0015 among them); those remain genuinely unverified and are NOT covered by this box. --> <!-- Still unticked 2026-10-09 (ticgit d8f6b11a): half the named gap closed, half did not. R0076-0009 / R0076-0062 now have regressions — `tests/stream_bound_test.rs`'s `cap_below_declared_size_is_refused_by_staging_backends` (test.zip + test.7z) and `cap_below_declared_size_is_refused_by_rar` assert a `Cap(4)` below the declared size is refused before the entry is staged, in the `read_entry_to_memory_capped` phrasing whose rustdoc in `src/ffi/common.rs` carries both ids. R0076-0015 is unchanged: `ZipWriter::add_file_from_data_with_metadata` does route through `write_data_chunked` (`src/ffi/zip_writer.rs`), but nothing exercises it — no test names either symbol, and since AD-0071 put every format's modification on the libarchive backend no in-crate caller does either, while `pub mod ffi` keeps the method publicly reachable, so a regression is still applicable. Two more are uncovered: R0076-0013's `eprintln!` in `AtomicOutputFile::commit` has no test, and `test_zip_writer_drop_finishes` exercises only the success path of R0076-0018's `Drop`. Box stays unticked with that half named. -->
+- [ ] Gate green on the typical backend matrix  <!-- Reworded 2026-09-03 (AD-0070). This read "CI green ..." and was marked "cannot be satisfied ... the repository has no CI configuration at all". AD-0070 retires that: CI here means a committed recipe run on an observing host with the native exit status recorded against a fingerprint, and `scripts/release-gate.sh` is the recipe. The backend matrix is observable on the dev host, so this box is now decidable rather than blocked -- it needs a recorded run under docs/verification/, not a service. Only the Windows arm needs a different machine (OI-0065-001). --> <!-- Still unticked 2026-10-09 (ticgit d8f6b11a): the recipe half holds, the recorded-run half does not. `docs/verification/` holds four records, all 2026-09-03 (`32b19be`, `f89c938`, `7120dee`, `905628d`), and their lane tables are the pre-matrix set: fmt, clippy, clippy-no-default-features, test-all-features, test-no-default-features, check-default. The lanes that make the gate a matrix landed afterwards -- `36f7323` (2026-09-06) through `841cabd` (2026-09-08): the five format-isolation lanes, the six profile lanes and test-v2-api-only -- so no record covers them, and HEAD is 152 commits past the newest record, 53 of them in `src/`. One of those lanes cannot pass today: `benches/integrity_validation_bench.rs` lists `bench_validation_7z` in `criterion_group!` unconditionally while defining it under `#[cfg(feature = "sevenzip")]` and declares no `test = false`, so `test-v2-api-only` (`read,zip-read,rar-support,v2-api`) fails to build -- ticgit `ca2ac0`, still open, and carried live in `docs/backlog.md`. The Windows arm stays owner-held (OI-0065-001). -->
 
 ### Related
 
@@ -1848,6 +2072,35 @@ What landed: the read/modify/UnRAR `(dev, ino)` captures were unified into
 `crate::fs_identity::InodeId` (single audited `MetadataExt` site); read-side comparison
 semantics unchanged. See AD 0009 / DCR-007 amendments of the same date.
 
+### Update (2026-10-09, ticgit `d8f6b11a`)
+
+Re-read against the tree for the evidence-over-label pass. The one Verification box still holds and
+nothing in the body is outstanding; the three clauses that scan as pending are each accounted for.
+
+* **"Tracked rather than fixed"** in *Impact* is the 2026-07-18 filing decision, superseded by the
+  Status line's fix of 2026-07-19. Left as written: the paragraph states the condition the entry was
+  opened in, not the condition it is in.
+* The **three residuals** named in the Status line are documented in the tree and accepted-permanent,
+  not queued. `revalidate_read_identity` in `src/archive.rs` carries the first verbatim — "The
+  residual is therefore accepted-permanent for this architecture, not a pending fd follow-up" — with
+  the rejected `archive_read_open_fd` hand-off argued out in `src/fs_identity.rs`'s module docs.
+  `open_at_offset_with_format_hint` threads `None` for the second, commented at the call site: "the
+  public `open_at_offset` path takes a raw caller-supplied offset with no detection open to bind
+  to". The third is structural — `ReadFileIdentity` is `len`-only under `#[cfg(not(unix))]`, and
+  OI-0001-002's update of 2026-09-01 records why no stable-`std` inode analogue exists; no non-macOS
+  work is scheduled against it here.
+* The 2026-08-12 tick comment's caveat — the bulk-walk cross-checks compare names only — is narrower
+  than the tree now is: DCR-014 (2026-09-01) bound every read backend's handle to the archive file's
+  identity and re-checks it at each by-path re-open, so the R0080-0009 walk is identity-guarded as
+  well as name-guarded. The per-entry fingerprint stays OI-0001-002's business, where it was
+  rejected rather than deferred.
+
+Read this pass, in `src/archive.rs`: `Archive::open` and `open_encrypted` both capture at the
+detection open and call `revalidate_read_identity` after backend construction; `open_sfx` binds
+staging to the identity `detect_sfx` captured from its own descriptor and fails closed when it is
+absent; the in-place SFX branch revalidates under the `open_sfx` label.
+`cargo test --lib read_identity_tests` — 4 passed, 0 failed.
+
 ---
 
 ## OI-0081-004: ZIP extended-timestamp central-record convention
@@ -1881,12 +2134,47 @@ Strict readers may misparse or ignore the central-directory UT record. Low.
 1. Emit the full payload locally and an mtime-only payload centrally — **blocked**: `zip` 2.4.2's `FullFileOptions` offers only local+central (`central_only=false`) or central-only, no local-only channel; emitting two `0x5455` blocks centrally would be an invalid duplicate header id. Needs raw-header emission or an upstream crate change.
 2. Reassess when the `zip` dependency exposes a local-only extra-field channel.
 
+### Update (2026-10-09) — the one box is unmet by decision, not by oversight, and Action 1 is not blocked
+
+Required Action 1 is labelled "**blocked**" and closes "Needs raw-header emission or an upstream
+crate change." Nothing external has been awaited since 2026-09-05, when ticgit `96be20d6` was
+re-typed "from blocked to needs-decision: nothing external is being waited on, so this is a choice
+of which cost to pay, not a block" — and AD 0074 then declined both choices. Read Action 1 as
+declined, not blocked; the Status line's retirement of Action 2 covers Action 1's "upstream crate
+change" clause for the same reason.
+
+Re-read in the tree for this pass rather than carried from the notes above: `src/ffi/zip_writer.rs`
+still passes `central_only=false` for the `0x5455` block, so local and central still carry the same
+mtime+atime+ctime payload; `src/ffi/zip_wrapper/raw_directory.rs` is still the read-side value layer
+its module doc describes ("What lives here is the *value* half") and declares no writer; `Cargo.lock`
+still pins `zip` 2.4.2. AD 0074 is `status: active` in `docs/records/index.yaml`, ticgit `96be20d6`
+is closed, and the paired `docs/backlog.md` entry is already in `docs/backlog-archive.md`.
+
+The single Verification box is therefore permanently unmet, not pending: it asks for the central
+record to carry mtime only, which is the work AD 0074 declined, and its "once the crate API allows"
+clause names an upstream shape AD 0074 verified absent in both `zip` 2.4.2 and 8.2.0. Ticking it
+would assert a behaviour change that was deliberately not made. The Status line is accurate as it
+stands and is not changed here.
+
+What remains is a register-convention question rather than ZIP work: discharge requires every box
+ticked, and no entry in `open-issues-archive.md` carries an unticked box, so this entry stays live
+on a box that records a declined route. That is an owner call and nothing is drafted for it here.
+
 ### Verification
 
 - [ ] Central UT record carries mtime only (once the crate API allows)  <!-- Deliberately unticked
       2026-09-06: this criterion is not met and will not be, because the item is closed as NOT
       PURSUED (AD 0074) rather than as done. Leave it unticked; do not sweep it in a tick-them-all
-      pass. -->
+      pass.
+      Still unticked 2026-10-09 (ticgit d8f6b11a), re-read in the tree rather than from this note:
+      `apply_metadata_to_full_options` in `src/ffi/zip_writer.rs` still calls
+      `options.add_extra_data(0x5455, extra, false)` under its own comment "The 0x5455 block lives
+      in both the local header and the central directory record", so the full mtime+atime+ctime
+      payload is still in both; `src/ffi/zip_wrapper/raw_directory.rs` still declares only
+      `read_central_directory_exact`, `raw_len`, `is_collapsed`, `unaddressable_records`,
+      `ambiguous_names` and `collapsed_reason`, so there is no writer; and `Cargo.lock` still pins
+      `zip` 2.4.2. AD 0074's one reopening condition, a raw central-directory writer built for
+      another reason, has not fired. -->
 
 ### Related
 
@@ -1899,7 +2187,7 @@ Strict readers may misparse or ignore the central-directory UT record. Low.
 - **Source:** R0081-0032 (Review 0081)
 - **Date:** 2026-07-18
 - **Decision:** ACCEPT (tracked — Windows is a first-class target)
-- **Status:** RESOLVED 2026-07-19 (implementation; runtime verification pending a recorded run on a Windows host under `docs/verification/` — OI-0065-001, AD-0070) — `same_file_as_output` now has a `cfg(windows)` arm comparing `dwVolumeSerialNumber` + `nFileIndexHigh/Low` via a function-local `GetFileInformationByHandle` extern block (mirrors the `rename_noclobber` pattern), closing the hard-link-alias gap; the fail-open contract (R0081-0033) is preserved and `cfg(not(any(unix, windows)))` keeps the canonical-path fallback. The Windows arm cannot be compiled on this macOS host — flagged for a recorded Windows run (no CI job exists or will; AD-0070). TicGit `a2a683` closed.
+- **Status:** RESOLVED 2026-07-19 (implementation; runtime verification pending a recorded run on a Windows host under `docs/verification/` — OI-0065-001, AD-0070) — `same_file_as_output` now has a `cfg(windows)` arm comparing `dwVolumeSerialNumber` + `nFileIndexHigh/Low` via a function-local `GetFileInformationByHandle` extern block (mirrors the `rename_noclobber` pattern), closing the hard-link-alias gap; the fail-open contract (R0081-0033) is preserved and `cfg(not(any(unix, windows)))` keeps the canonical-path fallback. The Windows arm **is** compile-checkable on this host — corrected 2026-10-09 (ticgit d8f6b11a), this line previously read "The Windows arm cannot be compiled on this macOS host". `src/lib.rs` gates `mod creation` on feature `create`, and `create` is inside lane L6's feature set, so `scripts/release-gate.sh`'s `check-windows-cfg` lane (`cargo check --target x86_64-pc-windows-msvc --no-default-features --features read,zip-read,create,zip-write,external-rar-create`) compiles this very arm; AD-0070 and OI-0065-001's own body say the same. The lane defaults off and is owner-invoked only under the 2026-09-01 hold, and all four records under `docs/verification/` report `check-windows-cfg` — not run, so the arm has still never been compiled anywhere. What needs a Windows host is the **runtime** check — AD-0070 condition 2, the observing host, the one condition no script satisfies — and the project adopts no hosted CI. TicGit `a2a683` closed.
 
 ### Problem
 
@@ -1919,6 +2207,7 @@ Windows-only, hard-link-only self-ingestion edge. The primary (Unix) platform is
 ### Verification
 
 - [ ] Windows hard-link alias to the output is rejected (tested on Windows)  <!-- Deliberately unticked 2026-08-12: load-bearing, not bookkeeping. This entry is RESOLVED on implementation only — its Status line says so — and the criterion waits on an owner-invoked run of `scripts/release-gate.sh` on a Windows host, recorded under `docs/verification/` (OI-0065-001; no CI job exists or will, per AD-0070). Exclude it from any blanket tick-them-all pass. Reopen also noted the Unix half is testable today: `std::fs::hard_link` plus the (dev, ino) arm would pin the hard-link case on the dev host, where the three current tests pass identical paths and prove nothing about links. -->
+  <!-- Still unticked 2026-10-09 (ticgit d8f6b11a): re-checked against the tree, not the label. The criterion names a run on Windows; this host cannot observe it (AD-0070 condition 2) and the 2026-09-01 hold reserves even the compile lane to the owner, so the box is unsatisfiable here and is deliberately not scheduled — it stays unticked for as long as that stands. The implementation it would exercise is unchanged: `same_file_as_output` in `src/creation.rs` still carries the `cfg(windows)` arm comparing `dwVolumeSerialNumber` + `nFileIndexHigh`/`nFileIndexLow` from `GetFileInformationByHandle`, with the `(dev, ino)` and canonicalize arms either side and `false` on every failure path (R0081-0033). The 2026-08-12 aside above also still holds: `std::fs::hard_link` occurs nowhere in the tests — grep finds it only in `rename_noclobber` (`src/ffi/common.rs`) — and the three self-ingestion tests in `src/creation.rs` (`test_add_file_from_path_rejects_output_self_ingestion`, `test_add_file_from_path_as_rejects_output_self_ingestion`, `test_recursive_create_rejects_output_inside_source_tree`) still pass identical paths. -->
 
 ### Related
 
@@ -2128,7 +2417,14 @@ common accidental cases. What remains uncovered is deliberate same-name substitu
 - **Source:** R0001-0040 (Review 0001)
 - **Date:** 2026-08-09
 - **Decision:** ACCEPT (user-routed `track`, Phase 2)
-- **Status:** RESOLVED 2026-08-21 (ticgit `9c00264f`, closed) — Required Action 1 was decided the
+- **Status:** RESOLVED 2026-08-21 (ticgit `9c00264f`, closed) **for the code; not discharged.**
+  Re-checked 2026-10-09 (ticgit `d8f6b11a`): two things keep this entry live, and the label is not
+  one of them. Required Action 4's DCR half is still unwritten — `docs/records/` holds fifteen DCRs
+  and none of them records this policy, and AD-0044's `index.yaml` row still reads
+  `mentions: [AD-0066]` — and the host-policy residual under **Related** is still live, because
+  `add_file_from_data` still takes `(&mut self, path: &str, data: &[u8])` on the facade, in
+  `src/creation.rs` and on `WriteArchive`, so the per-operation options field it asks for does not
+  exist. Required Action 1 was decided the
   *rejecting* way and Action 2's rules landed: `security::validate_archive_internal_path` no longer
   delegates to `Path::components()` at all. The (backslash-normalised) name is split on `/` and each
   segment judged in place, so `.`, `..`, empty segments, NUL and absolute prefixes are refused in
@@ -2176,6 +2472,7 @@ does not reach this.
   <!-- Ticked 2026-08-21: verified by reading `archive_internal_path_reason` in src/security.rs, not inferred from the closing report. The Portable arm contains no `cfg` branch and no `Path` call — it splits the normalised string on '/' and applies `portable_segment_reason` per segment — so the verdict cannot vary by host. The one host-sensitive branch is guarded by `policy == ArchivePathPolicy::Host`, which is opt-in and documented as such. Scope of the tick: host-independence is established by construction and by reading; it is NOT established by executing the suite on Windows, which this macOS host cannot do (OI-0065-001 / ticgit 1340e934 owns that gap). -->
 - [ ] Decision recorded; DCR written if behaviour changes
   <!-- Deliberately unticked 2026-08-21: half-satisfied, and the unsatisfied half is not this file's to satisfy. The decision IS recorded — docs/records/AD-0044-validate-archive-internal-paths-at-facade-boundary.md carries a dated 2026-08-20 amendment stating the portable-versus-host policy, the experiment that established the root cause, the exact reject list and the two deliberate limits. Behaviour did change (names that used to be written are now refused), and no DCR was written for it. Whether the AD amendment discharges the DCR clause or a DCR is still owed is a record-owner call, and docs/records/ is outside this pass's file ownership, so it is reported rather than decided. -->
+  <!-- Re-checked 2026-10-09 (ticgit `d8f6b11a`): still unticked, and the missing half is still missing — the record owner has not acted on this one. docs/records/ holds fifteen DCRs (DCR-001 through DCR-015, counted as `type: DCR` rows in docs/records/index.yaml, the authoritative catalogue). None of the fifteen records the portable-versus-host path policy; the only one that names AD-0044 at all is DCR-013, in its **Related:** line, for the recursive-creation change. AD-0044's own index.yaml row still reads `mentions: [AD-0066]`. The contrast is OI-0001-010's `DCR written; affected record updated` box in open-issues-archive.md, left unticked 2026-08-21 for this same reason and ticked 2026-09-02 once DCR-013 existed and was registered: in this register the DCR clause ticks on the DCR existing, not on the AD amendment standing in for it. src/security.rs has taken no commit since 2026-09-13, so the behaviour this clause is about has not moved either. -->
 - [x] Round-trip test for each hazard class
   <!-- Reworded and ticked 2026-08-21: a *round-trip* test is unreachable by construction — every hazard class is now refused at the write boundary, so no archive carrying one can be created to read back. The verified equivalent is a rejection test per class in src/security.rs: test_validate_archive_internal_path_rejects_curdir, _rejects_traversal, _rejects_empty, _rejects_nul, _rejects_absolute, _rejects_empty_segments, _rejects_reserved_device_names, _rejects_trailing_dot_or_space, _rejects_colon_segments, plus test_validate_archive_internal_path_accepts_trailing_slash pinning the directory carve-out and test_archive_path_policy_portable_and_host_differ pinning that the two policies actually disagree. Read first-hand; the whole suite is green at 38 suites / 1865 passed / 0 failed / 13 ignored (1833 was the pre-change baseline; the
   figure first recorded here was that baseline rather than the observed run). -->
@@ -2200,6 +2497,16 @@ does not reach this.
   struct-literal construction and nothing else. `add_file_from_data` and friends still take no
   options, and the host opt-in is still the process-wide switch described above. Re-target this
   residual rather than assuming the encapsulation pass absorbed it.
+  *Still live, and still not re-targeted, at 2026-10-09 (ticgit `d8f6b11a`):* no open TicGit ticket
+  names it — `ti list --all --search archive_path_policy` returns the closed `9c00264f` and nothing
+  else — `src/security.rs` has taken no commit since 2026-09-13, and the facade, creation and
+  `WriteArchive` definitions of `add_file_from_data` still take no options parameter. One mitigation
+  does exist and is worth stating, because the sentence above does not: `with_archive_path_policy`
+  installs a *thread-scoped* override (`ARCHIVE_PATH_POLICY_SCOPE`, a `thread_local!` `Cell`, with a
+  `Drop` guard that restores on panic), so one consumer's choice is not observable by another writing
+  on a different thread — `test_with_archive_path_policy_does_not_leak_across_threads` pins that.
+  `set_archive_path_policy` is still the shared `AtomicU8`, and its own rustdoc says what that costs:
+  "This setter is **process-wide mutable state in a library**".
 
 ---
 
@@ -2379,6 +2686,27 @@ Note what this does **not** resolve, since OI-0080-004 remains open for narrower
 sibling) even though `parse_volume_set` computes that information, and the 7z `.001` routing gate is
 untouched. Neither is this entry's subject.
 
+### Update (2026-10-09) — re-verified, and the cross-reference above is now half stale
+
+Re-read against the tree for ticgit `d8f6b11a`. This entry's own subject has not moved:
+`src/inspection.rs::detect_multipart` is a pure adapter over `volume_set_report`, which hands every
+candidate to `format::multipart::parse_volume_set_for` anchored on the member that was opened — the
+comment there names this entry, "Anchoring on the member that was opened is what makes `x.rar`,
+`x.r00` and `x.r01` of one old-style set report the same list (OI-0001-006)". The test the box below
+cites still passes (`cargo test --features rar-support --lib
+test_detect_multipart_old_style_set_is_the_same_from_every_member`: 1 passed, 0 failed, exit 0), and
+`parse_volume_name` derives the base stem from `.rNN` and `.sNN` alike (`'r' | 's' if digits.len()
+== 2`), so Required Actions criterion 1 is met as well as criterion 2.
+
+What has become false is half of the "what this does **not** resolve" note above, corrected here
+rather than in place because it was true on 2026-09-02: the 7z `.001` routing gate is no longer
+untouched. `SevenZip`'s `multipart_read` became `Support::Full` on 2026-09-05 (`727b4eb`) and the
+gate tests `supports_multipart()`, which is derived from that field; `29dbb1b` and `72774af` (both
+2026-10-09) replaced the gate's comment with "This gate no longer excludes 7z" and pinned the
+behaviour in four tests in `tests/sevenz_multivolume_test.rs`. The other half stands —
+`MultipartLayout` is still `Single { path }` / `Multi { parts: Vec<PathBuf> }` and carries no gap
+data. Both halves are OI-0080-004's remainder, not pending work of this entry.
+
 ### Verification
 
 - [x] Opening `.rar`, `.r00` and `.r01` of one set yields the same `MultipartLayout`
@@ -2389,7 +2717,9 @@ untouched. Neither is this entry's subject.
 - OI-0080-004 (PARTIALLY LANDED) — typed multipart volume parser; ticgit `513f99fc`. **This item was
   absorbed there, not resolved independently**, which is what the Required Actions asked for. What
   keeps OI-0080-004 itself open is narrower and is not this entry's subject: the `MultipartLayout`
-  shape cannot report a defective volume set, and the 7z `.001` routing gate is unchanged.
+  shape cannot report a defective volume set, and ~~the 7z `.001` routing gate is unchanged~~.
+  **Superseded 2026-10-09 (ticgit `d8f6b11a`):** the 7z gate was answered and tested (`727b4eb`,
+  `29dbb1b`, `72774af`); see the 2026-10-09 Update above. The `MultipartLayout` half still stands.
 
 ---
 
@@ -2452,10 +2782,49 @@ a `(total, complete: bool)` pair, or a typed newtype in the style the crate has 
 this "is this number trustworthy" question. Recorded so the next reader does not re-derive the
 blocker from a release that has already shipped.
 
+**Closed 2026-10-09 (ticgit d8f6b11a).** The paragraph above was true on 2026-09-02 and is kept as
+written; `62129b9` landed the next day and answered it, so "the defect itself is unchanged and
+live" and "what is now owed is the return-shape choice" no longer describe this tree. The choice
+was made as the typed newtype: Required Action 1 is the `SizedContentTotal` the Status line
+describes, Required Action 2's 0.5.0 window is where it landed — recorded under `CHANGELOG.md`'s
+`[Unreleased]` / `### Breaking` — and Required Action 3's caller audit is compiler-enforced by the
+signature break, with the sites reading as deliberately converted (`tests/load_test.rs` takes
+`.exact()` and `expect`s it; `examples/archive_crc.rs` prints through `Display`). Nothing in this
+entry is outstanding.
+
 ### Verification
 
-- [ ] An archive with an unknown-size member cannot present a total that reads as exact
-- [ ] `calculate_content_multiset_digest_and_size`'s rustdoc states what the size term guarantees
+- [x] An archive with an unknown-size member cannot present a total that reads as exact
+  <!-- Ticked 2026-10-09 (ticgit d8f6b11a): verified by reading the tree, not by trusting
+  `62129b9`'s message. `content_multiset_digest_and_size` in `src/inspection.rs` now matches both
+  arms — `Some(size)` does a `checked_add` and bumps `sized_entries`, `None` bumps
+  `unsized_entries` — and `SizedContentTotal::exact()` returns `None` whenever `unsized_entries`
+  is non-zero, so the only bare `u64` an incomplete total can yield is the one a caller asks for
+  by name, `sized_bytes()`. The fields are private with no public constructor, so the coverage
+  cannot be forged from outside, and `Display` renders an incomplete total as "at least N bytes
+  (M of K file entries declare no size)". Every return path carries the type: the private
+  aggregator, `ArchiveState::calculate_content_multiset_digest_and_size` and its
+  `calculate_manifest_summary` shim, both `Archive` facade methods, and both `ReadArchive`
+  mirrors. Green on this tree: `cargo test --lib content_size_total_tests` 7 passed, including
+  `unknown_size_entry_makes_the_total_incomplete` and
+  `all_entries_unsized_reports_zero_and_says_so`; `cargo test --test digest_exactness_test` 17
+  passed, whose `unknown_size_entry_still_digests_and_reports_an_incomplete_total` opens the real
+  `test.gz` fixture, asserts `total.exact()` is `None`, and contrasts it against `test.tar`
+  asserting `tar_total.exact()` is `Some(..)`, so the flag is proved not stuck on. -->
+- [x] `calculate_content_multiset_digest_and_size`'s rustdoc states what the size term guarantees
+  <!-- Ticked 2026-10-09 (ticgit d8f6b11a): the public rustdoc in `src/archive/facade.rs` carries a
+  section headed "# The size term is typed, and may be incomplete (OI-0001-007)". It names the two
+  populations that declare no size — raw single-file `.gz`/`.bz2`/`.xz` members and libarchive
+  entries with an unset size field (R0001-0014) — says `total.sized_bytes()` restores the old
+  number exactly while `total.exact()` is the one to reach for when the caller was treating it as
+  the archive's true size, and states that the digest is unaffected because unsized entries are
+  hashed like any other. The `calculate_manifest_summary` shim beside it documents why it moved
+  with the primary instead of keeping `(String, u64)` for source-compat. `ReadArchive`'s mirror in
+  `src/archive/mode_split.rs` repeats the guarantee rather than deferring to the deprecated facade;
+  the private aggregator in `src/inspection.rs` records why it is the one place that can report
+  coverage; and `SizedContentTotal`'s own docs state the limits — it does not say *which* entries
+  were unsized, and says nothing about the digest. `src/lib.rs` re-exports the type, so the
+  guarantee is nameable by a caller. -->
 
 ### Related
 
@@ -2552,6 +2921,39 @@ AE-2 mention in either file is OI-0081-006, about *creating* encrypted archives 
 for the AE-2 consequences, and `9bdf2c` is the ticket holding the one live residual. `61426550` and
 `04ba4897` both remain open.
 
+### Update (2026-10-09)
+
+The pending clauses in the correction above are stale. Checked with `ti show` / `ti list --all` and
+against the tree rather than against the note, and left standing as written because they were true
+when written:
+
+- **"`61426550` and `04ba4897` both remain open"** is false. Both read `Status: closed` /
+  `State: resolved`, and so does `9bdf2c`, the ticket the paragraph calls "the one thing here still
+  owed to a ticket". No open ticket cites this entry.
+- **"the ZIP no-password read path still returns `ArchiveError::Format`"** is false. In
+  `src/ffi/zip_wrapper.rs`, `open_entry_by_index` maps the missing-credential case to
+  `ArchiveError::password(...)`, under a rustdoc headed *Missing-credential classification (ticgit
+  `9bdf2c`)* that names this entry's digest path as the second route into it, and
+  `test_integrity_check_encrypted_archive` in `tests/integrity_check_test.rs` panics on any variant
+  but `Password`. The change landed in `b778c2a` (2026-08-21), four days after the note was written.
+- **"landed uncommitted in this tree"**, said of DCR-012 and of the `04ba4897` fix, no longer holds.
+  Both are in `2c7f349`, and `git status --porcelain` is empty for `src/inspection.rs`,
+  `src/backend.rs`, `src/ffi/zip_wrapper.rs`, `tests/integration/` and the DCR-012 record.
+
+Evidence re-run rather than cited:
+`TMPDIR=/Volumes/Temp/claude cargo test --all-features --lib content_digest -- --test-threads=2` —
+7 passed, 0 failed, CARGO_EXIT=0; and
+`TMPDIR=/Volumes/Temp/claude cargo test --all-features --test integration_tests -- --test-threads=2 digest_`
+— 5 passed, 0 failed, CARGO_EXIT=0, including `duplicate_path_tar_digests_both_payloads_distinctly`,
+the archive-level sentinel the third box's comment records as un-run in the 2026-08-17 pass.
+
+The rustdoc this note points a reader at has not kept up: the *Password required for AE-2 AES ZIP
+entries* section of `calculate_content_multiset_digest_and_size` in `src/archive/facade.rs`, and the
+doc comment on `ae2_digest_without_password_is_an_error_not_a_placeholder_digest` in
+`tests/integration/digest_ae2_duplicate_path.rs`, both still describe the pre-`b778c2a` `Format`
+classification. Recorded here so the next pass does not re-derive a closed residual from them;
+source-comment drift is not a register entry's work, and this entry has nothing outstanding.
+
 ### Problem
 
 `calculate_content_multiset_digest_and_size` counts occurrences per `entry.path` and appends that
@@ -2595,26 +2997,29 @@ working-as-intended and fix the rustdoc instead.
   already written for a bare-hex element and needed no edit, and the rustdoc on
   `Archive::calculate_content_multiset_digest_and_size` now states the layout-independence
   positively plus a `# Changed in 0.4.0 (DCR-012)` section.
-  <!-- Ticked 2026-08-17: verified by reading both texts against `content_digest_element` and `content_multiset_digest_and_size` in src/inspection.rs. Scope of the tick is the encoding only. Corrected later the same day: this comment previously added that the method's *availability* contract was broken — that a duplicate-after-normalization AE-2 ZIP returned OperationBlocked because `ZipArchive::extract_to_stream_by_listing_id` was unwired in src/backend.rs. That was written against a state the tree had already left; the forwarder is present in `impl ReadBackend for ZipArchive`, `cargo check --all-features --lib` exits 0 with no `never used` warning, and tests/integration/digest_ae2_duplicate_path.rs pins the `sub/a.txt` + `sub\a.txt` AE-2 case as Ok through the facade. What remains true is narrower: on AES ZIPs the call now needs a password (documented in the rustdoc), and the missing-password error is still classified Format rather than Password — ticgit 9bdf2c, not this issue's. -->
+  <!-- Ticked 2026-08-17: verified by reading both texts against `content_digest_element` and `content_multiset_digest_and_size` in src/inspection.rs. Scope of the tick is the encoding only. Corrected later the same day: this comment previously added that the method's *availability* contract was broken — that a duplicate-after-normalization AE-2 ZIP returned OperationBlocked because `ZipArchive::extract_to_stream_by_listing_id` was unwired in src/backend.rs. That was written against a state the tree had already left; the forwarder is present in `impl ReadBackend for ZipArchive`, `cargo check --all-features --lib` exits 0 with no `never used` warning, and tests/integration/digest_ae2_duplicate_path.rs pins the `sub/a.txt` + `sub\a.txt` AE-2 case as Ok through the facade. What remains true is narrower: on AES ZIPs the call now needs a password (documented in the rustdoc), and the missing-password error is still classified Format rather than Password — ticgit 9bdf2c, not this issue's. Appended 2026-10-09 (ticgit d8f6b11a): that last clause has stopped being true of the tree. `open_entry_by_index` in src/ffi/zip_wrapper.rs classifies the missing-credential case as ArchiveError::Password, under a rustdoc headed "Missing-credential classification (ticgit 9bdf2c)", since b778c2a (2026-08-21); tests/integrity_check_test.rs::test_integrity_check_encrypted_archive panics on any variant but Password; and 9bdf2c is closed resolved. The tick's scope is unchanged — it was always the encoding only. -->
 - [x] The chosen direction is recorded, citing `2a6e3153`
   <!-- Ticked 2026-08-17: DCR-012 names the ticket in its `Overturns:` header, quotes its goal clause verbatim, and separates what is overturned (the encoding) from what stands (id-keyed resolution). Read first-hand, not inferred from index.yaml. -->
 - [x] A **listing** pair differing only in duplicate-path grouping digests identically —
   `test_content_digest_grouped_and_spread_duplicates_agree` in `src/inspection.rs`, with
   `test_duplicate_path_digest_equals_bare_hex_join` pinning the values by literal (`247f72d4`,
   `e212a99e`) and asserting the pre-DCR-012 `ee663b6e` cannot return.
-  <!-- Reworded and ticked 2026-08-17: the original criterion said "fixture pair", and no pair of on-disk archive fixtures exists for this case. The verified coverage is a synthetic-listing pair driven through the same private helper the public method calls, plus golden values. Ran `TMPDIR=/Volumes/Temp/claude cargo test --all-features --lib content_digest -- --test-threads=4`: 7 passed, 0 failed, CARGO_EXIT=0. The archive-level sentinel that remains is `duplicate_path_tar_digests_both_payloads_distinctly` (tests/integration/digest_duplicate_path.rs), which pins the opposite direction — distinct payloads must still differ — and was not run in this pass. -->
+  <!-- Reworded and ticked 2026-08-17: the original criterion said "fixture pair", and no pair of on-disk archive fixtures exists for this case. The verified coverage is a synthetic-listing pair driven through the same private helper the public method calls, plus golden values. Ran `TMPDIR=/Volumes/Temp/claude cargo test --all-features --lib content_digest -- --test-threads=4`: 7 passed, 0 failed, CARGO_EXIT=0. The archive-level sentinel that remains is `duplicate_path_tar_digests_both_payloads_distinctly` (tests/integration/digest_duplicate_path.rs), which pins the opposite direction — distinct payloads must still differ — and was not run in this pass. Run 2026-10-09 (ticgit d8f6b11a): `TMPDIR=/Volumes/Temp/claude cargo test --all-features --test integration_tests -- --test-threads=2 digest_` — 5 passed, 0 failed, CARGO_EXIT=0, covering that sentinel and the three digest_ae2_duplicate_path cases. The lib set was re-run the same way at --test-threads=2: 7 passed, 0 failed, CARGO_EXIT=0. -->
 
 ### Related
 
 - AD-0047 — content-based identity
 - DCR-012 — the resolving record (2026-08-16); overturns `2a6e3153`'s encoding clause only
 - ticgit `2a6e3153` (closed: resolved) — the prior, deliberate design
-- ticgit `61426550` — the implementation ticket for this resolution; **still open**
+- ticgit `61426550` (closed: resolved 2026-08-17) — the implementation ticket for this resolution.
+  The "still open" marker that stood here contradicted this entry's own Status line, which records
+  the same closure; corrected 2026-10-09 (ticgit `d8f6b11a`) against `ti show 61426550`
 - R0079-0028 — the per-path ordinal's introduction
 - OI-0001-009 (RESOLVED 2026-08-17) — the single-traversal digest rewrite; DCR-012 sequenced it
   after this change and it has since landed
-- ticgit `04ba4897` (open) — the AE-2 listing fix; its `src/backend.rs` forward is wired and tested,
-  and the one residual it leaves (`Format` instead of `Password`) is stated in the update note above
+- ticgit `04ba4897` (closed: resolved) — the AE-2 listing fix; its `src/backend.rs` forward is wired
+  and tested, and the residual it left (`Format` instead of `Password`) is itself closed, per the
+  2026-10-09 update above. The "(open)" marker is corrected 2026-10-09 (ticgit `d8f6b11a`)
 
 ---
 
@@ -2624,7 +3029,7 @@ working-as-intended and fix the rustdoc instead.
 - **Date:** 2026-08-09
 - **Decision:** ACCEPT (user-routed `track`, Phase 2)
 - **Status:** RESOLVED 2026-08-17 — Required Action 1 landed as ticgit `82bf8fd4` (uncommitted in
-  this tree). `Archive::calculate_content_multiset_digest_and_size` in `src/inspection.rs` now calls
+  this tree when that was written; in `HEAD` since — see the 2026-10-09 update). `Archive::calculate_content_multiset_digest_and_size` in `src/inspection.rs` now calls
   `resolve_crc32_single_pass` before its aggregation loop: every `EntryType::File` entry whose
   listing carries no CRC becomes a `PayloadTarget`, and the whole vector goes to
   `ReadBackend::visit_payloads_by_listing_id`, a new trait method in `src/backend.rs`. The
@@ -2634,8 +3039,9 @@ working-as-intended and fix the rustdoc instead.
   (`src/streaming.rs`) the per-entry route uses, so DCR-011's truncation verdict is unchanged. The
   trait default still returns `NotImplemented` and the per-entry `entry_crc32_for_digest` resolver
   stays as the fallback, so a backend without a one-pass walk (ZIP, whose CRC-less set is the
-  random-access AE-2 entries) produces the identical digest by the old route. See the update note
-  for what is verified, what is not, and the one residual left behind.
+  random-access AE-2 entries) produces the identical digest by the old route. See the update notes
+  for what is verified, what is not, and — in the 2026-10-09 one — why the residual left behind
+  is closed.
 
 ### Update (2026-08-17)
 
@@ -2660,6 +3066,44 @@ asserted that this rewrite "did not land" and that "nothing of it is half-landed
 concurrently with the pass that landed it, against files the writing agent could not see change.
 The four files named in the Status line above were each read first-hand in this pass before the
 status was moved.
+
+### Update (2026-10-09, ticgit `d8f6b11a`)
+
+Re-checked against the tree in the sixteen-entry evidence pass. All six criteria still hold; three
+clauses of the text above had gone stale and are amended where they stand.
+
+**The work is in `HEAD` and its ticket is closed.** `git show HEAD:src/inspection.rs` contains
+`resolve_crc32_single_pass`, and `ti show 82bf8fd4` prints `Status: closed` / `State: resolved`
+with a closing comment dated 2026-08-17 — the same day this entry was written, which is why both
+the Status line's "uncommitted in this tree" and the Related list's "still open" were true when
+written and false by the end of that day.
+
+**"The one residual left behind" is closed.** It was Required Action 3's remainder — the missing
+`# Performance` section on `calculate_manifest_summary` — and ticgit `5c597517` (closed: resolved)
+landed it, as the third box's own appended note records.
+
+**The symbols moved; the route did not.** `015ad6c` made the implementation a crate-private
+`ArchiveState` and `a4c51db` deprecated the facade in favour of the v2 handles, so the methods the
+Status line names as `Archive::…` are now `pub(crate)` in `src/inspection.rs`, behind the public
+surfaces in `src/archive/facade.rs` and `src/archive/mode_split.rs`.
+`calculate_content_multiset_digest_and_size` still calls `resolve_crc32_single_pass` before its
+aggregation loop, still reads `resolved.get(&entry.id)` with `entry_crc32_for_digest` as the
+fallback, and both the id-keyed `HashSet` bail-out and the libarchive `visit_payloads_by_listing_id`
+override are unchanged.
+
+**Re-run rather than re-read.** `TMPDIR=/Volumes/Temp/claude cargo test --all-features --test
+integration_tests -- manifest_digest_perf duplicate_path --test-threads=2 --nocapture` — 5 passed,
+0 failed, **0 ignored**, `CARGO_EXIT=0`, printing `list_files 662.25µs, manifest_digest 1.55575ms
+over 1000 entries (ratio 2.3x, bound 50x)`. The sentinel is still in the default lane, and
+`scripts/release-gate.sh`'s `test-all-features` lane runs it, so it sits inside the recorded gate
+exactly as the 2026-09-03 AD-0070 correction says. `cargo check --all-features --lib` finishes with
+no rustc warning of any kind.
+
+What the call still costs is what the Impact section already declines to claim: linear in the
+archive's decompressed bytes, unbounded, no progress signal. Required Action 3 reads "Bound **or**
+report the work", and reporting is the half that shipped, on each of the three entry points the
+third box names. A real bound or a progress callback is a new design question; nothing in this
+entry waits on it.
 
 ### Problem (as found on 2026-08-09; superseded by the Status above)
 
@@ -2698,7 +3142,7 @@ Required Actions and is not claimed here.
 - [x] The duplicate-member tar regression from `2a6e3153` still passes
   <!-- Ticked 2026-08-17: `TMPDIR=/Volumes/Temp/claude cargo test --all-features --test integration_tests duplicate_path -- --test-threads=4` — 4 passed, 0 failed, CARGO_EXIT=0. The named regression is `integration::digest_duplicate_path::duplicate_path_tar_digests_both_payloads_distinctly`, which builds a `tar -cf` + `tar -rf` duplicate member with distinct payloads and a control where both occurrences are identical, and asserts the two digests differ. The other three are the AE-2 ZIP lane in digest_ae2_duplicate_path.rs, which covers the ZIP side of the same id-keyed contract. -->
 - [x] Cost documented on the public methods
-  <!-- NOT ticked 2026-08-17 — two of three, and the gap is named rather than rounded up. `calculate_content_multiset_digest_and_size` and `calculate_manifest_digest` each carry a `# Performance` section stating that the libarchive backend now resolves CRC-less entries in a single traversal, that a compressed TAR is decompressed once rather than once per member, and that every payload is still read so `calculate_archive_crc` remains the cheap option. `calculate_manifest_summary` — the third public entry point, a thin shim over the helper — inherits the *Password* and *Truncated entries* notes by explicit reference but has no `# Performance` heading and no pointer to one, so a caller reading only the shim learns nothing about cost. That is Required Action 3's remainder. src/inspection.rs was not in this pass's file ownership; reported to the parent rather than edited. TICKED 2026-08-17 (ticgit 5c597517): `calculate_manifest_summary` now carries its own `# Performance` section, stating that the call is not metadata-only, that CRC-less formats decompress every payload, that OI-0001-009 made that a single traversal so a compressed TAR is decompressed once rather than once per member, that it is still a full read, and pointing at `calculate_archive_crc` for the cheap path. All three public entry points now document cost. -->
+  <!-- NOT ticked 2026-08-17 — two of three, and the gap is named rather than rounded up. `calculate_content_multiset_digest_and_size` and `calculate_manifest_digest` each carry a `# Performance` section stating that the libarchive backend now resolves CRC-less entries in a single traversal, that a compressed TAR is decompressed once rather than once per member, and that every payload is still read so `calculate_archive_crc` remains the cheap option. `calculate_manifest_summary` — the third public entry point, a thin shim over the helper — inherits the *Password* and *Truncated entries* notes by explicit reference but has no `# Performance` heading and no pointer to one, so a caller reading only the shim learns nothing about cost. That is Required Action 3's remainder. src/inspection.rs was not in this pass's file ownership; reported to the parent rather than edited. TICKED 2026-08-17 (ticgit 5c597517): `calculate_manifest_summary` now carries its own `# Performance` section, stating that the call is not metadata-only, that CRC-less formats decompress every payload, that OI-0001-009 made that a single traversal so a compressed TAR is decompressed once rather than once per member, that it is still a full read, and pointing at `calculate_archive_crc` for the cheap path. All three public entry points now document cost. RE-READ 2026-10-09 (ticgit `d8f6b11a`): the tick still holds for the three methods it names — `calculate_manifest_digest`, `calculate_content_multiset_digest_and_size` and `calculate_manifest_summary` in `src/archive/facade.rs` each still carry a `# Performance` section naming the single traversal and pointing at `calculate_archive_crc` for the cheap path. Recording the surface shift beneath the tick rather than leaving it to be re-derived as evidence the tick lied: `v2-api` is enabled by default since 2026-09-03 (src/lib.rs) and `a4c51db` deprecated the facade methods in favour of `v2::ReadArchive`, whose methods are one-line mirrors in `src/archive/mode_split.rs`. Two of the three link into the sections above with a "mirrors [`Archive::…`]" reference; `ReadArchive::calculate_manifest_digest` reads only "Compute the archive's content-multiset digest." and links nowhere, so it inherits none of the facade's notes — cost, AE-2 password, truncation. That is v2 doc parity (the OI-0076-004 lineage) on a surface this box never named, not Required Action 3's remainder, and the methods it would point at are still public; reported to this pass's parent rather than filed here. -->
 
 Additional verification performed for the resolution, beyond the criteria above:
 
@@ -2712,7 +3156,11 @@ Additional verification performed for the resolution, beyond the criteria above:
 ### Related
 
 - ticgit `2a6e3153` (closed: resolved) — built the id-based streaming this rewrite must not break
-- ticgit `82bf8fd4` — the implementation ticket for this resolution; **still open**
+- ticgit `82bf8fd4` — the implementation ticket for this resolution; **closed: resolved**
+  <!-- Corrected 2026-10-09 (ticgit `d8f6b11a`): this read "**still open**". `ti show 82bf8fd4`
+  prints `Status: closed` / `State: resolved`, and the ticket's last comment is "Fixed and closed
+  2026-08-17 (OI-0001-009 / R0001-0051)" — the same day this entry was written, so the line was
+  overtaken within hours rather than wrong when written. -->
 - MADR-0001 — listing stays metadata-only, which is why the CRCs must be computed on demand at all
 - DCR-011 — the exact/ceiling payload bound the one-pass walk reuses unchanged
 - DCR-012 — dropped the per-path ordinal, which is why this rewrite had to stay id-keyed
