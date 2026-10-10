@@ -53,4 +53,4 @@ manual/reference/user/en/options-and-defaults.md :: impl<F> ProgressCallback for
 manual/reference/user/en/options-and-defaults.md :: pub fn entry_filter_from_fn<F>(f: F) -> EntryFilter
 manual/reference/user/en/options-and-defaults.md :: pub type EntryFilter = Box<dyn FnMut(&ArchiveEntry) -> bool + Send>;
 manual/tutorials/user/en/your-first-archive.md :: fn main() -> Result<(), ArchiveError> {
-manual/tutorials/user/en/your-first-archive.md :: use unified_archive::{Archive, ArchiveError, ArchiveFormat, CompressionLevel, CompressionOptions};
+manual/tutorials/user/en/your-first-archive.md :: use unified_archive::{Archive, ArchiveError, CompressionLevel, CompressionOptions, WritableFormat};

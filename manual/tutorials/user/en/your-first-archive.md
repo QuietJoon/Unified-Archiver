@@ -36,9 +36,7 @@ root.
 time and `finish` writes the central directory. Replace `src/main.rs` with:
 
 ```rust
-use unified_archive::{
-    Archive, ArchiveError, CompressionLevel, CompressionOptions, WritableFormat,
-};
+use unified_archive::{Archive, ArchiveError, CompressionLevel, CompressionOptions, WritableFormat};
 
 fn main() -> Result<(), ArchiveError> {
     create_bundle()?;
