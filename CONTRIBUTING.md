@@ -21,8 +21,8 @@ This project adheres to professional standards of behavior. Please be respectful
 ### Building
 
 ```bash
-git clone https://github.com/QuietJoon/unified-archive
-cd unified-archive
+git clone https://github.com/QuietJoon/Unified-Archiver
+cd Unified-Archiver
 cargo build
 ```
 
@@ -215,7 +215,7 @@ Example:
 /// let archive = Archive::open("test.zip")?;
 /// let options = ExtractionOptions::new("output/");
 /// let result = archive.extract_all(options)?;
-/// for warning in &result.warnings { eprintln!("{warning}"); }
+/// for warning in result.warnings() { eprintln!("{warning}"); }
 /// # Ok::<(), unified_archive::ArchiveError>(())
 /// ```
 pub fn extract_all(&self, options: ExtractionOptions) -> Result<ResultWithWarnings<()>> {
@@ -249,13 +249,16 @@ All contributions must align with these principles.
    - This project has **no hosted CI** (AD-0070). "CI-covered" means a committed command was run on a host that can
      observe the property, and its native exit status was recorded against a commit.
    - Run `scripts/release-gate.sh` in the foreground of a terminal you own — not detached, not from a background
-     task. Its lanes are `fmt`, `clippy`, `clippy-read-minimal`, `test-all-features`, the six AD-0058 profile
-     lanes (`profile-read-minimal`, `profile-read-zip`, `profile-read-all-formats`,
-     `check-profile-create-pure` + `profile-create`, `profile-modify`, `profile-full`), the five
+     task. Its lanes are `doc-hygiene`, `fmt`, `clippy`, `clippy-read-minimal`, `test-all-features`, the six
+     AD-0058 profile lanes (`profile-read-minimal`, `profile-read-zip`, `profile-read-all-formats`,
+     `check-profile-create-pure` + `profile-create`, `profile-modify`, `profile-full`), the six
      per-feature isolation lanes (`test-sevenzip-only`, `test-zip-crypto-only`, `test-libarchive-only`,
-     `test-sfx-only`, `test-rar-support-only`), and `check-default`; `check-windows-cfg` and
-     `check-linux-musl` run when their targets are installed. There is no bare `--no-default-features`
-     lane — that configuration no longer compiles.
+     `test-sfx-only`, `test-rar-support-only`, `test-v2-api-only`), and `check-default`. `doc-hygiene`
+     runs first, so a documentation-hygiene violation fails the gate before `fmt`. `check-windows-cfg`
+     and `check-linux-musl` are **off by default** and never fire on target availability: they run only
+     under `--with-windows-check` and `--with-cross-check` respectively, the first of which the script
+     marks owner-invoked only. There is no bare `--no-default-features` lane — that configuration no
+     longer compiles.
    - Commit the resulting record under `docs/verification/`, naming the platform you ran on. A platform with no
      record is unverified, not assumed-green.
 
