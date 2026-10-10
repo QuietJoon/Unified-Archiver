@@ -109,7 +109,7 @@ fn main() -> Result<(), ArchiveError> {
     let archive = Archive::open("document.zip")?;
 
     for entry in archive.list_files()? {
-        println!("{}: {} bytes", entry.path, entry.size.unwrap_or(0));
+        println!("{}: {} bytes", entry.path(), entry.size().unwrap_or(0));
     }
 
     Ok(())
@@ -128,7 +128,7 @@ let options = ExtractionOptions::new("output/").with_preserve_times(true);
 // extract_all returns ResultWithWarnings<()>: skipped symlinks / hard-links
 // surface here as ArchiveWarning entries — the extraction itself still succeeded.
 let result = archive.extract_all(options)?;
-for warning in &result.warnings {
+for warning in result.warnings() {
     eprintln!("warning: {warning}");
 }
 ```
@@ -182,7 +182,7 @@ if is_multipart {
 
 let options = ExtractionOptions::new("./output");
 let result = archive.extract_all(options)?; // Uses all RAR parts automatically
-for warning in &result.warnings {
+for warning in result.warnings() {
     eprintln!("warning: {warning}");
 }
 ```
