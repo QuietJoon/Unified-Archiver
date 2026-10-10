@@ -36,7 +36,9 @@ root.
 time and `finish` writes the central directory. Replace `src/main.rs` with:
 
 ```rust
-use unified_archive::{Archive, ArchiveError, ArchiveFormat, CompressionLevel, CompressionOptions};
+use unified_archive::{
+    Archive, ArchiveError, CompressionLevel, CompressionOptions, WritableFormat,
+};
 
 fn main() -> Result<(), ArchiveError> {
     create_bundle()?;
@@ -44,13 +46,8 @@ fn main() -> Result<(), ArchiveError> {
 }
 
 fn create_bundle() -> Result<(), ArchiveError> {
-    let options = CompressionOptions {
-        format: ArchiveFormat::Zip,
-        level: CompressionLevel::Normal,
-        password: None,
-        split_size: None,
-        progress: None,
-    };
+    let options = CompressionOptions::for_writable(WritableFormat::ZIP)
+        .with_level(CompressionLevel::Normal);
 
     let mut archive = Archive::create("bundle.zip", options)?;
     archive.add_file_from_data("notes/readme.txt", b"created from memory\n")?;
@@ -93,7 +90,7 @@ fn show_bundle(label: &str) -> Result<(), ArchiveError> {
     let archive = Archive::open("bundle.zip")?;
     println!("{label}: format {:?}", archive.format());
     for entry in archive.list_files()? {
-        println!("  {} ({} bytes)", entry.path, entry.size.unwrap_or(0));
+        println!("  {} ({} bytes)", entry.path(), entry.size().unwrap_or(0));
     }
     Ok(())
 }

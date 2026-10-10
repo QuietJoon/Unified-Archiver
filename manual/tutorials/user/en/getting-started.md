@@ -106,11 +106,11 @@ fn main() -> Result<(), ArchiveError> {
     println!("Entries: {}", archive.entry_count()?);
 
     for entry in archive.list_files()? {
-        let size = match entry.size {
+        let size = match entry.size() {
             Some(bytes) => bytes.to_string(),
             None => "-".to_string(),
         };
-        println!("{:<24} {:>8}", entry.path, size);
+        println!("{:<24} {:>8}", entry.path(), size);
     }
 
     Ok(())
@@ -140,14 +140,15 @@ directories. The order is the order `zip` printed in Step 2, because
 
 ## Step 4 — Extract it
 
-`ExtractionOptions::default` fills in every field except the one you care about,
-so a destination plus `..Default::default()` is a complete configuration. Extend
+`ExtractionOptions` is `#[non_exhaustive]`, so a struct literal will not compile
+from outside the crate — not even with `..Default::default()`. Build it from
+`ExtractionOptions::new(destination)` and chain the `with_*` setters for anything
+else you need; the destination alone is a complete configuration. Extend
 `src/main.rs` — the new lines go after the listing loop, and the import list
 grows:
 
 ```rust
 use std::env;
-use std::path::PathBuf;
 use unified_archive::{Archive, ArchiveError, ExtractionOptions};
 
 fn main() -> Result<(), ArchiveError> {
@@ -158,21 +159,18 @@ fn main() -> Result<(), ArchiveError> {
     println!("Entries: {}", archive.entry_count()?);
 
     for entry in archive.list_files()? {
-        let size = match entry.size {
+        let size = match entry.size() {
             Some(bytes) => bytes.to_string(),
             None => "-".to_string(),
         };
-        println!("{:<24} {:>8}", entry.path, size);
+        println!("{:<24} {:>8}", entry.path(), size);
     }
 
-    let options = ExtractionOptions {
-        destination: PathBuf::from("out"),
-        ..Default::default()
-    };
+    let options = ExtractionOptions::new("out");
     let result = archive.extract_all(options)?;
 
-    println!("Warnings: {}", result.warnings.len());
-    for warning in &result.warnings {
+    println!("Warnings: {}", result.warnings().len());
+    for warning in result.warnings() {
         println!("  {warning}");
     }
 
