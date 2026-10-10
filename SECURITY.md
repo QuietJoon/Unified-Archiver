@@ -260,6 +260,15 @@ if !header.cmt_buf.is_null() && header.cmt_size > 0 {
 > The UnRAR read path shown here still bounds its slice by `header.cmt_size` validity alone; a RAR
 > comment ceiling remains unimplemented, and no backend currently populates `ArchiveEntry::comment`.
 
+> **Correction (2026-10-10, documentation drift sweep).** The last sentence of the 2026-08-09
+> correction still implies a live slice bounded only by `cmt_size`. There is no slice. `parse_header`
+> in `src/ffi/wrapper.rs` sets `entry.comment = None` unconditionally, under the note that UnRAR does
+> not populate `cmt_buf`/`cmt_size` at all, and no `std::slice::from_raw_parts` over `cmt_buf` exists
+> anywhere in `src/` — the only Rust references are the `RARHeaderDataEx` field declarations and
+> layout assertions in `src/ffi/unrar.rs`. The unsafe construction this item was filed against is
+> therefore absent rather than unbounded, and the unimplemented RAR comment ceiling bounds nothing.
+> `security::MAX_COMMENT_SIZE` is referenced only from `src/ffi/zip_writer.rs`, on the ZIP write path.
+
 ---
 
 ## 🟢 LOW Severity Fixes
@@ -298,12 +307,22 @@ let timestamp = SystemTime::now()
 - `CompressionRatio` - Exact `u64` rational ratio ceiling; its constructors reject a zero numerator or denominator
 - The `DEFAULT_MAX_*` constants and `MAX_COMMENT_SIZE` are also `pub`
 
-**Crate-internal helpers** (called automatically inside the extraction
-gate; not part of the public API): `sanitize_entry_path()`,
-`sanitize_entry_path_with_base()`, `validate_archive_internal_path()`,
-`check_extraction_safe()`, `verify_crc32()`. The public surface was
-deliberately narrowed in later releases — see `src/lib.rs` and the API
+**Crate-internal helpers** (not part of the public API):
+`sanitize_entry_path()`, `sanitize_entry_path_with_base()`,
+`check_extraction_safe()` and `verify_crc32()` are called automatically
+inside the extraction gate. `validate_archive_internal_path()` is **not**
+on that path — it runs at the creation and modification boundary
+(`src/creation.rs`, `src/modification.rs`), so its portable-name rules
+(reserved device names, `:` segments, a trailing dot or space) govern the
+names this crate *writes*, not the names it extracts. The public surface
+was deliberately narrowed in later releases — see `src/lib.rs` and the API
 reference.
+
+**Also public from `src/security.rs`**, beyond the limit types listed
+above: the process-wide write-side naming policy `ArchivePathPolicy`, its
+accessors `archive_path_policy()`, `set_archive_path_policy()` and
+`with_archive_path_policy()`, and the pre-flight validator
+`validate_archive_internal_path_as()`.
 
 **Constants** (current):
 - `DEFAULT_MAX_TOTAL_SIZE = 10 GiB`
@@ -323,9 +342,9 @@ reference.
 ```rust
 #[non_exhaustive]
 pub struct ExtractionOptions {
-    pub destination: PathBuf,
-    pub verify_crc32: bool,
-    pub limits: ExtractionLimits,  // ← NEW: Configurable limits
+    pub(crate) destination: PathBuf,
+    pub(crate) verify_crc32: bool,
+    pub(crate) limits: ExtractionLimits,  // ← NEW: Configurable limits
     // ...
 }
 ```
@@ -333,8 +352,12 @@ pub struct ExtractionOptions {
 Because the struct is `#[non_exhaustive]`, crates outside `unified-archive` can no
 longer build one with a struct literal — including the `..Default::default()`
 form, which the attribute also refuses. `ExtractionOptions::new(destination)` is
-the entry point, and each field has a consuming setter to chain off it. Reading
-and assigning the public fields (`opts.limits = ...`) still works.
+the entry point, and each field has a consuming `with_*` setter to chain off it.
+The fields are `pub(crate)` as of 0.5.0, so neither reading nor assigning them
+compiles from outside the crate: `opts.limits = …` fails with `E0616`. Read
+through the accessors instead — `limits_ref()`, `verify_crc32()`,
+`destination_ref()` — which `scripts/encapsulation-probe.sh` pins from a
+dependent crate.
 
 **Usage** (`ExtractionLimits` fields are private and are set through the
 builder, per Innovation I1):
@@ -344,14 +367,14 @@ let options = ExtractionOptions::new("./output");
 archive.extract_all(options)?;
 
 // Custom limits for trusted sources
-let options = ExtractionOptions::new("./output").limits(
+let options = ExtractionOptions::new("./output").with_limits(
     ExtractionLimits::builder()
         .max_total_size(100u64 * 1024 * 1024 * 1024)  // 100 GiB
         .build(),
 );
 
 // Lifting a specific ceiling (use with EXTREME caution!)
-let options = ExtractionOptions::new("./output").limits(
+let options = ExtractionOptions::new("./output").with_limits(
     ExtractionLimits::builder()
         .max_total_size(Cap::Unlimited)
         .max_file_size(Cap::Unlimited)
@@ -409,7 +432,7 @@ individually with `Cap::Unlimited` (or `unlimited_compression_ratio()`).
 1. **Always use default `ExtractionOptions`** unless you have a specific reason
 2. **Validate archive sources** - Only extract from trusted origins
 3. **Monitor disk space** before extraction
-4. **Enable CRC verification where supported** — `.verify_crc32(true)` only on backends that expose per-entry CRC32 (ZIP, 7z, RAR/RAR5). Libarchive-backed formats (TAR, ISO, raw streams) return `Unsupported` when this flag is enabled (AD 0062 A.3); use `Archive::validate_integrity()` instead, which falls back to read-based error detection where CRC32 is unavailable
+4. **Enable CRC verification where supported** — `.with_verify_crc32(true)` only on backends that expose per-entry CRC32 (ZIP, 7z, RAR/RAR5). Libarchive-backed formats (TAR, ISO, raw streams) return `Unsupported` when this flag is enabled (AD 0062 A.3); use `Archive::validate_integrity()` instead, which falls back to read-based error detection where CRC32 is unavailable
 5. **Review extraction limits** for your use case
 
 ### For Library Maintainers
