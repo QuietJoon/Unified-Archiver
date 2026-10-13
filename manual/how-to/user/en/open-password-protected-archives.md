@@ -170,10 +170,12 @@ appears differs by backend, and one case does not use that variant at all:
   `Password` ("Invalid password for ZIP entry N") when that entry is opened for
   reading.
 - **ZIP with no password supplied.** Reading an encrypted entry fails as
-  `ArchiveError::Format` ("Read entry N: ..."), because the underlying reader
-  reports "password required" as an unsupported-archive condition rather than
-  as an invalid password. Do not match only on `Password` when deciding whether
-  to prompt for one.
+  `Password` ("Password required to decrypt ZIP entry N: reopen the archive
+  with its password"). The underlying reader reports this as an
+  unsupported-archive condition rather than an invalid password, and
+  `b778c2a` (2026-08-21) classifies it; before that it surfaced as
+  `ArchiveError::Format` ("Read entry N: ..."), so older code may still match
+  on `Format` here.
 - **ZipCrypto specifically.** The password check for the legacy scheme lives in
   the underlying `zip` crate and compares a decrypted header byte, so a wrong
   password can pass it and fail later — usually as `ArchiveError::Corruption`

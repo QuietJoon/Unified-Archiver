@@ -148,11 +148,14 @@ missing volume shows up as a short or non-contiguous list. That check is cheap a
 a message naming the volume you expected.
 
 If you extract anyway, the failure comes from UnRAR trying to open the next volume by name.
-It surfaces as `ArchiveError::Io` with the operation `open` — deliberately not a
-`NotFound`-kinded error, because the same UnRAR code covers permission failures and encoding
-problems too. The path it names is **the archive you opened**, not the volume that is
-missing, so include the volume list from step 2 in your own error message if your users need
-to know which file to fetch. Entries already written to the destination stay on disk; there
+It surfaces as `ArchiveError::Corruption`, whose `details` record that UnRAR asked for the
+next volume of the set and it was not available, and point at
+`unified_archive::format::multipart::parse_volume_set` with `VolumeSetReport::defects()` as
+the way to learn *which* volume. Until `b778c2a` (2026-08-21) this arrived as an
+`ArchiveError::Io`; match on `Corruption`. Its `path` is **the archive you opened**, not the
+volume that is missing — the message deliberately points at the typed parser instead of
+guessing a name — so include the volume list from step 2 in your own error message if your
+users need to know which file to fetch. Entries already written to the destination stay on disk; there
 is no rollback.
 
 Do not delete, move, or unmount volumes while an extraction is running. There is no

@@ -241,12 +241,11 @@ Points to handle in your code:
   for them and the digest has to decrypt and read each payload — it is no longer
   a metadata-only walk on those archives. Open the handle with
   `Archive::open_encrypted`. On a handle opened without a password the call fails
-  with `ArchiveError::Format` (format `Zip`) whose message ends
-  `Password required to decrypt file`; that variant is the wrong one — a missing
-  password should raise `ArchiveError::Password` — and it is a known mislabel on
-  the ZIP no-password read path, not a statement about the archive. Digests you
-  recorded for AES ZIPs before this change were folds over the placeholder `0`
-  and will not match either.
+  with `ArchiveError::Password`, whose message reads `Password required to
+  decrypt ZIP entry N: reopen the archive with its password`. Until `b778c2a`
+  (2026-08-21) this arrived mislabelled as `ArchiveError::Format`; match on
+  `Password`. Digests you recorded for AES ZIPs before that change were folds
+  over the placeholder `0` and will not match either.
 
   An AES ZIP is also the one case where a CRC-carrying format pays payload
   cost: those entries are decrypted and read in full, by random-access seek into

@@ -295,9 +295,24 @@ If the handle is poisoned, `Drop` does not attempt the finalize at all — the b
 state is undefined — and prints a warning that the output should not be treated as
 durable. Always call `finish()` if the archive matters.
 
-Poisoning happens when an `add_*` call fails partway through the backend write. After
-that, every further `add_*` and `finish()` returns `OperationBlocked` telling you to
-recreate the archive. There is no repair path; start a new output file.
+There are two kinds of poisoning, and they end differently.
+
+A **single** `add_*` that fails inside the backend poisons the *writer*. Further `add_*`
+calls return `OperationBlocked` — "writer is poisoned after a prior entry-write failure;
+call finish() to drain or drop the writer to discard" — and that message is the literal
+choice you have. `finish()` is not blocked: it finalizes the entries that did succeed,
+and a repeated `finish()` after that stays `Ok(())`. The entry-write poison and the
+terminal finalization state are deliberately separate, which
+`entry_write_poison_does_not_make_finalization_terminal` in
+`src/ffi/libarchive_wrapper/writer.rs` pins. What the finished archive holds for the
+entry whose write failed is backend business and is not specified here; list the result
+if it matters.
+
+A **recursive or multi-entry** add that fails *after emitting at least one entry* poisons
+the *handle*. Both further `add_*` and `finish()` then refuse — "Archive write handle is
+poisoned by an earlier failure; close it without calling finish() or recreate the
+archive". There is no repair path for this one; start a new output file. A planning
+failure that emitted nothing never poisons, and stays retryable.
 
 While the handle is open, `archive.entry_count()?` reports how many entries the writer
 has emitted so far — write progress, not the eventual total.
@@ -330,7 +345,7 @@ Four refusals account for almost every failed first attempt:
 | Output file already exists | `ArchiveError::Io` whose inner kind is `AlreadyExists`, detected atomically by the writer's exclusive open rather than by a pre-check. Delete or rename the file yourself; there is no overwrite flag (AD 0017) |
 | `password` is `Some` | `OperationBlocked` (MADR-0027). Reading encrypted archives is unaffected |
 | Format is not in the creatable set | `OperationBlocked`, `format … is not supported for creation via Archive::create` |
-| A libarchive write filter for `tar.zst` or `tar.lz4` is missing | `ArchiveError::Format` from `Archive::create`, before any entry is written |
+| A libarchive write filter for `tar.zst` or `tar.lz4` is missing | `ArchiveError::CodecUnavailable { codec, format, install_instructions }` from `Archive::create`, before any entry is written. It carried a generic `Format` until `b778c2a` (2026-08-21); only a failed format setup still raises `Format` |
 
 Beyond those: a source path the writer cannot represent is refused at the `add_*` call that
 names it, or during the recursive pre-walk — symlinks, sockets, FIFOs, and device nodes as
