@@ -107,20 +107,19 @@ Every extraction entry point that takes `ExtractionOptions` honours
 `options.password`:
 
 ```rust
-use std::path::PathBuf;
 use unified_archive::{Archive, ExtractionOptions};
 
 let archive = Archive::open("secret.zip")?;
-let mut options = ExtractionOptions::default().password("hunter2");
-options.destination = PathBuf::from("./out");
+let options = ExtractionOptions::new("./out").with_password("hunter2");
 let result = archive.extract_all(options)?;
 ```
 
-`ExtractionOptions::password(impl Into<String>)` is a consuming builder over
-the public `password: Option<Password>` field. Assigning the field yourself is
-equivalent; the builder just wraps the string for you.
+`ExtractionOptions::with_password(impl Into<String>)` is a consuming builder
+that wraps the string for you. The `password` field behind it is `pub(crate)`,
+so the builder is the only way in from outside the crate; `password_ref()`
+reads it back.
 
-When the field is set, the extraction call reopens the archive internally
+When the password is set, the extraction call reopens the archive internally
 through `Archive::open_encrypted`, using the path the handle actually reads
 from — for an SFX handle that is the staged payload, not the outer executable —
 and runs against that fresh handle. Two consequences:
@@ -137,8 +136,8 @@ fields that describe disk writes or multi-entry traversal.
 
 ## What the Password type gives you
 
-`Password`, re-exported at the crate root, is the type stored in
-`ExtractionOptions::password` and `CompressionOptions::password`.
+`Password`, re-exported at the crate root, is the type stored behind
+`ExtractionOptions::with_password` and `CompressionOptions`' password setter.
 
 - It is constructed only from Rust strings: `Password::new(impl Into<String>)`,
   or the `From<String>`, `From<&str>`, and `From<&String>` impls. The stored

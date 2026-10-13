@@ -91,16 +91,11 @@ ZIP creation runs through the Rust `zip` crate, and every other creatable format
 
 ```rust
 use std::path::Path;
-use unified_archive::{Archive, ArchiveFormat, CompressionLevel, CompressionOptions, Result};
+use unified_archive::{Archive, CompressionLevel, CompressionOptions, Result, WritableFormat};
 
 fn build_bundle(out: &Path, staging: &Path) -> Result<()> {
-    let options = CompressionOptions {
-        format: ArchiveFormat::TarGzip,
-        level: CompressionLevel::Maximum,
-        password: None,
-        split_size: None,
-        progress: None,
-    };
+    let options = CompressionOptions::for_writable(WritableFormat::TAR_GZIP)
+        .with_level(CompressionLevel::Maximum);
 
     // Optional preflight: same gates as Archive::create, no filesystem access.
     options.validate_for_format()?;
@@ -132,13 +127,8 @@ consumes.
 use:
 
 ```rust
-let options = CompressionOptions {
-    format: ArchiveFormat::SevenZip,
-    level: CompressionLevel::Ultra,
-    password: None,
-    split_size: None,
-    progress: None,
-};
+let options = CompressionOptions::for_writable(WritableFormat::SEVEN_ZIP)
+    .with_level(CompressionLevel::Ultra);
 ```
 
 **Constructor.** `CompressionOptions::new(format)` gives `Normal` level and `None`

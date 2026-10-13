@@ -53,10 +53,10 @@ use unified_archive::Archive;
 let archive = Archive::open("backup.zip")?;
 let report = archive.validate_integrity()?;
 
-if report.failed.is_empty() {
-    println!("{} of {} file entries verified", report.validated, report.total_files);
+if report.failed().is_empty() {
+    println!("{} of {} file entries verified", report.validated(), report.total_files());
 } else {
-    for path in &report.failed {
+    for path in report.failed() {
         eprintln!("damaged: {path}");
     }
 }
@@ -100,11 +100,7 @@ rely on it.
 use unified_archive::{Archive, ExtractionOptions};
 
 let archive = Archive::open("release.zip")?;
-archive.extract_all(ExtractionOptions {
-    destination: "out".into(),
-    verify_crc32: true,
-    ..Default::default()
-})?;
+archive.extract_all(ExtractionOptions::new("out").with_verify_crc32(true))?;
 ```
 
 Two constraints decide whether you can set it at all:
@@ -137,7 +133,7 @@ the format-specific helper directly.
 use unified_archive::stream_crc::{CheckType, extract_stream_checksum};
 
 let sum = extract_stream_checksum("backup.sql.gz")?;
-match sum.check_type {
+match sum.check_type() {
     CheckType::Crc32 => println!("stored CRC32: {:08X}", sum.crc32_value().unwrap()),
     CheckType::Crc64 => println!("stream declares CRC64"),
     CheckType::Sha256 => println!("stream declares SHA-256"),

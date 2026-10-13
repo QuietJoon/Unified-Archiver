@@ -122,15 +122,11 @@ format's multipart capability actually promises.
 ## 5. Extract
 
 ```rust
-use std::path::PathBuf;
 use unified_archive::{Archive, ExtractionOptions};
 
 let archive = Archive::open("backup.part1.rar")?;
-let result = archive.extract_all(ExtractionOptions {
-    destination: PathBuf::from("out"),
-    ..Default::default()
-})?;
-for warning in &result.warnings {
+let result = archive.extract_all(ExtractionOptions::new("out"))?;
+for warning in result.warnings() {
     eprintln!("warning: {warning}");
 }
 ```

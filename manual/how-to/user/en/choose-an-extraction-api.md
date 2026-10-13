@@ -68,7 +68,6 @@ path-matching predicate handed to `extract_some` selects both entries and then f
 overwrite preflight for mapping two entries onto one output path. Ids keep them apart.
 
 ```rust
-use std::path::PathBuf;
 use unified_archive::{Archive, ExtractionOptions};
 
 let archive = Archive::open("backup.zip")?;
@@ -76,17 +75,11 @@ let ids: Vec<usize> = archive
     .list_files()?
     .iter()
     .filter(|entry| entry.is_file())
-    .map(|entry| entry.id)
+    .map(|entry| entry.id())
     .collect();
 
-let result = archive.extract_by_ids(
-    &ids,
-    ExtractionOptions {
-        destination: PathBuf::from("out"),
-        ..Default::default()
-    },
-)?;
-for warning in &result.warnings {
+let result = archive.extract_by_ids(&ids, ExtractionOptions::new("out"))?;
+for warning in result.warnings() {
     eprintln!("warning: {warning}");
 }
 ```
@@ -103,26 +96,22 @@ one pass over the archive with one handle, whatever the size of the selection. T
 is `FnMut`, so it may carry state such as a running byte budget.
 
 ```rust
-use std::path::PathBuf;
 use unified_archive::{Archive, ExtractionOptions};
 
 let archive = Archive::open("sources.tar.gz")?;
 let mut budget: u64 = 64 * 1024 * 1024;
 let result = archive.extract_some(
     |entry| {
-        let size = entry.size.unwrap_or(0);
-        if !entry.path.ends_with(".rs") || size > budget {
+        let size = entry.size().unwrap_or(0);
+        if !entry.path().ends_with(".rs") || size > budget {
             return false;
         }
         budget -= size;
         true
     },
-    ExtractionOptions {
-        destination: PathBuf::from("out"),
-        ..Default::default()
-    },
+    ExtractionOptions::new("out"),
 )?;
-for warning in &result.warnings {
+for warning in result.warnings() {
     eprintln!("warning: {warning}");
 }
 ```

@@ -89,20 +89,17 @@ what you need and act on it after the call returns.
 
 ```rust
 use std::ops::ControlFlow;
-use std::path::PathBuf;
 use unified_archive::{Archive, ExtractionOptions};
 
 let archive = Archive::open("release.tar.zst")?;
-let mut options = ExtractionOptions {
-    destination: PathBuf::from("./out"),
-    ..Default::default()
-};
-options.progress = Some(Box::new(|processed: u64, total: Option<u64>| {
-    if let Some(total) = total {
-        eprintln!("{processed}/{total}");
-    }
-    ControlFlow::Continue(())
-}));
+let options = ExtractionOptions::new("./out").with_progress(
+    |processed: u64, total: Option<u64>| {
+        if let Some(total) = total {
+            eprintln!("{processed}/{total}");
+        }
+        ControlFlow::Continue(())
+    },
+);
 let result = archive.extract_all(options)?;
 ```
 
@@ -148,7 +145,7 @@ cancellation surface, so you match a variant rather than sniffing message text.
 use unified_archive::ArchiveError;
 
 match archive.extract_all(options) {
-    Ok(result) => { /* result.warnings */ }
+    Ok(result) => { /* result.warnings() */ }
     Err(ArchiveError::Cancelled { operation }) => {
         eprintln!("cancelled during {operation}");
     }
@@ -184,22 +181,25 @@ Cancelling means "stop future work", never "undo finished work":
 
 ```rust
 use std::ops::ControlFlow;
-use unified_archive::{Archive, ArchiveFormat, CompressionOptions};
+use unified_archive::{Archive, CompressionOptions, WritableFormat};
 
-let mut options = CompressionOptions::new(ArchiveFormat::TarGzip);
-options.progress = Some(Box::new(|written: u64, _total: Option<u64>| {
-    eprintln!("{written} bytes written");
-    ControlFlow::Continue(())
-}));
+let options = CompressionOptions::for_writable(WritableFormat::TAR_GZIP).with_progress(
+    |written: u64, _total: Option<u64>| {
+        eprintln!("{written} bytes written");
+        ControlFlow::Continue(())
+    },
+);
 
 let mut archive = Archive::create("out.tar.gz", options)?;
 archive.add_directory_recursive("./payload")?;
 archive.finish()?;
 ```
 
-`CompressionOptions` has no `progress` setter, so assign the field; the typed
+`CompressionOptions::with_progress` takes the callback by value, and
+`with_boxed_progress` takes an `Option<Box<dyn ProgressCallback>>`; the field
+itself is `pub(crate)` and cannot be assigned from outside the crate. The typed
 per-format builders `ZipCompressionOptions`, `SevenZCompressionOptions`, and
-`LibarchiveCompressionOptions` do have `progress(Box<dyn ProgressCallback>)`.
+`LibarchiveCompressionOptions` have `progress(Box<dyn ProgressCallback>)`.
 `Archive::create` takes the options by value and moves the callback into the
 chosen writer.
 

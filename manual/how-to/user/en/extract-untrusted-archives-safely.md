@@ -145,13 +145,10 @@ use unified_archive::{Archive, ExtractionOptions};
 
 let destination = PathBuf::from("/var/tmp/incoming-42");
 
-let options = ExtractionOptions {
-    destination: destination.clone(),
-    overwrite: false,
-    verify_crc32: true,   // ZIP source in this example
-    limits: limits.clone(),
-    ..Default::default()
-};
+let options = ExtractionOptions::new(destination.clone())
+    .with_overwrite(false)
+    .with_verify_crc32(true)   // ZIP source in this example
+    .with_limits(limits.clone());
 
 let archive = Archive::open("incoming/payload.zip")?;
 let result = archive.extract_all(options)?;
@@ -224,15 +221,12 @@ distinguish a hostile archive from a broken one:
 use unified_archive::{ArchiveError, ExtractionOptions, Operation};
 
 // The call in section 4 consumed its options, so build a fresh value here.
-let options = ExtractionOptions {
-    destination,
-    verify_crc32: true,
-    limits,
-    ..Default::default()
-};
+let options = ExtractionOptions::new(destination)
+    .with_verify_crc32(true)
+    .with_limits(limits);
 
 match archive.extract_all(options) {
-    Ok(result) => { /* ... inspect result.warnings ... */ }
+    Ok(result) => { /* ... inspect result.warnings() ... */ }
 
     // Limit breached, or a namespace/overwrite conflict in the preflight.
     Err(ArchiveError::OperationBlocked { operation, reason }) => {

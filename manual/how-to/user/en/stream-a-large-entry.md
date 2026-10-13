@@ -195,12 +195,11 @@ this path — including `progress`, so drive your own progress from
 ```rust
 use unified_archive::{Archive, Cap, ExtractionLimits, ExtractionOptions, StreamBound};
 
-let options = ExtractionOptions {
-    limits: ExtractionLimits::builder()
+let options = ExtractionOptions::new(".").with_limits(
+    ExtractionLimits::builder()
         .max_file_size(Cap::Limited(256 * 1024 * 1024))
         .build(),
-    ..Default::default()
-};
+);
 
 let archive = Archive::open("untrusted.tar.gz")?;
 let stream = archive.extract_to_stream_with_options(

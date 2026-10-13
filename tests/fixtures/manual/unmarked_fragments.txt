@@ -27,7 +27,7 @@ manual/how-to/user/en/create-an-archive.md :: Archive::create_seven_zip("out.7z"
 manual/how-to/user/en/create-an-archive.md :: archive.finish()?;   // or archive.close()?, which is the same call
 manual/how-to/user/en/create-an-archive.md :: let format = ArchiveFormat::TarZst;
 manual/how-to/user/en/create-an-archive.md :: let mut archive =
-manual/how-to/user/en/create-an-archive.md :: let options = CompressionOptions {
+manual/how-to/user/en/create-an-archive.md :: let options = CompressionOptions::for_writable(WritableFormat::SEVEN_ZIP)
 manual/how-to/user/en/extract-untrusted-archives-safely.md :: use std::path::PathBuf;
 manual/how-to/user/en/extract-untrusted-archives-safely.md :: use unified_archive::{ArchiveError, ExtractionOptions, Operation};
 manual/how-to/user/en/extract-untrusted-archives-safely.md :: use unified_archive::error::ArchiveWarning;
