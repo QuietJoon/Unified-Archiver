@@ -33,17 +33,32 @@ feature is enabled.
 
 ## `#[non_exhaustive]` types
 
-Nine public types are marked `#[non_exhaustive]`: `ArchiveFormat`, `Support` and
-`FormatCapabilities` in `src/format.rs`; `EntryType` and `FileAttributes` in `src/entry.rs`;
-`ArchiveError`, `Operation` and `ArchiveWarning` in `src/error.rs`; and `SfxDetectionResult`
-in `src/sfx/result.rs`. That is the complete set for version 0.4.0. A `match` over any of
-those enums in downstream code requires a wildcard arm, and `FormatCapabilities` and
-`FileAttributes` cannot be built by struct literal outside the crate despite their public
-fields (`SfxDetectionResult` has no public fields either way). The item tables below repeat
-the marking per type.
+These public types are marked `#[non_exhaustive]`, by module:
 
-`CompressionOptions` is deliberately not marked, so its struct-literal shape stays
-source-compatible through 0.3.
+| Module | Types |
+|---|---|
+| `src/entry.rs` | `EntryType`, `FileAttributes`, `ArchiveEntry` |
+| `src/error.rs` | `ArchiveError`, `Operation`, `ArchiveWarning`, `ResultWithWarnings`, `UnsupportedEntryKind`, `EntrySkipReason` |
+| `src/format.rs` | `ArchiveFormat`, `Support`, `FormatCapabilities` |
+| `src/format/multipart.rs` | `VolumeScheme`, `VolumeName`, `Volume`, `VolumeSet`, `VolumeSetDefect`, `VolumeSetReport` |
+| `src/inspection.rs` | `ValidationReport` |
+| `src/modification.rs` | `ModificationOptions` |
+| `src/options.rs` | `ExtractionOptions`, `CompressionOptions` |
+| `src/sfx/result.rs` | `SfxDetectionResult` |
+| `src/stream_crc/digest.rs` | `StreamChecksum` |
+
+Re-derive the set with
+`grep -rn -A3 '#\[non_exhaustive\]' src --include='*.rs'`; the types under `src/external`
+are Windows- and `external-rar-create`-only and are omitted above.
+
+A `match` over any of those enums in downstream code requires a wildcard arm, and none of
+the structs can be built by struct literal outside the crate — including with
+`..Default::default()`, which the attribute also refuses (`E0639`). Use the constructors and
+`with_*` setters instead. The item tables below repeat the marking per type.
+
+`CompressionOptions`, `ExtractionOptions` and `ModificationOptions` gained the attribute in
+`d952c59` and `804c005` (2026-08-29 and 2026-09-01), so their struct-literal shape is **not**
+source-compatible with earlier releases.
 
 ## Crate-root re-exports
 
@@ -54,10 +69,17 @@ live in `src/lib.rs`.
 
 | Item | Kind |
 |---|---|
-| `Archive` | struct — the single handle type for read, write, and modify sessions |
+| `Archive` | struct — the legacy handle for read, write and modify sessions; **almost every method is `#[deprecated(since = "0.5.0")]`** in favour of `unified_archive::v2` |
 
 `Archive` is `Send` but deliberately not `Sync`: one handle per thread. The `Send` claim is
 pinned by a compile-time assertion in `src/archive.rs`.
+
+`a4c51db` (2026-09-10) deprecated nearly all of `Archive`'s methods — every one this page
+tabulates below — and moved the implementation to the crate-private `ArchiveState`. The
+exceptions are the SFX staging-ceiling constructors and `payload_access`, which have no v2
+counterpart yet. `src/archive/facade.rs`'s module doc carries the authoritative count and
+the per-method replacements. New code should start from the `v2` handles; the tables below
+remain because the facade still compiles and is still what most existing code calls.
 
 ### Entries
 
@@ -68,12 +90,19 @@ pinned by a compile-time assertion in `src/archive.rs`.
 | `EntryType` | enum — `File`, `Directory`, `Symlink`, `HardLink`, `Other`; `#[non_exhaustive]` |
 | `FileAttributes` | struct — `windows: Option<u32>`, `unix_xattr: Option<Vec<(String, Vec<u8>)>>`, `archive_specific: Option<String>`; `#[non_exhaustive]` |
 
-`ArchiveEntry` public fields: `path: String`, `size: Option<u64>`,
-`compressed_size: Option<u64>`, `modified: Option<SystemTime>`, `crc32: Option<u32>`,
-`entry_type: EntryType`, `permissions: Option<u32>`, `created: Option<SystemTime>`,
-`accessed: Option<SystemTime>`, `is_encrypted: bool`, `comment: Option<String>`,
-`attributes: Option<FileAttributes>`, `raw_path: Option<Vec<u8>>`,
-`link_target: Option<String>`, `id: usize`.
+`ArchiveEntry` has no public fields. All fifteen became `pub(crate)` in `db66e9f`
+(2026-09-10) and are read through same-named accessors:
+
+`path() -> &str`, `size() -> Option<u64>`, `compressed_size() -> Option<u64>`,
+`modified() -> Option<SystemTime>`, `created() -> Option<SystemTime>`,
+`accessed() -> Option<SystemTime>`, `crc32() -> Option<u32>`,
+`entry_type() -> EntryType`, `permissions() -> Option<u32>`,
+`comment() -> Option<&str>`, `attributes() -> Option<&FileAttributes>`,
+`raw_path() -> Option<&[u8]>`, `link_target() -> Option<&str>`, `id() -> usize`,
+`is_encrypted() -> bool`.
+
+The type is also `#[non_exhaustive]`, so it cannot be built by struct literal from
+outside the crate either; use the builders below.
 
 `ArchiveEntry` associated functions and methods:
 
@@ -93,12 +122,21 @@ pinned by a compile-time assertion in `src/archive.rs`.
 | `fn is_file(&self) -> bool` | `entry_type == EntryType::File` |
 | `fn is_symlink(&self) -> bool` | `entry_type == EntryType::Symlink` |
 | `fn is_hardlink(&self) -> bool` | `entry_type == EntryType::HardLink` |
+| `fn symlink_at(…) -> ArchiveEntryBuilder` | start a symlink-typed builder |
+| `fn try_symlink_at(…) -> Result<ArchiveEntryBuilder, ArchiveError>` | same, rejecting an empty path |
+| `fn hardlink_at(…) -> ArchiveEntryBuilder` | start a hardlink-typed builder |
+| `fn try_hardlink_at(…) -> Result<ArchiveEntryBuilder, ArchiveError>` | same, rejecting an empty path |
 
 `ArchiveEntryBuilder` setters, each taking and returning `self`: `size(u64)`,
 `compressed_size(u64)`, `modified(SystemTime)`, `created(SystemTime)`,
 `accessed(SystemTime)`, `crc32(u32)`, `permissions(u32)`, `raw_path(Vec<u8>)`,
 `link_target(String)`, `comment(String)`, `encrypted(bool)`,
-`attributes(FileAttributes)`; terminated by `build(self) -> ArchiveEntry`.
+`attributes(FileAttributes)`; terminated by
+`build(self) -> Result<ArchiveEntry, ArchiveError>`.
+
+`build` is **fallible** as of `4726550` (2026-09-10): it rejects an empty path and
+contradictory kind/field combinations, such as a `crc32` or a size on a directory. A
+chain written as if it returned `ArchiveEntry` fails with `E0308`.
 
 ### Formats
 
@@ -156,12 +194,29 @@ directly.
 
 Methods on these types:
 
-- `ExtractionOptions`: `password(mut self, password: impl Into<String>) -> Self`, plus
-  `Default`. All other fields are public and set directly or through struct-update syntax.
-- `CompressionOptions`: `new(format: ArchiveFormat) -> Self`, `format(&self) -> ArchiveFormat`,
-  `password(mut self, password: impl Into<String>) -> Self`,
-  `strip_progress(&self) -> Self` (a copy without the progress callback, which cannot be
-  cloned), `validate_for_format(&self) -> Result<()>`, plus `Default` and a hand-written
+Both option types are `#[non_exhaustive]` with `pub(crate)` fields, so struct literals and
+field access do not compile outside the crate. Build with the constructor, chain `with_*`
+setters, read back through the getters.
+
+- `ExtractionOptions`: constructor `new(destination: impl Into<PathBuf>) -> Self`, plus
+  `Default` (destination `"."`).
+  Setters: `with_password`, `with_overwrite`, `with_preserve_permissions`,
+  `with_preserve_times`, `with_verify_crc32`, `with_limits`, `with_filter`,
+  `with_boxed_filter`, `with_progress`, `with_boxed_progress` — each taking and returning
+  `self`.
+  Getters: `destination_ref`, `password_ref`, `overwrite`, `preserve_permissions`,
+  `preserve_times`, `verify_crc32`, `limits_ref`, `has_filter`, `has_progress`.
+  `6c0b44e` (2026-09-10) gave the setters their `with_` prefixes so the bare names could
+  become getters; code calling `.password(…)` or `.verify_crc32(true)` as setters predates
+  that and no longer compiles.
+- `CompressionOptions`: constructors `for_writable(WritableFormat) -> Self` for a literal
+  format and `try_new(ArchiveFormat) -> Result<Self>` for a computed one.
+  `new(ArchiveFormat)` is **deprecated** (it accepts read-only formats and defers the
+  rejection to `Archive::create`; removed in 0.6.0), as is the `password(…)` setter.
+  Setters: `with_level`, `with_progress`, `with_boxed_progress`.
+  Getters: `format`, `level`, `split_size`, `password_ref`, `has_progress`.
+  Also `strip_progress(&self) -> Self` (a copy without the progress callback, which cannot
+  be cloned), `validate_for_format(&self) -> Result<()>`, `Default`, and a hand-written
   `Debug` that omits the password. It does not implement `Clone`.
 - `ZipCompressionOptions` and `SevenZCompressionOptions`: `new() -> Self`,
   `level(mut self, l: CompressionLevel) -> Self`,
@@ -263,10 +318,13 @@ Its constructors are crate-private — instances come from `Archive::extract_to_
 | `Operation` | enum — stable operation labels carried in error fields; `#[non_exhaustive]` |
 | `Result` | type alias — `Result<T> = std::result::Result<T, ArchiveError>` |
 
-`ArchiveWarning` (also `#[non_exhaustive]`) and `ResultWithWarnings<T>` are **not**
-re-exported at the crate root even though they appear in public signatures. Reach them
-through the public `error` module: `unified_archive::error::ArchiveWarning`,
-`unified_archive::error::ResultWithWarnings`.
+| `ArchiveWarning` | enum — non-fatal findings carried alongside a success; `#[non_exhaustive]` |
+| `ResultWithWarnings<T>` | struct — a value plus its warnings; `#[non_exhaustive]`, fields `pub(crate)`, read through `value()`, `warnings()`, `has_warnings()`, `into_value()`, `into_parts()` |
+
+All five resolve at the crate root: `src/lib.rs` has
+`pub use error::{ArchiveError, ArchiveWarning, Operation, Result, ResultWithWarnings};`,
+present since `b778c2a` (2026-08-21). `unified_archive::error::…` also works, since `error`
+is a public module.
 Full detail: [Errors and warnings](errors-and-warnings.md).
 
 ### Password
@@ -283,26 +341,29 @@ Full detail: [Errors and warnings](errors-and-warnings.md).
 | Item | Declared in | Kind |
 |---|---|---|
 | `MultipartLayout` | `src/inspection.rs` | enum — `Single { path: PathBuf }`, `Multi { parts: Vec<PathBuf> }` |
-| `ValidationReport` | `src/inspection.rs` | struct — `total_entries: usize`, `total_files: usize`, `validated: usize`, `failed: Vec<String>` |
-| `ModificationOptions` | `src/modification.rs` | struct — four public fields plus `new()`, `with_backup(&str)`, `without_metadata_preservation()`, `Default` |
+| `ValidationReport` | `src/inspection.rs` | struct — `#[non_exhaustive]`; counts read through `total_entries()`, `total_files()`, `validated()`, `failed() -> &[String]`, `is_clean()` |
+| `SizedContentTotal` | `src/inspection.rs` | struct — the typed size term returned beside a content digest; `sized_bytes()`, `exact()`, `is_complete()`, `sized_entries()`, `unsized_entries()` |
+| `ModificationOptions` | `src/modification.rs` | struct — `#[non_exhaustive]`; `new()`, `with_backup(&str)`, `with_compression(..)`, `without_metadata_preservation()`, `Default` |
+| `RateLimiter` | `src/options.rs` | struct — progress-callback throttle; also at `unified_archive::options::RateLimiter` |
+| `WritableFormat` | `src/options/writable_format.rs` | struct — a format proven creatable; `new()`, `ALL`, and `ZIP`/`SEVEN_ZIP`/`TAR`/`TAR_GZIP`/… constants |
 
-`inspection` and `modification` are `pub(crate)` modules, so these three types are reachable
-only through the crate-root re-export.
+`inspection` and `modification` are `pub(crate)` modules, so the types declared there are
+reachable only through the crate-root re-export.
 
-`ModificationOptions` public fields, with the values `new()` (and therefore `Default`) sets:
+`ModificationOptions` settings, with the values `new()` (and therefore `Default`) sets:
 
-| Field | Type | `new()` value |
-|---|---|---|
-| `preserve_metadata` | `bool` | `true` |
-| `create_backup` | `bool` | `false` |
-| `backup_suffix` | `String` | `".bak"` |
-| `compression` | `Option<CompressionOptions>` | `None` |
+| Setting | Type | `new()` value | Read with | Set with |
+|---|---|---|---|---|
+| preserve metadata | `bool` | `true` | `preserve_metadata()` | `without_metadata_preservation()` |
+| create backup | `bool` | `false` | `create_backup()` | `with_backup(&str)` |
+| backup suffix | `String` | `".bak"` | `backup_suffix()` | `with_backup(&str)` |
+| compression | `Option<CompressionOptions>` | `None` | `compression_ref()` | `with_compression(..)` |
 
-The type is not `#[non_exhaustive]`, so all four fields can be assigned directly or through
-struct-update syntax. `with_backup` sets `create_backup` to `true` and `backup_suffix` to
-its argument, falling back to `".bak"` when the argument is empty or contains `/` or `\`;
-`commit_changes` re-validates `backup_suffix` because a caller can assign the field without
-going through the builder.
+The type is `#[non_exhaustive]` with `pub(crate)` fields, so neither a struct literal nor a
+field assignment compiles outside the crate. `with_backup` sets create-backup to `true` and
+the suffix to its argument, falling back to `".bak"` when the argument is empty or contains
+`/` or `\`; `commit_changes` re-validates the suffix anyway, because the crate itself can
+still set it without going through the builder.
 
 ## Public modules
 
@@ -314,8 +375,8 @@ going through the builder.
 | `format` | — | `ArchiveFormat`, `FormatCapabilities`, `Support`, and `format_from_extension(path: &Path) -> Option<ArchiveFormat>` |
 | `options` | — | every options type above, plus `RateLimiter` (`new()`, `with_interval(Duration)`, `should_update()`, `should_call()`, `Default`) |
 | `password` | — | `Password` |
-| `security` | — | the limit types above, plus the `pub` constants `DEFAULT_MAX_TOTAL_SIZE`, `DEFAULT_MAX_FILE_SIZE`, `DEFAULT_MAX_COMPRESSION_RATIO`, `DEFAULT_MAX_ENTRY_COUNT`, `DEFAULT_MAX_SFX_PAYLOAD_SIZE`, `MAX_COMMENT_SIZE` |
-| `sfx` | — | submodules `detection`, `result`, `stub_types`; re-exports `detect_sfx`, `SfxConfidence`, `SfxDetectionResult`, `StubType`. `sfx::limits` and `sfx::signatures` are `pub(crate)`. |
+| `security` | — | the limit types above, the process-wide write-side naming policy `ArchivePathPolicy` with `archive_path_policy()`, `set_archive_path_policy()`, `with_archive_path_policy()` and `validate_archive_internal_path_as()`, plus the `pub` constants `DEFAULT_MAX_TOTAL_SIZE`, `DEFAULT_MAX_FILE_SIZE`, `DEFAULT_MAX_COMPRESSION_RATIO`, `DEFAULT_MAX_ENTRY_COUNT`, `DEFAULT_MAX_SFX_PAYLOAD_SIZE`, `MAX_COMMENT_SIZE` |
+| `sfx` | `feature = "sfx"` | submodules `detection`, `result`, `stub_types`; re-exports `detect_sfx`, `SfxConfidence`, `SfxDetectionResult`, `StubType`. `sfx::limits` and `sfx::signatures` are `pub(crate)`. |
 | `stream_crc` | — | `StreamChecksum`, `CheckType`, and the four extraction functions |
 | `streaming` | — | `StreamBound`, `StreamingExtractor` |
 | `v2` | `feature = "v2-api"` | `ReadArchive`, `WriteArchive`, `ModifyArchive` |
@@ -357,7 +418,10 @@ spelled out where it aids reading. `Result<T>` is the crate alias.
 |---|---|
 | `fn open(path: impl AsRef<Path>) -> Result<Self>` | detect the format and open a read handle |
 | `fn open_encrypted(path: impl AsRef<Path>, password: impl AsRef<str>) -> Result<Self>` | open a read handle with a password for encrypted content |
-| `fn open_at_offset(path: impl AsRef<Path>, offset: u64) -> Result<Self>` | open the archive embedded at a byte offset, staging the payload to a temporary file |
+| `fn open_at_offset(path: impl AsRef<Path>, offset: u64) -> Result<Self>` | open the archive embedded at a byte offset. ZIP, RAR and 7z payloads behind an SFX-shaped path are opened **in place** at the offset — nothing is copied and no staging ceiling applies (DCR-015). Only the libarchive formats, and inputs the in-place gate declines, are staged to a temporary file. `offset == 0` is equivalent to `Archive::open` |
+| `fn open_sfx_with_limits(path: impl AsRef<Path>, limits: &ExtractionLimits) -> Result<Self>` | `sfx` feature. As `open_sfx`, with the staging ceiling taken from `limits` instead of the default. **Not** deprecated: there is no v2 counterpart |
+| `fn open_with_sfx_progress_and_limits(path: impl AsRef<Path>, progress: Option<SfxStagingProgress>, limits: &ExtractionLimits) -> Result<Self>` | `sfx` feature. Staging progress and ceiling together. **Not** deprecated |
+| `fn open_at_offset_with_limits(path: impl AsRef<Path>, offset: u64, limits: &ExtractionLimits) -> Result<Self>` | `sfx` feature. As `open_at_offset`, bounding any staging copy it still has to make. **Not** deprecated |
 | `fn open_sfx(path: impl AsRef<Path>) -> Result<Self>` | detect a self-extracting archive and open its embedded payload |
 | `fn open_with_sfx_progress(path: impl AsRef<Path>, progress: Option<SfxStagingProgress>) -> Result<Self>` | same, reporting and optionally cancelling payload staging |
 | `fn detect_sfx(path: impl AsRef<Path>) -> Result<SfxDetectionResult>` | run the SFX detection pipeline without opening the payload |
@@ -389,11 +453,14 @@ and [How to open password-protected archives](../../../how-to/user/en/open-passw
 | `fn find_entries(&self, path: &str) -> Result<Vec<ArchiveEntry>>` | every entry with that path, for archives holding duplicates |
 | `fn validate_integrity(&self) -> Result<ValidationReport>` | verify entry checksums and report totals plus failures |
 | `fn calculate_archive_crc(&self) -> Result<u32>` | wrapping sum of the entries' CRC32 values |
-| `fn calculate_content_multiset_digest_and_size(&self) -> Result<(String, u64)>` | content-identity digest and total uncompressed size in one pass |
+| `fn calculate_content_multiset_digest_and_size(&self) -> Result<(String, SizedContentTotal)>` | content-identity digest and the typed size total in one pass |
 | `fn calculate_manifest_digest(&self) -> Result<String>` | source-compatible shim returning only the digest |
-| `fn calculate_manifest_summary(&self) -> Result<(String, u64)>` | source-compatible shim for the digest-and-size pair |
+| `fn calculate_manifest_summary(&self) -> Result<(String, SizedContentTotal)>` | shim for the digest-and-size pair. The size term became `SizedContentTotal` in `62129b9` (2026-09-03) so that an archive with unsized entries cannot report a total that looks exact; destructuring it as `u64` does not compile |
 | `fn detect_multipart(&self) -> Result<(bool, Vec<PathBuf>)>` | legacy multipart probe; `WriteModeOnly` on a write handle |
 | `fn multipart_layout(&self) -> Result<MultipartLayout>` | typed replacement for `detect_multipart` |
+| `fn validate(&self) -> Result<()>` | structural validation of the open handle |
+| `fn volume_set_report(&self) -> Result<VolumeSetReport>` | the typed volume-set verdict, including which volumes are missing |
+| `fn take_backend_warnings(&self) -> Vec<ArchiveWarning>` | drain warnings the backend accumulated outside a `ResultWithWarnings` |
 | `fn check_symlinks(&self) -> Result<Vec<ArchiveWarning>>` | warnings for the link entries extraction would skip |
 
 The digest is a content multiset: archives with identical file contents but different paths
@@ -456,6 +523,7 @@ A modify handle queues operations and applies them at commit time.
 | `fn pending_operations(&self) -> Result<usize>` | queued additions, removals, and directory entries; `OperationBlocked` outside modify mode |
 | `fn clear_operations(&mut self) -> Result<()>` | discard the queue; `OperationBlocked` outside modify mode |
 | `fn commit_changes(mut self) -> Result<()>` | apply the queue by rewriting the archive; consumes the handle |
+| `fn commit_changes_with_warnings(self) -> Result<ResultWithWarnings<()>>` | `modify` feature. As `commit_changes`, returning the warnings the rewrite produced (entries dropped, metadata not representable) instead of discarding them |
 
 Why the archive is rewritten: [Why modification rewrites the archive](../../../explanation/developer/en/modification-is-a-rewrite.md).
 Recipe: [How to add, replace, or remove entries in an existing archive](../../../how-to/user/en/modify-a-zip-or-7z.md).
