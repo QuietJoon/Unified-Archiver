@@ -298,13 +298,14 @@ the by-path stream". The modify rewrite (`retained_stream` in `src/modification.
 one from `extract_to_stream_by_listing_id` the same way. Either way the caller receives a
 result or some other error.
 
-Only the first of those fallbacks is taken with the shipped backends. ZIP and 7z do not
-override `visit_payloads_by_listing_id`, so their CRC-less entries (ZIP AE-2 AES entries, and
-7z entries stored without the optional `kCRC` digest) are resolved one by one, through the
-sink route. Every backend implements the sink route, and every backend that can list a
-CRC-less entry or be modified implements the id-addressed stream, so the other fallbacks are
-dormant. They exist so a future backend that wires up none of these methods gets a defined
-answer instead of a silently wrong one.
+Only the first of those fallbacks is taken with the shipped backends. Only libarchive
+overrides `visit_payloads_by_listing_id`, so the CRC-less entries of the other backends (ZIP
+AE-2 AES entries, 7z entries stored without the optional `kCRC` digest, and RAR entries
+hashed with BLAKE2 or split across volumes) are resolved one by one, through the sink route.
+Every backend implements the sink route, which the per-entry resolver tries first, and the
+modify rewrite reads its source through libarchive, which implements the id-addressed stream,
+so the other fallbacks are dormant. They exist so a future backend that wires up none of
+these methods gets a defined answer instead of a silently wrong one.
 
 ### `OperationBlocked`
 
