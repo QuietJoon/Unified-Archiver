@@ -159,15 +159,18 @@ pub enum ArchiveError {
     /// Feature not yet implemented (deferred to future phase).
     ///
     /// **An internal signalling variant — no public call path returns
-    /// it** (verified 2026-09-03, ti-9909d449). Both producers are
-    /// `ReadBackend` trait defaults that mean "this backend has no fast
-    /// path", not "this failed":
-    /// `extract_to_stream_by_listing_id` and `visit_payloads_by_listing_id`.
-    /// Every one of their callers lives under
+    /// it** (verified 2026-09-03, ti-9909d449; producer list re-checked
+    /// 2026-10-14). The producers are three `ReadBackend` trait defaults
+    /// that mean "this backend has no fast path", not "this failed":
+    /// `extract_to_stream_by_listing_id`,
+    /// `stream_payload_to_sink_by_listing_id` and
+    /// `visit_payloads_by_listing_id`. Their callers live under
     /// [`Archive::calculate_content_multiset_digest_and_size`](crate::Archive::calculate_content_multiset_digest_and_size)
-    /// and catches the variant to take a slower equivalent route — the
-    /// by-path stream, or the per-entry CRC resolver instead of the
-    /// single-pass walk. The digest is identical either way, so the
+    /// and the modify commit's replay of retained entries, and each one
+    /// catches the variant to take a slower route — the by-path stream,
+    /// the reader route instead of the sink, or the per-entry CRC resolver
+    /// instead of the single-pass walk. That route yields the same result,
+    /// or refuses a duplicate path it cannot address unambiguously, so the
     /// variant never escapes to a caller.
     ///
     /// Treat it as a control-flow token, not an error a user will meet:
@@ -930,7 +933,11 @@ impl std::fmt::Display for EntrySkipReason {
 /// Warning emitted during archive operations (FR-022).
 ///
 /// Warnings indicate non-fatal conditions that may require user attention.
-/// Currently emitted only by the extraction path. The enum is
+/// Emitted by bulk extraction, by the modify commit's rewrite (surfaced
+/// only through `Archive::commit_changes_with_warnings`), and, as
+/// `BackendAdvisory`, by any libarchive-backed operation that has no
+/// warning list of its own, which records it on the handle for
+/// `take_backend_warnings`. The enum is
 /// `#[non_exhaustive]` so future variants can be added without
 /// breaking existing callers.
 #[derive(Debug, Clone, PartialEq, Eq)]

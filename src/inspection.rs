@@ -430,11 +430,14 @@ impl ArchiveState {
         ) {
             Ok(reader) => reader,
             // A backend with no id-based stream hits the trait default.
-            // Every backend that can list a CRC-less file entry overrides
-            // it — libarchive for the TAR family and ISO, the zip crate for
-            // AE-2 AES entries (DCR-012), sevenz-rust2 for entries lacking
-            // the optional kCRC digest — so this arm is the safety net for
-            // a *future* CRC-less backend, not a live path. It is a
+            // libarchive (TAR family, ISO), the zip crate (AE-2 AES entries,
+            // DCR-012) and sevenz-rust2 (entries lacking the optional kCRC
+            // digest) override it. UnRAR does not, although it does list
+            // CRC-less file entries (BLAKE2-hashed RAR5 files, files split
+            // across volumes); it never gets here because it implements the
+            // sink route tried above, as every shipped backend does. So this
+            // arm is the safety net for a *future* backend with neither
+            // route, not a live path. It is a
             // fail-closed net rather than a silent one: the by-path stream
             // runs `security::validate_single_entry`, which refuses
             // duplicate paths, so such a backend would surface

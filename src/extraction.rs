@@ -1207,10 +1207,13 @@ impl ValidatedSource<'_> {
     /// regular file the caller pulled from a fresh listing, so the only
     /// residual policy is the `ExtractionLimits` budget.
     ///
-    /// Backends without an id-based stream — every non-libarchive backend,
-    /// none of which surface CRC-less file entries in practice — return
-    /// [`ArchiveError::NotImplemented`] from the trait default; the caller
-    /// falls back to the path-based stream so their behavior is unchanged.
+    /// The modify commit's replay of retained entries also streams by id,
+    /// for the same reason. ZIP, 7z and libarchive implement the id-based
+    /// stream. UnRAR does not: it returns [`ArchiveError::NotImplemented`]
+    /// from the trait default, and the caller falls back to the path-based
+    /// stream. Neither caller reaches UnRAR in practice. The digest resolver
+    /// tries the sink route first, which UnRAR implements, and the modify
+    /// commit reads its source through libarchive (AD 0071).
     ///
     /// [`check_single_entry_safe`]: crate::security::check_single_entry_safe
     pub(crate) fn extract_to_stream_by_id(

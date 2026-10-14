@@ -1302,21 +1302,25 @@ impl Default for RateLimiter {
 
 /// Progress + cancellation hook for SFX payload staging (R0075-0003).
 ///
-/// `Archive::open` on a self-extracting archive copies the embedded
-/// archive payload into a tempfile so a normal backend can re-open it
-/// at offset zero. Large payloads (multi-GB installers) make this copy
-/// observable, so the public open API can carry a hook that observes
-/// cumulative bytes copied and may abort the copy partway through.
+/// When opening a self-extracting archive has to stage the embedded
+/// archive payload, it copies the payload into a tempfile so a normal
+/// backend can re-open it at offset zero. Large payloads (multi-GB
+/// installers) make this copy observable, so the public open API can carry
+/// a hook that observes cumulative bytes copied and may abort the copy
+/// partway through. A ZIP, RAR or 7z payload read in place (DCR-015) is
+/// never copied, so the hook never fires for it.
 ///
 /// Build with [`SfxStagingProgress::new`] for an observe-only callback,
 /// or [`SfxStagingProgress::with_cancel`] when the closure also needs
-/// to signal cancellation. Pass the value to
-/// [`Archive::open_with_sfx_progress`](crate::Archive::open_with_sfx_progress).
+/// to signal cancellation. Pass the value, wrapped in `Some`, to
+/// `v2::ReadArchive::open_with_sfx_progress`, or to
+/// [`Archive::open_with_sfx_progress_and_limits`](crate::Archive::open_with_sfx_progress_and_limits)
+/// to stage under a caller-chosen payload ceiling.
 ///
 /// # Cancellation
 ///
-/// When `with_cancel`'s callback returns `false`, staging aborts and
-/// `Archive::open_with_sfx_progress` returns
+/// When `with_cancel`'s callback returns `false`, staging aborts and the
+/// open returns
 /// [`ArchiveError::Cancelled { operation: "sfx_staging" }`](crate::ArchiveError::Cancelled).
 /// The partial tempfile is dropped automatically.
 pub struct SfxStagingProgress {
