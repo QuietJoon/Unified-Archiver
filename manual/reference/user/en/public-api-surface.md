@@ -567,12 +567,16 @@ Constructors: `open(path: impl AsRef<Path>)`, `open_encrypted(path, password: im
 
 Methods mirror the read side of `Archive`: `path`, `format`, `extension_format`,
 `is_encrypted`, `is_solid`, `has_recovery_record`, `recovery_percentage`, `list_files`,
-`list_files_for_limits`, `entry_count`, `find_entry`, `find_entries`, `validate_integrity`,
-`multipart_layout`, `detect_multipart`, `check_symlinks`, `calculate_archive_crc`,
-`calculate_manifest_digest`, `calculate_manifest_summary`,
-`calculate_content_multiset_digest_and_size`, `extract_all`, `extract_file`,
-`extract_files`, `extract_by_ids`, `extract_some`, `extract_filtered`, `extract_to_memory`,
-`extract_to_memory_with_options`, `extract_to_stream`, `extract_to_stream_with_options`.
+`list_files_for_limits`, `entry_count`, `find_entry`, `find_entries`, `validate`,
+`validate_integrity`, `multipart_layout`, `detect_multipart`, `volume_set_report`,
+`check_symlinks`, `calculate_archive_crc`, `calculate_manifest_digest`,
+`calculate_manifest_summary`, `calculate_content_multiset_digest_and_size`,
+`take_backend_warnings`, `extract_all`, `extract_file`, `extract_files`, `extract_by_ids`,
+`extract_some`, `extract_filtered`, `extract_to_memory`, `extract_to_memory_with_options`,
+`extract_to_stream`, `extract_to_stream_with_options`. The read-side `Archive` methods with no
+counterpart here are `open_sfx_with_limits`, `open_at_offset_with_limits`,
+`open_with_sfx_progress_and_limits` and `payload_access`, which is why those carry no
+`#[deprecated]`.
 
 ### `WriteArchive`
 
