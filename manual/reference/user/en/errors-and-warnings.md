@@ -22,9 +22,10 @@ synced_hash: 46ef41fe34385cd3324954646d0bf7bf3a8c59fe097ff0169a4804c8e7c024fb
 
 # Errors and warnings
 
-Everything on this page lives in `src/error.rs` unless stated otherwise. Three types make
-up the error surface: `ArchiveError` (the single failure type), `ArchiveWarning` (a
-non-fatal condition), and `ResultWithWarnings<T>` (a success value carrying warnings).
+Everything on this page lives in `src/error.rs` unless stated otherwise. The error surface
+is `ArchiveError` (the single failure type), `ArchiveWarning` (a non-fatal condition), and
+`ResultWithWarnings<T>` (a success value carrying warnings), plus the supporting enums
+`Operation`, `UnsupportedEntryKind`, and `EntrySkipReason`.
 
 ## `Result` alias
 
@@ -55,6 +56,7 @@ The variants, in declaration order:
 | `Io` | `operation: String`, `path: PathBuf`, `source: std::io::Error` |
 | `Format` | `format: Option<ArchiveFormat>`, `message: String` |
 | `Corruption` | `path: String`, `details: String` |
+| `IntegrityScanAborted` | `path: String`, `entry: String`, `reason: String`, `failed_before_abort: Vec<String>` |
 | `Password` | `message: String` |
 | `Unsupported` | `operation: String`, `format: ArchiveFormat`, `details: Option<String>` |
 | `CodecUnavailable` | `codec: String`, `format: ArchiveFormat`, `install_instructions: String` |
@@ -75,9 +77,17 @@ a file extension.
 I/O error during {operation}: {path} ({source})
 ```
 
-`path` is rendered with `Path::display()`. `operation` is a short verb chosen by the call
-site — `"open"`, `"read"`, `"write"`, `"copy"`, `"flush"` and similar — not one of the
-`Operation` labels below.
+`path` is rendered with `Path::display()`. `operation` is a free-form string chosen by the
+call site. Most sites pass a short verb — `"open"`, `"read"`, `"write"`, `"copy"`, `"flush"`
+and similar — but some pass one of the `Operation` labels below instead, for example
+`"add_file_from_path_as"` or `"add_directory_recursive"` when the source path cannot be
+read, `"create"` from both writers when the final sync fails (and from the ZIP writer when
+it cannot create its output file), `"commit_changes"` from the modify rewrite, and
+`"extract_to_stream"` from the libarchive stream reader. The same failure can carry
+different strings on different backends (the libarchive writer reports a failed
+output-file creation as `"write_open"`), and the
+UnRAR backend's `"create"` is a verb that happens to equal a label. Do not use the string
+to tell a verb from a label.
 
 Raised wherever a filesystem or descriptor call fails: opening or reading the archive
 during format detection (`ArchiveFormat::detect` in `src/format.rs`), creating destination
@@ -114,7 +124,14 @@ Corruption detected in '{path}': {details}
 Raised on CRC32 verification failure, where `details` reads
 `CRC32 mismatch: expected {expected:08X}, got {actual:08X}` (see
 `security::verify_crc32_value` in `src/security.rs`), and on decode failures inside an entry
-reported by the ZIP, libarchive, UnRAR, and 7z backends.
+reported by the ZIP, libarchive, UnRAR, and 7z backends. One exception: on a 7z entry that
+is encrypted while the handle carries a password, the 7z backend reports a failed decode as
+`Password` instead, because 7z AES cannot tell a wrong key from damaged ciphertext (see the
+rustdoc on `ArchiveError::Password`).
+
+It is also raised on the write side when a source hands a writer a different number of
+bytes than it declared. `ArchiveError::declared_length_mismatch` builds that error; its
+`details` begin `payload over-produced:` or `payload under-produced:`.
 
 `path` names whichever object was found corrupt — usually the archive-internal entry path, but
 several backend sites report the archive's own filesystem path instead (a corrupt stream map or
@@ -128,9 +145,30 @@ reports a short decode against an authoritative declared size, and `map_entry_re
 translates a decoder-reported checksum failure into `Corruption` with the details
 `CRC32 mismatch reported by the entry decoder` rather than into `Io`.
 
-CRC32 checking during extraction only happens when `ExtractionOptions::verify_crc32` is
-set; `Archive::validate_integrity` always checks. See
+CRC32 checking during extraction only happens when `ExtractionOptions::with_verify_crc32(true)`
+was set; `v2::ReadArchive::validate_integrity` always checks. See
 [How to verify an archive's integrity](../../../how-to/user/en/verify-archive-integrity.md).
+
+### `IntegrityScanAborted`
+
+```text
+Integrity scan of '{path}' was abandoned at entry '{entry}' and its results are incomplete: {reason}. {n} entr{y|ies} had already failed; every entry after this point is untested, not passed
+```
+
+`{n}` is `failed_before_abort.len()`, and the word is `entry` when it is 1 and `entries`
+otherwise.
+
+Raised only by the 7z backend's integrity scan (`SevenZArchive::test_integrity` in
+`src/ffi/sevenz_wrapper.rs`), which `validate_integrity` reaches. A scan normally records a
+corrupt entry in the returned report and moves on. It gives up instead when the shared
+solid-block cursor can no longer be trusted: either the drain that should re-align it after
+a corrupt entry fails, or an entry decodes past its declared size. Every verdict after that
+point would be read from the wrong offset.
+
+`path` is the archive's filesystem path and `entry` the entry being processed when the scan
+stopped. `failed_before_abort` lists the entries already known to have failed, including
+`entry` itself. Those verdicts are trustworthy, but the list is complete only up to the
+abort point: entries after it are untested, not passed.
 
 ### `Password`
 
@@ -140,7 +178,8 @@ Password error: {message}
 
 Raised by the ZIP, 7z, RAR, and libarchive read paths when an entry or header is encrypted
 and no password was supplied, or the supplied password is rejected. The `message` text is
-backend-specific.
+backend-specific. On an encrypted 7z entry read with a password, it can also mean a damaged
+payload (see `Corruption` above).
 
 ### `Unsupported`
 
@@ -164,10 +203,23 @@ Raised when the requested operation has no implementation for the detected forma
 {codec} codec not available for {format:?} format. {install_instructions}
 ```
 
-No code path in the crate constructs this variant; it is produced only by
-`ArchiveError::codec_unavailable` (see [Convenience constructors](#convenience-constructors))
-and its own unit tests. A missing compression codec surfaces instead as a `Format` or `Io`
-error from the backend.
+Raised on the write side. When creating a `TarGzip`, `TarBzip2`, `TarXz`, `TarZst`,
+`TarLz4`, or `TarLzma` archive, the libarchive writer registers the `gzip`, `bzip2`, `xz`,
+`zstd`, `lz4`, or `lzma` compression filter; if the registration does not return
+`ARCHIVE_OK`, either because libarchive refuses it or because it falls back to an external
+program and warns (as a libarchive built without libzstd does),
+`codec_unavailable_with_detail` in `src/ffi/libarchive_wrapper/writer.rs` returns this
+variant with `codec` set to that filter name. `install_instructions` is the text from the
+codec mapping under [Convenience constructors](#convenience-constructors), with
+libarchive's own message appended when it is not blank:
+`{instructions} (libarchive reported: {detail})`.
+
+On Windows with the non-default `external-rar-create` feature, a missing RAR command-line
+tool also maps to `CodecUnavailable`, through `impl From<RarCliError> for ArchiveError` in
+`src/external/rar.rs`.
+
+No read path constructs it: a decoder that is missing at extraction time surfaces as the
+backend's ordinary read error.
 
 ### `WriteModeOnly`
 
@@ -175,10 +227,27 @@ error from the backend.
 Operation '{operation}' cannot be performed: archive is in write mode
 ```
 
-Raised when a read-side call is made on a handle returned by `Archive::create` (or one of
-the typed `create_*` constructors). Concrete sites include
-`Archive::has_recovery_record`, `Archive::recovery_percentage`, `Archive::is_solid`,
-`Archive::detect_multipart`, and `Archive::extract_file` against the ZIP writer backend.
+Raised when a read-side call is made on a write-mode handle: an `Archive` returned by the
+deprecated `Archive::create` or one of its typed `create_*` constructors. `v2::WriteArchive`
+has no listing or extraction methods, so the v2 API never makes these calls on a write
+handle.
+
+The mode gate `dispatch_read_archive` (`src/backend.rs`) refuses a write-mode handle with
+the label of the first gated call the entry point makes, and that label is often not the
+entry point's own name. A call that lists the archive before doing its own work fails at
+that listing step, with `operation == "list_files"` under default options. Among those
+calls are `extract_all`, `extract_some`, `extract_filtered`, `extract_files` and
+`extract_by_ids` with a non-empty selection, `extract_file`, `validate_integrity`,
+`find_entry`, `check_symlinks`, and the digest calls; the `ArchiveBackend::Write(_)` arm in
+`ArchiveState::extract_file` (`src/extraction.rs`), which would answer `"extract_file"`, is
+therefore not reached first. With `with_verify_crc32(true)` on a libarchive-backed handle,
+the extraction calls return `Unsupported` before they list. `extract_to_memory` and
+`extract_to_stream` skip the listing on a write-mode handle and report their own labels.
+`Archive::has_recovery_record`, `Archive::recovery_percentage`, `Archive::is_solid`, and
+`Archive::detect_multipart` check the mode themselves and use their method names as the
+label; `Archive::volume_set_report` and `Archive::multipart_layout` go through the same
+check and also report `"detect_multipart"`. Do not match on `operation` to identify the
+call.
 
 ### `ReadOnlyBackend`
 
@@ -187,13 +256,19 @@ Operation '{operation}' cannot be performed: backend is read-only
 ```
 
 Raised when a write-side call is made on a handle that has no writer: the `as_write` and
-`require_write_mode` gates in `src/creation.rs` reject every `add_*` call on a read handle.
+`require_write_mode` gates in `src/creation.rs` reject the creation calls
+(`add_file_from_data`, `add_file_from_path`, `add_file_from_path_as`, `add_directory`, and
+`add_directory_recursive`) on a read- or modify-mode `Archive`. Only `v2::WriteArchive`
+exposes those calls in the v2 API, and it is always in write mode, so the v2 API never fails
+this check.
 
 The shared `finalize_write_backend` helper in `src/archive.rs` also has `ReadOnlyBackend`
-arms, for the UnRAR, 7z, and ZIP-reader backends, but they are unreachable from the public
-API: `Archive::finish` invokes the helper only in write mode, and write mode is entered only
-through `Archive::create` (and the typed `create_*` constructors that delegate to it), which
-builds a ZIP-writer or libarchive backend. `finish` on a read-mode handle returns `Ok(())`.
+arms, one for each read backend (libarchive, UnRAR, 7z, and the ZIP reader), plus a
+`Write(_)` catch-all compiled only into a build with neither the `zip-write` nor the
+`libarchive` feature. None of them is reachable from the public API: `finish` invokes the
+helper only in write mode, and write mode is entered only through the `create` constructors
+(`Archive::create`, `v2::WriteArchive::create`, and the typed `create_*` variants), which
+build a ZIP-writer or libarchive backend. `finish` on a read-mode handle returns `Ok(())`.
 
 ### `NotImplemented`
 
@@ -201,26 +276,35 @@ builds a ZIP-writer or libarchive backend. `finish` on a read-mode handle return
 Operation '{operation}' is not yet implemented: {reason}
 ```
 
-Two sites raise it, both of them default implementations on the internal `ReadBackend`
-trait (`src/backend.rs`), and both labelled with the operation `extract_to_stream`:
-`extract_to_stream_by_listing_id`, whose `reason` reads `id-based streaming is not
-implemented for backend {type name}`, and `visit_payloads_by_listing_id`, whose `reason`
-reads `single-traversal payload resolution is not implemented for backend {type name}`.
-The libarchive backend overrides both. The ZIP backend overrides the first, because its
-AE-2 AES entries list no CRC32 and so must be read by listing id rather than by name. 7z and
-RAR/RAR5 override neither, and the 7z backend really does reach the default: a 7z archive
-that omits the optional `kCRC` digest lists `crc32 = None` for the affected entries — a
-no-stream empty file is the usual case — so the digest walk falls through to the by-path
-stream, which resolves them as long as their paths are unambiguous.
+The raisers are default implementations on the internal `ReadBackend` trait
+(`src/backend.rs`), all labelled with the operation `extract_to_stream`. Each `reason` ends
+with the backend's type name:
 
-No public API surfaces the variant, and no caller ever observes it. Both raisers are consumed
-inside the content-multiset digest walk in `src/inspection.rs`:
-`Archive::calculate_content_multiset_digest_and_size` reads a `NotImplemented` from the
-single-traversal attempt as "this backend has no one-pass walk" and resolves entry by entry
-instead, and the per-entry resolver reads one from the id-addressed stream as "fall back to
-the by-path stream". Either way the caller receives a digest or some other error. The variant
-exists so a future backend that wires up neither method gets a defined answer instead of a
-silently wrong one.
+| Default method | `reason` | Overridden by |
+|---|---|---|
+| `extract_to_stream_by_listing_id` | `id-based streaming is not implemented for backend {type name}` | ZIP, 7z, libarchive |
+| `stream_payload_to_sink_by_listing_id` | `sink-based payload streaming is not implemented for backend {type name}` | ZIP, 7z, libarchive, UnRAR |
+| `visit_payloads_by_listing_id` | `single-traversal payload resolution is not implemented for backend {type name}` | libarchive |
+
+No public API surfaces the variant, and no caller ever observes it: every call site catches
+it and takes a slower route instead (the by-path fallbacks refuse a duplicate path with
+`OperationBlocked` rather than alias it). The content-multiset digest walk in
+`src/inspection.rs` (behind `calculate_content_multiset_digest_and_size`,
+`calculate_manifest_digest`, and `calculate_manifest_summary`) reads a `NotImplemented` from
+`visit_payloads_by_listing_id` as "this backend has no one-pass walk" and resolves entry by
+entry instead. The per-entry resolver reads one from `stream_payload_to_sink_by_listing_id`
+as "use the reader route" and one from `extract_to_stream_by_listing_id` as "fall back to
+the by-path stream". The modify rewrite (`retained_stream` in `src/modification.rs`) reads
+one from `extract_to_stream_by_listing_id` the same way. Either way the caller receives a
+result or some other error.
+
+Only the first of those fallbacks is taken with the shipped backends. ZIP and 7z do not
+override `visit_payloads_by_listing_id`, so their CRC-less entries (ZIP AE-2 AES entries, and
+7z entries stored without the optional `kCRC` digest) are resolved one by one, through the
+sink route. Every backend implements the sink route, and every backend that can list a
+CRC-less entry or be modified implements the id-addressed stream, so the other fallbacks are
+dormant. They exist so a future backend that wires up none of these methods gets a defined
+answer instead of a silently wrong one.
 
 ### `OperationBlocked`
 
@@ -238,7 +322,14 @@ the `reason` string. Raised by, among others:
   None`), and a non-`None` `split_size`
   (`split_size is not supported by any backend yet (DEF-002); leave it None`).
 - Every `ExtractionLimits` gate in `src/security.rs`: total size, single-file size,
-  compression ratio, and entry count.
+  compression ratio, entry count, and unsafe entry names. The last gate is off by default
+  and binds only when `ExtractionLimitsBuilder::reject_unsafe_paths(true)` was set; it then
+  refuses an entry name with a `..` segment, a `.` segment, or an absolute prefix before
+  anything is written, with operation `"extract"` and the reason
+  `unsafe path components in entry '{entry_path}': {detail} (ExtractionLimits::reject_unsafe_paths is set)`.
+  Without the flag such names are repaired instead (see `InvalidPath` below).
+  `ExtractionLimits::max_sfx_payload_size` is enforced elsewhere, during SFX staging in
+  `src/archive.rs`, and raises `Format` rather than `OperationBlocked`.
 - Symbolic and hard links reached by single-entry extraction, via the shared
   `link_extract_blocked` helper, whose reason reads
   `Entry '{path}' is a symbolic link; refusing to materialize per FR-022 link-skip policy`
@@ -260,11 +351,35 @@ The limit reasons are described alongside the limits themselves in
 Invalid path '{path}': {reason}
 ```
 
-Raised by the path policy in `src/security.rs` — `sanitize_entry_path` and
-`validate_archive_internal_path` reject traversal components, absolute paths, and
-symlinked ancestors that would escape the destination — and by
-`ArchiveEntry::try_file` / `ArchiveEntry::try_dir_at` for an empty path
-(`ArchiveEntry path must not be empty`).
+Raised mostly by the path policy in `src/security.rs`, on both sides of an archive.
+
+On extraction, entry names are repaired rather than refused by default: the sanitizer
+(`sanitize_entry_path` and its per-entry form `sanitize_entry_path_with_base_policy`) strips
+traversal, root, and `.` components, so `../../etc/passwd` extracts as `etc/passwd`. It
+raises `InvalidPath` only for a name containing NUL (`"entry path must not contain NUL"`),
+a name made only of traversal components (`"Path contains only traversal components"`), an
+existing ancestor that resolves outside the destination, for example through a symlink
+(`"Path traversal attempt detected"`, also raised when the re-check after creating parent
+directories fails), and an entry whose output path already exists as a symlink
+(`"Destination path is a symlink"`). With `reject_unsafe_paths` set, a traversal, absolute,
+or `.` name is refused earlier as `OperationBlocked` (see above), not as `InvalidPath`.
+
+On creation and modification, `validate_archive_internal_path` rejects an archive-internal
+name that is empty, contains NUL, is absolute, or has an empty, `.`, or `..` segment, and,
+under the default `ArchivePathPolicy::Portable`, a name only one host can represent. Its
+reason begins `archive-internal path`. `security::validate_archive_internal_path_as` runs
+the same check against an explicit policy.
+
+Creation also raises it for a source filesystem path, mostly from `src/creation.rs`: for
+example a source that is not a regular file, a directory root that is a symlink or not a
+directory, a path with no file name, or a source name that is not valid UTF-8. The
+libarchive backend also refuses a filesystem path that contains a NUL byte, with the reason
+`"Contains null byte"`.
+
+It is also raised by `ArchiveEntry::try_file`, `try_dir_at`, `try_symlink_at`, and
+`try_hardlink_at` for an empty path (`ArchiveEntry path must not be empty`), and by
+`ArchiveEntryBuilder::build` for an entry that contradicts its own `EntryType`, such as a
+directory carrying a size or a symlink without a target.
 
 ### `Cancelled`
 
@@ -277,11 +392,23 @@ when a caller-supplied callback signals cancellation: a `ProgressCallback::on_pr
 returning `ControlFlow::Break(())`, or an `SfxStagingProgress` cancel callback returning
 `false`.
 
-Exactly three labels are emitted: `"sfx_staging"` for SFX payload staging in
-`src/archive.rs`, `"extract_all"` for the backend extract-all loops, and `"create"` for
-creation writes. `extract_files`, `extract_by_ids` and `extract_some` cancel through those
-shared loops and therefore also report `"extract_all"`; single-entry `extract_file` passes
-no cancellation hook to the write path and never yields this variant at all. See
+The labels emitted are the ones listed in the rustdoc on `ArchiveError::Cancelled`:
+
+- `"sfx_staging"` for SFX payload staging in `src/archive.rs`.
+- `"create"` for creation writes.
+- `"extract_all"` for the backend extract-all loops. `extract_files`, `extract_by_ids` and
+  `extract_some` cancel through those shared loops and therefore also report
+  `"extract_all"`.
+- `"extract_file"` for single-entry `extract_file`. The per-backend single-entry writers take
+  no progress hook, so `extract_file` samples the callback itself, once at 0 before the
+  backend writes and once at the entry's declared size after it
+  (`notify_extract_file_progress` in `src/extraction.rs`). A `Break` on the first sample
+  cancels before the entry's data is written (the destination directory has already been
+  created); a `Break` on the second still returns `Cancelled`, although the file is already
+  on disk.
+
+The label names the cancellation surface that fired, not the public method the caller
+invoked. See
 [How to report progress and cancel an operation](../../../how-to/user/en/report-progress-and-cancel.md).
 
 ## Convenience constructors
@@ -294,6 +421,8 @@ All are associated functions on `ArchiveError`. Every string parameter takes
 | `format` | `(format: Option<ArchiveFormat>, message: impl Into<String>)` | `Format` |
 | `io` | `(operation: impl Into<String>, path: impl Into<PathBuf>, source: std::io::Error)` | `Io` |
 | `corruption` | `(path: impl Into<String>, details: impl Into<String>)` | `Corruption` |
+| `declared_length_mismatch` | `(path: impl Into<String>, declared: u64, actual: u64)` | `Corruption` |
+| `integrity_scan_aborted` | `(path: impl Into<String>, entry: impl Into<String>, reason: impl Into<String>, failed_before_abort: Vec<String>)` | `IntegrityScanAborted` |
 | `password` | `(message: impl Into<String>)` | `Password` |
 | `invalid_path` | `(path: impl Into<String>, reason: impl Into<String>)` | `InvalidPath` |
 | `unsupported` | `(operation: impl Into<String>, format: ArchiveFormat, details: Option<impl Into<String>>)` | `Unsupported` |
@@ -309,7 +438,12 @@ Passing `None` to `unsupported` requires a concrete type for the elided `impl In
 for example `None::<&str>`.
 
 `codec_unavailable` fills `install_instructions` itself, from the codec name and the
-`target_os` the crate was compiled for. The mapping is exhaustive as follows.
+`target_os` the crate was compiled for. The public associated function
+`ArchiveError::codec_install_instructions(codec: &str) -> String` returns the same text
+without building an error. The codec name is matched without regard to ASCII case, so the
+lower-case `xz`, `bzip2`, and `lzma` that the libarchive writer passes reach their rows,
+while `gzip`, `zstd`, and `lz4` have no row and take the fallback. The mapping is exhaustive
+as follows.
 
 | `codec` | `macos` | `linux` | `windows` |
 |---|---|---|---|
@@ -321,9 +455,10 @@ for example `None::<&str>`.
 `RAR/RAR5 support requires UnRAR library (already linked via FFI). If extraction fails, ensure UnRAR SDK is properly compiled.`
 
 Any other codec name falls through to
-`Install {codec} codec for your platform. See libarchive documentation: https://libarchive.org/`.
-On a target that is not macOS, Linux, or Windows the platform is `"unknown"`, so every
-codec name reaches that fallback.
+`Install {codec} codec for your platform. See libarchive documentation: https://libarchive.org/`,
+with the codec name in the caller's original spelling. On a target that is not macOS,
+Linux, or Windows the platform is `"unknown"`, so every codec name other than `RAR` and
+`RAR5` reaches that fallback.
 
 ## `std::error::Error::source`
 
@@ -354,14 +489,19 @@ pub enum Operation { /* … */ }
 ```
 
 `#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]` and `#[non_exhaustive]`. It carries
-the stable label used in the `operation` field of `Unsupported`, `OperationBlocked`,
-`WriteModeOnly`, `ReadOnlyBackend`, `NotImplemented`, and `Cancelled`.
+the stable labels that most call sites put in the `operation` field of `Unsupported`,
+`OperationBlocked`, `WriteModeOnly`, `ReadOnlyBackend`, `NotImplemented`, `Cancelled`, and
+some `Io` sites. Not every site uses one: some pass their own string, such as
+`"sfx_staging"` or `"has_recovery_record"`.
 
 It implements `Display` (writing the label) and `From<Operation> for String`, so it can be
 passed straight to any constructor above. The raw `as_str` accessor is crate-private:
 outside the crate, use `Display` or `to_string()`.
 
-The 24 variants and their labels, grouped by the operation family they name:
+The variants and their labels (the authoritative list is `Operation::as_str` in
+`src/error.rs`), grouped by the operation family they name. The Names column follows the
+`Operation` rustdoc and names the deprecated `Archive` methods; the `v2` handles' methods of
+the same names use the same labels:
 
 **Extraction**
 
@@ -460,7 +600,7 @@ Skipped symbolic link '{path}' (FR-022: cross-platform symlink support not relia
 when it is `None`.
 
 Emitted by the libarchive, ZIP, 7z, and UnRAR extraction paths when a symlink entry is
-reached, and by `Archive::check_symlinks` when it inspects a listing.
+reached, and by `check_symlinks` (on `v2::ReadArchive`) when it inspects a listing.
 
 ### `SkippedHardLink`
 
@@ -470,7 +610,7 @@ Field: `path: String`.
 Skipped hard link '{path}' (FR-022: limited cross-platform support)
 ```
 
-Emitted by the libarchive and UnRAR extraction paths, and by `Archive::check_symlinks`.
+Emitted by the libarchive and UnRAR extraction paths, and by `check_symlinks`.
 
 ### `OutputPathCaseCollision`
 
@@ -486,35 +626,134 @@ output path with Unicode lowercasing and compares. The comparison does not detec
 Unicode normalization-form collisions (NFC versus NFD). It is a warning rather than an
 error because the destination filesystem's case sensitivity cannot be determined portably.
 
+### `SkippedUnsupportedEntry`
+
+Fields: `path: String`, `kind: UnsupportedEntryKind`, `reason: EntrySkipReason`.
+
+```text
+Skipped {kind} entry '{path}': only regular files and directories are materialized (DCR-010)
+```
+
+when `reason` is `EntrySkipReason::UnsupportedKindOnExtract`, and
+
+```text
+Dropped {kind} entry '{path}' while rewriting the archive: the writer cannot re-emit this entry kind
+```
+
+when it is `EntrySkipReason::DroppedDuringModify`. `{kind}` is the `Display` text of the
+`UnsupportedEntryKind`.
+
+Emitted by the libarchive extraction loop for FIFO, socket, and device entries, and for an
+entry kind it cannot classify (as `Other`); links keep their own warnings above. The ZIP
+and 7z extraction loops skip the same entry kinds silently; no warning is emitted for them.
+Also emitted by the modify rewrite, which can re-emit only regular files and directories,
+for each link or other non-regular entry it drops from the rewritten archive. Those rewrite
+warnings reach the caller only through `Archive::commit_changes_with_warnings`, which is not
+deprecated because the v2 handle has no warning-returning commit. Reaching it requires an
+`Archive` opened with the deprecated `Archive::modify` or `Archive::modify_with_options`.
+`commit_changes`, on `Archive` and on `v2::ModifyArchive`, discards them.
+
+`ArchiveWarning::skipped_unsupported_entry(path, kind)` and
+`ArchiveWarning::dropped_unsupported_entry(path, kind)` build the two shapes. Both take
+`path: impl Into<String>` and `kind: UnsupportedEntryKind`.
+
+### `BackendAdvisory`
+
+Fields: `backend: &'static str`, `operation: String`, `message: String`.
+
+```text
+{backend} reported a recoverable condition during {operation}: {message}
+```
+
+Emitted only by the libarchive backend (`backend` is `"libarchive"`) when libarchive returns
+`ARCHIVE_WARN`, which means it recovered from a condition and carried on. `message` is
+libarchive's own text, verbatim and unparsed: show it, do not match on it. `operation` is
+spelled the way `ArchiveError` spells its `operation` fields, for example `"extract_all"`.
+Calls with no warning list of their own record their advisories on the handle: opening or
+listing the archive, `extract_file`, `extract_to_memory`, `extract_to_stream`,
+`validate_integrity`, and the content digest calls. A
+successful bulk extraction (`extract_all` and the selection-based calls that share its
+extract loop) returns the advisories raised by its own loop and also drains every advisory
+already waiting on the handle into its warning list. When the extraction options carry a
+password, the extraction runs on a reopened handle, so the caller's handle keeps its own
+advisories. Advisories left on the handle are otherwise collected by
+`take_backend_warnings` (on `v2::ReadArchive`), which empties the buffer. The ZIP, 7z, and
+UnRAR backends never produce this variant.
+
+### `UnsupportedEntryKind` and `EntrySkipReason`
+
+Both live in `unified_archive::error` and are not re-exported at the crate root. Both are
+`#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]` and `#[non_exhaustive]`, and both
+implement `Display`.
+
+| `UnsupportedEntryKind` variant | `Display` |
+|---|---|
+| `Symlink` | `symbolic link` |
+| `HardLink` | `hard link` |
+| `Fifo` | `FIFO` |
+| `Socket` | `socket` |
+| `CharacterDevice` | `character device` |
+| `BlockDevice` | `block device` |
+| `Other` | `unsupported-kind` |
+
+`Symlink` and `HardLink` come only from the modify rewrite; extraction reports links through
+`SkippedSymlink` and `SkippedHardLink`. The associated function
+`UnsupportedEntryKind::from_unix_mode(mode: u32) -> Option<Self>` classifies a raw Unix mode
+word, returning `None` for a regular file, a directory, or a mode with no file-type bits
+set.
+
+| `EntrySkipReason` variant | `Display` |
+|---|---|
+| `UnsupportedKindOnExtract` | `skipped during extraction` |
+| `DroppedDuringModify` | `dropped during modify` |
+
 ## `ResultWithWarnings<T>`
 
 ```rust
 pub struct ResultWithWarnings<T> {
-    pub value: T,
-    pub warnings: Vec<ArchiveWarning>,
+    pub(crate) value: T,
+    pub(crate) warnings: Vec<ArchiveWarning>,
 }
 ```
 
-`#[derive(Debug)]` only — no `Clone`, no `PartialEq`. Both fields are public.
+`#[derive(Debug)]` and `#[non_exhaustive]` — no `Clone`, no `PartialEq`. Both fields are
+`pub(crate)`, so code outside the crate cannot name them or build the struct with a
+literal: it reads the result through the accessors below, and `ok` and `with_warnings` are
+the constructors.
 
 | Method | Signature | Behaviour |
 |---|---|---|
 | `ok` | `fn ok(value: T) -> Self` | wraps `value` with an empty warning list |
 | `with_warnings` | `fn with_warnings(value: T, warnings: Vec<ArchiveWarning>) -> Self` | wraps `value` with the given warnings |
 | `add_warning` | `fn add_warning(&mut self, warning: ArchiveWarning)` | pushes one warning onto the list |
+| `value` | `fn value(&self) -> &T` | borrows the result |
+| `warnings` | `fn warnings(&self) -> &[ArchiveWarning]` | borrows the warning list |
+| `has_warnings` | `fn has_warnings(&self) -> bool` | `true` when at least one warning was emitted |
+| `into_value` | `fn into_value(self) -> T` | returns the result and drops the warnings |
+| `into_parts` | `fn into_parts(self) -> (T, Vec<ArchiveWarning>)` | returns the result and the warnings |
 
-Returned as `Result<ResultWithWarnings<()>>` by `Archive::extract_all`,
-`extract_some`, `extract_filtered`, `extract_files`, and `extract_by_ids`. The other
-extraction entry points return `Result<()>`, `Result<Vec<u8>>`, or
-`Result<StreamingExtractor>` and therefore surface no warnings — see
+Returned as `Result<ResultWithWarnings<()>>` by the bulk extraction calls `extract_all`,
+`extract_some`, `extract_filtered`, `extract_files`, and `extract_by_ids` (on
+`v2::ReadArchive`, and on their deprecated `Archive` forwarders), and by
+`Archive::commit_changes_with_warnings`. The other extraction entry points return
+`Result<()>`, `Result<Vec<u8>>`, or `Result<StreamingExtractor>` and carry no warning list;
+on a libarchive-backed archive, `take_backend_warnings` returns the `BackendAdvisory`
+warnings they left on the handle, unless a later bulk extraction has already returned them
+in its own list — see
 [How to pick the right extraction call](../../../how-to/user/en/choose-an-extraction-api.md).
 
-An empty `warnings` vector means nothing was skipped; a non-empty one means the extraction
-succeeded but some entries were not materialised:
+An empty warning list does not prove every entry was materialised: the ZIP and 7z backends
+skip FIFO, socket, and device entries (listed as `EntryType::Other`) without a warning, and
+only the libarchive backend reports them, as `SkippedUnsupportedEntry`. A non-empty list
+does not by itself mean data was lost: `SkippedSymlink`, `SkippedHardLink`, and
+`SkippedUnsupportedEntry` name entries that were not materialised (or, from a modify
+commit, were dropped from the rewritten archive); `OutputPathCaseCollision` names two
+entries that merge on a case-insensitive destination; and `BackendAdvisory` reports a
+condition the backend recovered from, with extraction continuing. With `archive` a `v2::ReadArchive`:
 
 ```rust
 let result = archive.extract_all(options)?;
-for warning in &result.warnings {
+for warning in result.warnings() {
     eprintln!("warning: {warning}");
 }
 ```
