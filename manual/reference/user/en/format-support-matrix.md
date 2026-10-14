@@ -85,48 +85,61 @@ Each predicate is defined in terms of the capability record. All of them return 
 | `can_create()` | A fixed variant list; see the table below. |
 
 The boolean forms collapse `Full` and `Partial` into the same `true`. `can_create` is not derived
-from `FormatCapabilities`: it is an explicit `matches!` list of the variants
-`Archive::create` accepts.
+from `FormatCapabilities`: it is an explicit `matches!` list, and
+`CompressionOptions::validate_for_format`, which every creation call runs first, refuses any
+variant outside it with `ArchiveError::OperationBlocked`.
 
 ## Capability matrix
 
 One row per `ArchiveFormat` variant, in the order the enum declares them. The enum is
 `#[non_exhaustive]`, so this list is complete as of crate version 0.4.0 but is not closed.
 
-*Open / inspect* and *Extract* record whether `Archive::open` routes the variant to a backend and
-whether that backend serves extraction. *Create* is `ArchiveFormat::can_create`. The remaining
-columns are the `Support` values in `ArchiveFormat::capabilities`.
+*Open / inspect* and *Extract* record whether opening (`v2::ReadArchive::open`, or the deprecated
+`Archive::open`) routes the variant to a backend and whether that backend serves extraction. The
+name in parentheses is the Cargo feature that compiles that backend in. All of them are in
+`default`; in a build without one, opening the variant returns `ArchiveError::Unsupported` with a
+reason naming the feature, and `ArchiveFormat::availability()` reports
+`Support::BehindFeature { feature }` for it. `unified_archive::v2` exists only with the `v2-api`
+feature, which pulls in `modify` and through it `libarchive`, so a build without `libarchive` has
+no `v2` module and opens through the deprecated `Archive::open`. *Create* is
+`ArchiveFormat::can_create`, which does not depend on the build; the features creation needs are
+listed under *Per-format notes*. The remaining columns are the `Support` values in
+`ArchiveFormat::capabilities`.
 
-| Variant | Open / inspect | Extract | Create via `Archive::create` | `modification` | `encryption_read` | `encryption_write` | `multipart_read` | `multipart_write` | `compression_read` | `compression_write` |
+| Variant | Open / inspect | Extract | Create | `modification` | `encryption_read` | `encryption_write` | `multipart_read` | `multipart_write` | `compression_read` | `compression_write` |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `SevenZip` | yes | yes | yes | `Partial` | `Full` | `None` | `None` | `None` | `Full` | `Full` |
-| `Zip` | yes | yes | yes | `Partial` | `Full` | `None` | `Partial` | `None` | `Full` | `Full` |
-| `Rar` | yes (feature-gated) | yes (feature-gated) | no | `None` | `Full` | `None` | `Full` | `None` | `Full` | `None` |
-| `Rar5` | yes (feature-gated) | yes (feature-gated) | no | `None` | `Full` | `None` | `Full` | `None` | `Full` | `None` |
-| `Tar` | yes | yes | yes | `None` | `None` | `None` | `None` | `None` | `None` | `None` |
-| `TarGzip` | yes | yes | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
-| `TarBzip2` | yes | yes | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
-| `TarXz` | yes | yes | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
-| `TarZst` | yes | yes | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
-| `TarLz4` | yes | yes | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
-| `TarLzma` | yes | yes | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
-| `Gzip` | yes | yes | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
-| `Bzip2` | yes | yes | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
-| `Xz` | yes | yes | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
-| `Zst` | yes | yes | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
-| `Lz4` | yes | yes | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
-| `Lzma` | yes | yes | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
-| `Iso` | yes | yes | no | `None` | `None` | `None` | `None` | `None` | `None` | `None` |
+| `SevenZip` | yes (`sevenzip`) | yes (`sevenzip`) | yes | `Partial` | `Full` | `None` | `Full` | `None` | `Full` | `Full` |
+| `Zip` | yes (`zip-read`) | yes (`zip-read`) | yes | `Partial` | `Full` | `None` | `Partial` | `None` | `Full` | `Full` |
+| `Rar` | yes (`rar-support`) | yes (`rar-support`) | no | `None` | `Full` | `None` | `Full` | `None` | `Full` | `None` |
+| `Rar5` | yes (`rar-support`) | yes (`rar-support`) | no | `None` | `Full` | `None` | `Full` | `None` | `Full` | `None` |
+| `Tar` | yes (`libarchive`) | yes (`libarchive`) | yes | `None` | `None` | `None` | `None` | `None` | `None` | `None` |
+| `TarGzip` | yes (`libarchive`) | yes (`libarchive`) | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
+| `TarBzip2` | yes (`libarchive`) | yes (`libarchive`) | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
+| `TarXz` | yes (`libarchive`) | yes (`libarchive`) | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
+| `TarZst` | yes (`libarchive`) | yes (`libarchive`) | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
+| `TarLz4` | yes (`libarchive`) | yes (`libarchive`) | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
+| `TarLzma` | yes (`libarchive`) | yes (`libarchive`) | yes | `None` | `None` | `None` | `None` | `None` | `Full` | `Full` |
+| `Gzip` | yes (`libarchive`) | yes (`libarchive`) | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
+| `Bzip2` | yes (`libarchive`) | yes (`libarchive`) | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
+| `Xz` | yes (`libarchive`) | yes (`libarchive`) | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
+| `Zst` | yes (`libarchive`) | yes (`libarchive`) | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
+| `Lz4` | yes (`libarchive`) | yes (`libarchive`) | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
+| `Lzma` | yes (`libarchive`) | yes (`libarchive`) | no | `None` | `None` | `None` | `None` | `None` | `Full` | `None` |
+| `Iso` | yes (`libarchive`) | yes (`libarchive`) | no | `None` | `None` | `None` | `None` | `None` | `None` | `None` |
 
 `Tar` and `Iso` report `compression_read: None` and `compression_write: None` because neither
 container applies a compression filter; both are still fully readable.
 
-`encryption_write` is `None` for every variant. `Archive::create` rejects any
-`CompressionOptions` that carries a password, for every format, with
-`ArchiveError::OperationBlocked`.
+`encryption_write` is `None` for every variant. Creation (`v2::WriteArchive::create`, or the
+deprecated `Archive::create`) rejects any `CompressionOptions` that carries a password, for every
+format, with `ArchiveError::OperationBlocked`. The only public way to attach one is the
+`CompressionOptions::password` setter, which is deprecated for that reason.
 
-`multipart_write` is `None` for every variant. `CompressionOptions::split_size` exists as a field
-but `Archive::create` rejects `Some(_)` for every format.
+`multipart_write` is `None` for every variant, and split-volume creation cannot be requested at
+all. `CompressionOptions` keeps its split size in a crate-private field with a public read
+accessor, `CompressionOptions::split_size()`, and no setter, so options built outside the crate
+always carry `None`. Inside the crate, creation rejects `Some(_)` for every format with
+`ArchiveError::OperationBlocked`.
 
 ## Extensions, canonical suffix, and backend
 
@@ -156,14 +169,19 @@ temporary file, so the staged file still routes through the same filter chain.
 | `Lzma` | `lzma` | `.lzma` | libarchive | none |
 | `Iso` | `iso` | `.iso` | libarchive | none |
 
-Read-side routing lives in `Archive::open_as_format`: `Rar`/`Rar5` go to UnRAR, `Zip` to the
-`zip` crate, `SevenZip` to `sevenz-rust2`, and every remaining variant to libarchive.
-Create-side routing lives in `Archive::create`: `Zip` goes to the `zip`-crate writer, and every
-other creatable format to the libarchive writer — including `SevenZip`, whose read and write
-backends therefore differ.
+Read-side routing lives in the crate-private `ArchiveState::open_as_format` in `src/archive.rs`,
+which `v2::ReadArchive::open` and the deprecated `Archive::open` reach after detection:
+`Rar`/`Rar5` go to UnRAR, `Zip` to the `zip` crate, `SevenZip` to `sevenz-rust2`, and every
+remaining variant to libarchive. `ArchiveState::open_encrypted` repeats that mapping for
+`Rar`/`Rar5`, `Zip`, and `SevenZip` and refuses every other variant with
+`ArchiveError::Unsupported`. Create-side routing lives in `ArchiveState::create_with_privacy` in
+`src/creation.rs`, which `v2::WriteArchive::create` and the deprecated `Archive::create` both
+reach: `Zip` goes to the `zip`-crate writer, and every other creatable format to the libarchive
+writer — including `SevenZip`, whose read and write backends therefore differ.
 
-Modification opens its read side through libarchive for both `Zip` and `SevenZip`; `Rar`/`Rar5`
-are rejected before that point.
+Modification opens its read side through libarchive for both `Zip` and `SevenZip`, after an
+encryption probe that opens the archive through the read routing above; `Rar`/`Rar5` are rejected
+before either.
 
 The background to this split is in
 [One API over many backends](../../../explanation/user/en/one-api-many-backends.md).
@@ -172,10 +190,26 @@ The background to this split is in
 
 Only caveats that the code enforces are listed here.
 
-**`Rar` / `Rar5` require the `rar-support` Cargo feature.** It is on by default. In a build
-without it, `Archive::open` and `Archive::open_encrypted` return `ArchiveError::Unsupported` for
-both variants with a reason naming the feature. The capability table is unconditional: it reports
-the same values whether or not the feature is compiled in.
+**Every backend is behind a Cargo feature.** All of them are on by default. In a build without a
+backend's feature, an operation that needs that backend returns `ArchiveError::Unsupported` with a
+reason naming the feature:
+
+- Opening, inspecting, and extracting: `zip-read` for `Zip`, `sevenzip` for `SevenZip`,
+  `rar-support` for `Rar`/`Rar5`, and `libarchive` for every other variant.
+  `v2::ReadArchive::open_encrypted` applies the same gates to the formats it accepts. Decrypting
+  a WinZip-AES-encrypted `Zip` entry also needs `zip-crypto`; without it, extracting such an
+  entry returns `ArchiveError::Unsupported` naming that feature.
+- Creating: `zip-write` for `Zip`, and `libarchive` for every other creatable format, `SevenZip`
+  included. The creation methods themselves exist only with the `create` feature.
+- Modifying: the modification methods themselves exist only with the `modify` feature, which also
+  turns on `libarchive`. Modification's encryption probe opens the archive through the read
+  routing, and the replacement is written through the create routing, so it also needs that
+  format's open and create features: `zip-read` and `zip-write` for `Zip`, and `sevenzip` for
+  `SevenZip`, whose create feature is `libarchive`.
+
+The capability table is unconditional: `ArchiveFormat::capabilities()` reports the same values
+whether or not a backend is compiled in. `ArchiveFormat::availability()` is the build-aware
+answer for opening.
 
 **`Rar` / `Rar5` cannot be created through the facade.** `can_create` is `false` and
 `compression_write` is `None`. A separate creator, `unified_archive::external::RarCreator`, is
@@ -186,10 +220,20 @@ to a licensed WinRAR `rar.exe` and is not reachable through `Archive`.
 them apart, and `format_from_extension` returns `None` for `.rar` rather than choosing. Only
 magic-byte detection distinguishes the two.
 
-**`Zip` `multipart_read` is `Partial`.** `Archive::detect_multipart` and
-`Archive::multipart_layout` enumerate sibling volumes (`.zip` plus `.zNN`) for formats whose
-`supports_multipart()` is true, so a split ZIP set is *reported*. Extraction across those volumes
-is not implemented end to end. `Rar`/`Rar5` are `Full`: their volume sets read through.
+**`Zip` `multipart_read` is `Partial`.** `v2::ReadArchive::detect_multipart` and
+`v2::ReadArchive::multipart_layout` (and their deprecated `Archive` forwarders) enumerate sibling
+volumes (`.zip` plus `.zNN`) for formats whose `supports_multipart()` is true, so a split ZIP set
+is *reported*. Extraction across those volumes is not implemented end to end. `Rar`/`Rar5` are
+`Full`: their volume sets read through.
+
+**`SevenZip` `multipart_read` is `Full`.** A split 7z set is a plain byte split (`.7z.001`,
+`.7z.002`, …). Opened at its `.001` volume, the 7z backend reads the ordered volumes as one
+source. Opening does not check the set; the first operation that reads the archive, such as
+listing or extraction, does. A set with a gap or a duplicate in its numbering (for example
+`.001`, `.002`, `.004`) is refused there with `ArchiveError::OperationBlocked`, whose message
+names the defect, instead of being read as a corrupt archive. Completeness is judged from the file
+names alone, so a set missing its last volumes looks like a shorter complete set: it is read, and
+fails as a truncated archive would.
 
 **`Zip` and `SevenZip` `modification` is `Partial`, not `Full`.** Modification is a
 copy-on-write rewrite: entries are copied into a fresh archive, so symlinks, hard links, and
@@ -201,23 +245,32 @@ also drops solid/block layout, encryption, and several 7z-specific metadata fiel
 `archive_write_add_filter_zstd`, `archive_write_add_filter_lz4`, or
 `archive_write_add_filter_lzma`. A libarchive built without the matching codec library registers
 the filter as an external-program fallback and returns a warning status, which the writer
-converts into `ArchiveError::Format` at writer construction rather than shelling out to an
-external compressor. Reading those formats needs only the corresponding read filter.
+converts into `ArchiveError::CodecUnavailable` at writer construction rather than shelling out to
+an external compressor. The error's `codec` field names the codec (`zstd`, `lz4`, or `lzma`), and
+`install_instructions` carries the hint from `ArchiveError::codec_install_instructions`
+(platform-specific for `lzma`; a generic pointer to the libarchive documentation for `zstd` and
+`lz4`), followed by libarchive's own message when it gave one. A failed gzip, bzip2, or xz filter
+registration for the other `Tar*` formats is reported the same way. Reading those formats needs
+only the corresponding read filter.
 
 **`TarZst` treats `CompressionLevel::Store` as level 1.** zstd has no "no compression" level, so
-the writer sends `1` instead of `0` for that format; every other creatable format receives the
-level mapping unchanged.
+the libarchive writer sends `1` instead of `0` for that format. The other compressed formats it
+creates (the remaining `Tar*` formats and `SevenZip`) receive the level mapping unchanged, and
+plain `Tar` takes no level.
 
 **Standalone compressed streams are read-only.** `Gzip`, `Bzip2`, `Xz`, `Zst`, `Lz4`, and `Lzma`
 report `compression_read: Full` and `compression_write: None`, and `can_create` is `false`.
 Creating single-file compressed streams is out of scope; those codecs are producible only through
 the `Tar*` compound formats.
 
-**`Iso` is read-only.** libarchive's ISO support does not write, so `can_create` is `false`.
+**`Iso` is read-only.** `can_create` is `false`, and the reason is not recorded. The linked
+libarchive declares and exports an ISO 9660 writer, `archive_write_set_format_iso9660`, but the
+crate never binds it, and no decision record says whether ISO writing is out of scope or merely
+unbuilt. See `docs/CAPABILITY_MATRIX.md`, *Reasons not established*.
 
-**`verify_crc32` is refused for libarchive-backed formats.** Setting
-`ExtractionOptions::verify_crc32 = true` on a handle whose backend is libarchive — the `Tar*`
-family, the standalone compressed streams, and `Iso` — returns `ArchiveError::Unsupported`,
+**`verify_crc32` is refused for libarchive-backed formats.** Extracting with options built by
+`ExtractionOptions::with_verify_crc32(true)` from a handle whose backend is libarchive — the
+`Tar*` family, the standalone compressed streams, and `Iso` — returns `ArchiveError::Unsupported`,
 because libarchive does not surface a per-entry CRC32. Per-backend detail is in
 [Options and defaults](../../../reference/user/en/options-and-defaults.md).
 
@@ -243,8 +296,10 @@ Content first, extension second.
 Because content wins, a RAR file renamed `.zip` opens as RAR, and a corrupt `foo.zip` still fails
 detection rather than being trusted on its extension.
 
-`Archive::open` adds one further step of its own: when `detect` fails and the path's extension is
-`exe`, `com`, `scr`, `app`, `run`, `sh`, or `bash`, it routes to the self-extracting-archive path.
+Opening (`v2::ReadArchive::open`, or the deprecated `Archive::open`) adds one further step of its
+own in builds with the `sfx` Cargo feature, which is on by default: when `detect` fails and the
+path's extension is `exe`, `com`, `scr`, `app`, `run`, `sh`, or `bash`, it routes to the
+self-extracting-archive path.
 See [How SFX detection decides](../../../explanation/developer/en/sfx-detection-pipeline.md).
 
 ### `ArchiveFormat::detect_from_bytes(magic)`
@@ -256,12 +311,12 @@ reading `Buffer too small to detect format`. Probes run in this order, and the f
 |---|---|---|
 | 1 | `Rar5` | Prefix `Rar!\x1A\x07\x01\x00`. |
 | 2 | `Rar` | Prefix `Rar!\x1A\x07\x00`. |
-| 3 | `Zip` | Prefix `PK\x03\x04`, or prefix `PK\x05\x06` with at least 22 bytes present (the full fixed end-of-central-directory record). The data-descriptor signature `PK\x07\x08` is excluded. |
+| 3 | `Zip` | Prefix `PK\x03\x04`, or an end-of-central-directory record that only an empty, single-disk archive could have at offset 0: prefix `PK\x05\x06`, at least 22 bytes present (the full fixed record), both disk numbers 0, both entry counts 0, and the central-directory size and offset 0. The trailing comment length is not checked. The data-descriptor signature `PK\x07\x08` is excluded. |
 | 4 | `SevenZip` | Prefix `7z\xBC\xAF\x27\x1C`. |
 | 5 | `Gzip` | At least 10 bytes, bytes 0 and 1 are `0x1F 0x8B`, byte 2 is `0x08` (deflate), and the reserved flag bits (`0xE0`) of byte 3 are clear. |
 | 6 | `Bzip2` | Prefix `BZh` followed by a block-size digit `1`–`9`. |
 | 7 | `Xz` | Prefix `FD 37 7A 58 5A 00`. |
-| 8 | `Zst` | Prefix `28 B5 2F FD`. Skippable-frame magics are not probed. |
+| 8 | `Zst` | Frame magic `28 B5 2F FD`, at offset 0 or after leading skippable frames (magic `50 2A 4D 18` through `5F 2A 4D 18`), each skipped by its stored length. The number of skippable frames walked is capped by the private constant `MAX_LEADING_SKIPPABLE_FRAMES` in `src/format.rs`, and the frame magic must lie inside the supplied buffer; through `detect` that is normally the 512-byte window, so a long skippable payload hides the frame. |
 | 9 | `Lz4` | Prefix `04 22 4D 18` (modern frame) or `02 21 4C 18` (legacy frame). |
 | 10 | `Tar` | At least 512 bytes, `ustar` at offset 257, and the stored header checksum at offsets 148–155 matches the sum computed with that field taken as spaces. Both the unsigned and the historic signed byte-sum variants are accepted. |
 | 11 | `Tar` | Pre-POSIX V7 fallback, tried only after the `ustar` probe fails: at least 512 bytes, `ustar` **absent**, the same header checksum valid, a non-empty name field, octal size and mtime fields, and a link flag of NUL, `0`, `1`, or `2`. |
@@ -295,8 +350,9 @@ Then, by lowercased extension: `zip` maps to `Zip`, `7z` to `SevenZip`, `tar` to
 extension cannot distinguish `Rar` from `Rar5`; and `bin`, `img`, `cd`, which widen `detect`'s
 read window but do not claim ISO content.
 
-`Archive::extension_format()` is this function applied to the open archive's path. Comparing it
-with `Archive::format()` is how an extension/content mismatch is observed.
+`v2::ReadArchive::extension_format()` (and the deprecated `Archive::extension_format()`) is this
+function applied to the open archive's path. Comparing it with `v2::ReadArchive::format()` is how
+an extension/content mismatch is observed.
 
 ### `is_extension_fallback()`
 
@@ -324,12 +380,11 @@ the filename agrees:
 | `Xz` | `.tar.xz`, `.txz` | `TarXz` |
 | `Zst` | `.tar.zst`, `.tzst` | `TarZst` |
 | `Lz4` | `.tar.lz4` | `TarLz4` |
-| `Lzma` | `.tar.lzma`, `.tlz` | `TarLzma` |
 
 Every other detected variant passes through unchanged, and a path with no filename passes through
-unchanged. The `Lzma` row is unreachable from `detect_from_bytes`, which never returns `Lzma`; the
-`.tar.lzma` and `.tlz` names reach `TarLzma` through the extension-fallback step instead. The same
-helper is reused by the modification path's format detection.
+unchanged. There is no `Lzma` row: `detect_from_bytes` never returns `Lzma`, so the helper has no
+arm for it, and the `.tar.lzma` and `.tlz` names reach `TarLzma` through the extension-fallback
+step instead. The same helper is reused by the modification path's format detection.
 
 The distinction matters for behaviour, not just naming: a compound variant carries
 `compression_read: Full` and is creatable, while the bare codec variant it was promoted from is
