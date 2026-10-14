@@ -22,33 +22,45 @@ synced_hash: e9a1c0660c23bcfbd4643ee4289fe8c3e802dd4cf15a13ec35dfd566870b57c2
 # Options and defaults
 
 Every configuration type the public API accepts, with its fields, types, defaults, and the
-semantics the code records. Format-level capability questions belong to
+semantics the code records. The write-side naming policy
+`unified_archive::security::ArchivePathPolicy`, which `set_archive_path_policy` and
+`with_archive_path_policy` install, is not covered here. Format-level capability questions belong to
 [Format support matrix](../../../reference/user/en/format-support-matrix.md); error variants named
 here are described in [Errors and warnings](../../../reference/user/en/errors-and-warnings.md).
 
 ## `ExtractionOptions`
 
-Defined in `src/options.rs`. All fields are public and the struct is not `#[non_exhaustive]`, so
-struct-literal construction works. It derives nothing: there is no `Debug` and no `Clone`, because
-`filter` and `progress` hold boxed trait objects.
+Defined in `src/options.rs`. The struct is `#[non_exhaustive]` and its fields are `pub(crate)`, so
+code outside the crate can neither build it with a struct literal (the `..Default::default()` form
+included) nor read or assign a field. Construct it with `ExtractionOptions::new`, change it with the
+`with_*` setters, and read it back through the accessors in the table. It derives nothing: there is
+no `Debug` and no `Clone`, because `filter` and `progress` hold boxed trait objects.
 
-| Field | Type | Default |
-|---|---|---|
-| `destination` | `PathBuf` | `PathBuf::from(".")` |
-| `password` | `Option<Password>` | `None` |
-| `overwrite` | `bool` | `false` |
-| `preserve_permissions` | `bool` | `true` |
-| `preserve_times` | `bool` | `true` |
-| `verify_crc32` | `bool` | `false` |
-| `limits` | `ExtractionLimits` | `ExtractionLimits::default()` |
-| `filter` | `Option<EntryFilter>` | `None` |
-| `progress` | `Option<Box<dyn ProgressCallback>>` | `None` |
+| Field | Type | Default | Accessor | Setter |
+|---|---|---|---|---|
+| `destination` | `PathBuf` | `new`: the argument. `Default`: `PathBuf::from(".")` | `destination_ref() -> &Path` | none; pass it to `new` |
+| `password` | `Option<Password>` | `None` | `password_ref() -> Option<&Password>` | `with_password(impl Into<String>)` |
+| `overwrite` | `bool` | `false` | `overwrite()` | `with_overwrite(bool)` |
+| `preserve_permissions` | `bool` | `true` | `preserve_permissions()` | `with_preserve_permissions(bool)` |
+| `preserve_times` | `bool` | `true` | `preserve_times()` | `with_preserve_times(bool)` |
+| `verify_crc32` | `bool` | `false` | `verify_crc32()` | `with_verify_crc32(bool)` |
+| `limits` | `ExtractionLimits` | `ExtractionLimits::default()` | `limits_ref() -> &ExtractionLimits` | `with_limits(ExtractionLimits)` |
+| `filter` | `Option<EntryFilter>` | `None` | `has_filter() -> bool` | `with_filter`, `with_boxed_filter` |
+| `progress` | `Option<Box<dyn ProgressCallback>>` | `None` | `has_progress() -> bool` | `with_progress`, `with_boxed_progress` |
 
-One builder method exists: `ExtractionOptions::password(self, impl Into<String>) -> Self` wraps the
-argument in a `Password` and returns the value for chaining off `ExtractionOptions::default()`.
+`ExtractionOptions::new(destination: impl Into<PathBuf>)` takes the defaults above for every other
+field. `ExtractionOptions::default()` still exists, but it leaves `destination` at the process
+working directory, so prefer `new`. Every setter consumes and returns `self` for chaining.
+`with_password` wraps its argument in a `Password`. `with_filter` takes a closure
+(`impl FnMut(&ArchiveEntry) -> bool + Send + 'static`) and `with_progress` takes
+`impl ProgressCallback + 'static`; both box the value themselves.
+`with_boxed_filter(Option<EntryFilter>)` and
+`with_boxed_progress(Option<Box<dyn ProgressCallback>>)` install an already-boxed value, or clear
+it with `None`. The two callbacks are never handed back out: `has_filter()` and `has_progress()`
+report only whether one is installed.
 
-`overwrite: false` means extraction fails with an error when an output file already exists rather
-than replacing it.
+`with_overwrite(false)` (the default) means extraction fails with an error when an output file
+already exists rather than replacing it.
 
 ### `preserve_permissions`
 
@@ -60,8 +72,10 @@ documentation:
   file's default mode.
 - **7z** — applied when the archive stores a Unix mode in the upper half of the attribute field
   (the p7zip convention).
-- **RAR / RAR5** — the flag is not consulted. The UnRAR library applies entry attributes itself,
-  so permissions are always preserved.
+- **RAR / RAR5** — honoured as an opt-out, on Unix only. The UnRAR library stamps the entry's mode
+  on the file it writes. With `false` the extractor then resets the file to its own `0o600`
+  staging mode; with `true` it keeps the mode UnRAR applied. On other platforms the flag makes no
+  difference for this backend.
 - **libarchive-backed** (TAR family, ISO, standalone compressed streams) — honoured through
   `ARCHIVE_EXTRACT_PERM`.
 
@@ -73,8 +87,9 @@ Modification times on extracted files:
 
 - **ZIP** — the DOS-precision (two-second) modification time is applied to each extracted file.
 - **7z** — the NT-time modification timestamp is applied when the archive carries one.
-- **RAR / RAR5** — the flag is not consulted; the UnRAR library applies entry times itself, so
-  they are always preserved.
+- **RAR / RAR5** — honoured as an opt-out, on every platform. The UnRAR library stamps the
+  archived modification time on the file it writes. With `false` the extractor overwrites it with
+  the current time after the write; with `true` the archived time stays.
 - **libarchive-backed** — honoured through `ARCHIVE_EXTRACT_TIME`.
 
 The native Rust backends restore only the modification time. Accessed and created times are
@@ -88,8 +103,9 @@ Per-entry CRC32 verification during extraction:
 - **7z** — CRC32 always validates regardless of this flag, because the codec checks integrity
   unconditionally. Setting `false` expresses "I do not require CRC32" without changing behaviour.
 - **RAR / RAR5** — same as 7z: CRC32 always validates.
-- **libarchive-backed** — no per-entry CRC32 is surfaced. `verify_crc32 = true` returns
-  `ArchiveError::Unsupported`; the wrapping codec's own integrity check still runs.
+- **libarchive-backed** — no per-entry CRC32 is surfaced. An extraction configured with
+  `with_verify_crc32(true)` returns `ArchiveError::Unsupported`; the wrapping codec's own integrity
+  check still runs.
 
 The gate runs before any I/O, on every extraction entry point, so an unsupported request fails
 before files are written. What a CRC32 match does and does not prove is discussed in
@@ -118,26 +134,45 @@ writer converts into `ArchiveError::Format` rather than silently falling back to
 
 ## `CompressionOptions`
 
-Defined in `src/options.rs`. All fields are public and the struct is deliberately **not**
-`#[non_exhaustive]`, preserving struct-literal source compatibility for 0.3.
+Defined in `src/options.rs`. The struct is `#[non_exhaustive]` and every field is `pub(crate)`, so
+code outside the crate can neither build it with a struct literal (the `..Default::default()` form
+included) nor read or assign a field. Construct it with one of the constructors below, change it
+with the `with_*` setters, and read it back through the accessors in the table. It is the value
+`v2::WriteArchive::create` takes.
 
-| Field | Type | Default (`new` / `Default`) |
-|---|---|---|
-| `format` | `ArchiveFormat` | `new`: the argument. `Default`: `ArchiveFormat::Zip` |
-| `level` | `CompressionLevel` | `CompressionLevel::Normal` |
-| `password` | `Option<Password>` | `None` |
-| `split_size` | `Option<u64>` | `None` |
-| `progress` | `Option<Box<dyn ProgressCallback>>` | `None` |
+| Field | Type | Default | Accessor |
+|---|---|---|---|
+| `format` | `ArchiveFormat` | The constructor's argument. `Default`: `ArchiveFormat::Zip` | `format()` |
+| `level` | `CompressionLevel` | `CompressionLevel::Normal` | `level()` |
+| `password` | `Option<Password>` | `None` | `password_ref() -> Option<&Password>` |
+| `split_size` | `Option<u64>` | `None` | `split_size()` |
+| `progress` | `Option<Box<dyn ProgressCallback>>` | `None` | `has_progress() -> bool` |
 
-`CompressionOptions::new(format)` sets the format and takes the defaults above.
-`CompressionOptions::default()` is `new(ArchiveFormat::Zip)`.
+Constructors, each taking the defaults above for every field but `format`:
+
+- `for_writable(WritableFormat) -> Self` — for a format known at compile time. A `WritableFormat`
+  can only hold a creatable format, so the result never fails the creatability rule of
+  `validate_for_format`.
+- `try_new(ArchiveFormat) -> Result<Self>` — for a format computed at run time. A format
+  `ArchiveFormat::can_create()` rejects fails here, with the same `OperationBlocked` the create
+  call would report.
+- `Default` — the same value as `for_writable(WritableFormat::ZIP)`.
+- `new(ArchiveFormat) -> Self` — deprecated since 0.5.0 and scheduled for removal in 0.6.0. It
+  accepts any format, read-only ones included, and leaves the rejection to the create call.
 
 Methods:
 
-- `format(&self) -> ArchiveFormat` — reads the field back.
-- `password(self, impl Into<String>) -> Self` — builder setter storing a `Password`.
+- `with_level(self, CompressionLevel) -> Self` — sets the level.
+- `with_progress(self, impl ProgressCallback + 'static) -> Self` — boxes and installs a callback.
+- `with_boxed_progress(self, Option<Box<dyn ProgressCallback>>) -> Self` — installs an
+  already-boxed callback, or clears it with `None`.
+- `password(self, impl Into<String>) -> Self` — deprecated since 0.5.0, with no removal version.
+  It stores a `Password`, but the create call rejects every password (rule 2 below), so every value
+  it produces is unusable until encrypted creation ships.
 - `strip_progress(&self) -> Self` — see below.
 - `validate_for_format(&self) -> Result<()>` — see below.
+
+`split_size` has no setter: the create call rejects every `Some` value (rule 3 below).
 
 There is a hand-written `Debug` implementation. It prints `format`, `level`, `split_size`,
 `password` as `Some("***")` or `None`, and `progress` as the boolean `is_some()`.
@@ -156,9 +191,14 @@ returned value is assigned back. This is the explicit replacement for the remove
 
 ### `validate_for_format`
 
-An optional preflight that reports `ArchiveError::OperationBlocked` for a configuration
-`Archive::create` would reject. `Archive::create` calls the same method internally, so the two
-surfaces cannot disagree. The rules, in the order they are checked:
+An optional preflight that reports `ArchiveError::OperationBlocked` for a configuration the create
+call would reject. Every create entry point (`v2::WriteArchive::create`, the typed `create_zip`,
+`create_seven_zip` and `create_libarchive`, and the deprecated `Archive` methods of the same names)
+calls the same method internally, so the rules below give the same answer at the preflight and at
+the create call. Refusals decided elsewhere are outside the preflight: `create_libarchive` refusing
+ZIP, a writer backend disabled by Cargo features (`ArchiveError::Unsupported`), writer construction
+failing when the linked libarchive lacks the write filter for TAR.ZST, TAR.LZ4 or TAR.LZMA, and an
+output path that already exists. The rules, in the order they are checked:
 
 1. `format` must satisfy `ArchiveFormat::can_create()`. Otherwise the reason reads
    `format {:?} is not supported for creation via Archive::create`.
@@ -171,24 +211,34 @@ The operation label on all three is the crate's `create` operation constant.
 
 ### Format-specific builders
 
-Three narrower builders exist. Each exposes only the fields its format honours, so unsupported
-combinations are unrepresentable rather than rejected at run time. Their fields are `pub(crate)`;
-values are set through the methods.
+Three narrower builders exist. Each exposes only the fields its format honours, so a password or a
+split size cannot be expressed at all rather than being rejected at run time. A
+`LibarchiveCompressionOptions` built for ZIP, or for a non-creatable format through the deprecated
+`new(format)`, is still refused at the create call (see below). The builders' fields are
+`pub(crate)`; values are set through the methods.
 
-| Type | Fields exposed | `new` | `Default` | Paired constructor |
+| Type | Fields exposed | Constructor | `Default` | Paired constructor |
 |---|---|---|---|---|
-| `ZipCompressionOptions` | `level`, `progress` | `new()` | yes, equals `new()` | `Archive::create_zip` |
-| `SevenZCompressionOptions` | `level`, `progress` | `new()` | yes, equals `new()` | `Archive::create_seven_zip` |
-| `LibarchiveCompressionOptions` | `format`, `level`, `progress` | `new(format)` | none | `Archive::create_libarchive` |
+| `ZipCompressionOptions` | `level`, `progress` | `new()` | yes, equals `new()` | `v2::WriteArchive::create_zip` |
+| `SevenZCompressionOptions` | `level`, `progress` | `new()` | yes, equals `new()` | `v2::WriteArchive::create_seven_zip` |
+| `LibarchiveCompressionOptions` | `format`, `level`, `progress` | `for_writable(WritableFormat)`, `try_new(ArchiveFormat)` | none | `v2::WriteArchive::create_libarchive` |
+
+The deprecated `Archive::create_zip`, `Archive::create_seven_zip` and `Archive::create_libarchive`
+take the same builders.
 
 All three provide `level(self, CompressionLevel) -> Self` and
-`progress(self, Box<dyn ProgressCallback>) -> Self`. `new()` (and `new(format)`) start at
-`CompressionLevel::Normal` with no progress callback.
+`progress(self, Box<dyn ProgressCallback>) -> Self`; `LibarchiveCompressionOptions` also has
+`format(&self) -> ArchiveFormat`. Every constructor starts at `CompressionLevel::Normal` with no
+progress callback.
 
-Neither ZIP nor 7z builder exposes a `password` field: create-time encryption is out of scope for
-every format, so there is no encrypted-creation state to construct.
-`LibarchiveCompressionOptions` takes the format up front and does not validate it there; a format
-`can_create()` rejects is refused at the `Archive::create_libarchive` call.
+Neither ZIP nor 7z builder exposes a `password` field: create-time encryption is not supported for
+any format, so there is no encrypted-creation state to construct.
+`LibarchiveCompressionOptions` takes the format up front. `try_new` refuses a format
+`can_create()` rejects at construction, and `for_writable` cannot be handed one at all, because its
+`WritableFormat` argument already carries that check. `LibarchiveCompressionOptions::new(format)` is
+deprecated since 0.5.0 and scheduled for removal in 0.6.0; it accepts any format and leaves the
+refusal to the create call. ZIP is creatable, but not through this backend, so
+`create_libarchive` refuses it at the call whichever constructor built the value.
 
 Each builder lowers into `CompressionOptions` through a `From` implementation:
 
@@ -199,22 +249,44 @@ Each builder lowers into `CompressionOptions` through a `From` implementation:
 - `From<LibarchiveCompressionOptions>` carries `format`, `level`, and `progress`, and sets
   `password: None`, `split_size: None`.
 
-`Archive::create_zip` and `Archive::create_seven_zip` are exactly
-`Archive::create(path, opts.into())`. `Archive::create_libarchive` first rejects
-`ArchiveFormat::Zip` with `OperationBlocked` and then does the same.
+`create_zip` and `create_seven_zip`, on `v2::WriteArchive` and on `Archive` alike, are exactly
+`create(path, opts.into())`. `create_libarchive` first rejects `ArchiveFormat::Zip` with
+`OperationBlocked` and then does the same.
+
+### `WritableFormat`
+
+Defined in `src/options/writable_format.rs` and re-exported at the crate root. A newtype over
+`ArchiveFormat` whose only invariant is that `ArchiveFormat::can_create()` accepts the wrapped
+format. Derives `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`.
+
+| Item | Signature | Notes |
+|---|---|---|
+| `new` | `fn new(format: ArchiveFormat) -> Result<Self>` | Returns `ArchiveError::OperationBlocked`, with the operation and wording the create call uses, for a format `can_create()` rejects. |
+| associated constants | `WritableFormat::ZIP`, `WritableFormat::SEVEN_ZIP`, `WritableFormat::TAR`, `WritableFormat::TAR_GZIP`, ... | One per creatable format; no check needed. |
+| `ALL` | `const ALL: &'static [Self]` | Every creatable format, in `ArchiveFormat` declaration order. |
+| `format` | `const fn format(self) -> ArchiveFormat` | The wrapped format. |
+
+`TryFrom<ArchiveFormat>` routes through `new`, and `From<WritableFormat> for ArchiveFormat`
+unwraps the value. The invariant describes the format, not the build: TAR.ZST, TAR.LZ4 and
+TAR.LZMA creation also needs a libarchive built with the matching write filter, so a
+`WritableFormat` can still fail when the writer is constructed.
 
 ## `ModificationOptions`
 
-Defined in `src/modification.rs`. All fields are public. Derives `Debug` only — not `Clone`,
-because `compression` embeds a `CompressionOptions` and therefore a non-cloneable progress
-callback.
+Defined in `src/modification.rs`. The struct is `#[non_exhaustive]` and its fields are
+`pub(crate)`, so code outside the crate can neither build it with a struct literal (the
+`..Default::default()` form included) nor read or assign a field. Construct it with `new()`, change
+it with `with_backup`, `without_metadata_preservation` and `with_compression`, and read it back
+through the accessors in the table. Pass it to `v2::ModifyArchive::open_with_options`. Derives
+`Debug` only — not `Clone`, because `compression` embeds a `CompressionOptions` and therefore a
+non-cloneable progress callback.
 
-| Field | Type | Default (`new` / `Default`) |
-|---|---|---|
-| `preserve_metadata` | `bool` | `true` |
-| `create_backup` | `bool` | `false` |
-| `backup_suffix` | `String` | `".bak"` |
-| `compression` | `Option<CompressionOptions>` | `None` |
+| Field | Type | Default (`new` / `Default`) | Accessor |
+|---|---|---|---|
+| `preserve_metadata` | `bool` | `true` | `preserve_metadata()` |
+| `create_backup` | `bool` | `false` | `create_backup()` |
+| `backup_suffix` | `String` | `".bak"` | `backup_suffix() -> &str` |
+| `compression` | `Option<CompressionOptions>` | `None` | `compression_ref() -> Option<&CompressionOptions>` |
 
 `ModificationOptions::default()` is `ModificationOptions::new()`.
 
@@ -231,16 +303,18 @@ this flag.
 
 ### `compression`
 
-`None` means format defaults (`CompressionLevel::Normal`, no password). When `Some`, `level` and
-`progress` participate in the rewrite; `password` is rejected by the create facade and `split_size`
-remains unused. The rewrite must keep the source container format: the commit rejects an override
-whose `format` field disagrees with the archive's detected format rather than substituting either
-side.
+Set with `with_compression(self, Option<CompressionOptions>) -> Self`; `None` restores the format
+defaults (`CompressionLevel::Normal`, no password). When `Some`, `level` and `progress` participate
+in the rewrite; a `password`, which only the deprecated `CompressionOptions::password` can set, is
+rejected by the create path, and `split_size` has no setter, so it stays `None`. The rewrite must
+keep the source container format: the commit rejects an override whose `format` disagrees with the
+archive's detected format rather than substituting either side.
 
 ### `with_backup(suffix)`
 
-Sets `create_backup = true` and records `suffix`. `suffix` must be a sibling-file suffix such as
-`.bak` or `.orig`; the backup is always written as `<archive_path><suffix>` next to the source.
+Makes `create_backup()` return `true` and records `suffix` as the value `backup_suffix()` returns.
+`suffix` must be a sibling-file suffix such as `.bak` or `.orig`; the backup is always written as
+`<archive_path><suffix>` next to the source.
 
 A suffix that is empty or contains `/` or `\` is invalid. In that case the supplied value is
 ignored and `.bak` is used instead. Debug builds additionally fire a `debug_assert!`; release
@@ -249,7 +323,7 @@ path re-validates the suffix, which is the load-bearing check.
 
 ### `without_metadata_preservation()`
 
-Sets `preserve_metadata = false` and returns `self`.
+Makes `preserve_metadata()` return `false`; consumes and returns `self`.
 
 ## `ExtractionLimits`
 
@@ -264,24 +338,40 @@ sentinel value.
 | `max_file_size()` | `Cap` | `Cap::Limited(DEFAULT_MAX_FILE_SIZE)` |
 | `max_compression_ratio()` | `Option<CompressionRatio>` | `Some(1000 / 1)` |
 | `max_entry_count()` | `Cap` | `Cap::Limited(DEFAULT_MAX_ENTRY_COUNT as u64)` |
-| `max_sfx_payload_size()` | `Cap` | `Cap::Limited(DEFAULT_MAX_SFX_PAYLOAD_SIZE)` (reported, not enforced) |
-| `reject_unsafe_paths()` | `bool` | `false` (reported, not enforced) |
+| `max_sfx_payload_size()` | `Cap` | `Cap::Limited(DEFAULT_MAX_SFX_PAYLOAD_SIZE)` |
+| `reject_unsafe_paths()` | `bool` | `false` |
 
 `max_total_size` bounds the cumulative uncompressed size across all extracted entries;
 `max_file_size` bounds any single entry; `max_entry_count` bounds the number of entries.
 
-Two of the six fields are reported but not enforced.
+`max_sfx_payload_size` caps the copy an SFX or offset open makes when it stages the embedded
+payload into a temporary file. Only the openers that take an `ExtractionLimits` read it:
+`Archive::open_sfx_with_limits`, `Archive::open_with_sfx_progress_and_limits` and
+`Archive::open_at_offset_with_limits`. A staged payload larger than the cap fails the open with
+`ArchiveError::Format` before any byte is copied. These three are not deprecated, because
+`v2::ReadArchive` has no counterpart that takes limits. The limits-free openers
+(`v2::ReadArchive::open_sfx`, `open_with_sfx_progress` and `open_at_offset`, and the deprecated
+`Archive` methods of the same names) use the default `DEFAULT_MAX_SFX_PAYLOAD_SIZE` (16 GiB)
+whenever they stage. So do the SFX fallbacks that `v2::ReadArchive::open` and `open_encrypted` (and
+their deprecated `Archive` twins) take when magic-byte detection fails on a path with an executable
+extension. The `open_encrypted` fallback stages every SFX payload, ZIP, RAR and 7z included.
 
-`max_sfx_payload_size()` returns the configured value, and no code path consults it. SFX payload
-staging is bounded by the compile-time `crate::sfx::limits::MAX_SFX_PAYLOAD_SIZE`, a
-`pub(crate)` alias of `DEFAULT_MAX_SFX_PAYLOAD_SIZE` (16 GiB), and the SFX entry points
-`Archive::open_sfx`, `Archive::open_with_sfx_progress`, and `Archive::open_at_offset` accept no
-`ExtractionLimits` argument at all, so a value set here cannot reach the staging gate. Lowering
-the cap does not harden SFX opening and raising it does not permit a larger payload.
+The cap applies only to a staged payload. A ZIP, RAR or 7z payload behind a path with an
+executable extension is normally read in place, with nothing copied, and is admitted whatever the
+cap says; `Archive::payload_access()` reports which of the two a handle took.
+`open_at_offset_with_limits` with an offset of `0` is an ordinary open and does not consult the
+cap either.
 
-`reject_unsafe_paths` reports the configured flag, but the strict-reject extraction path is not
-yet wired: the default of `false` preserves the lossy path-repair baseline, and setting it to
-`true` records intent without changing extraction behaviour today. The policy behind that is in
+`reject_unsafe_paths` chooses between repairing and refusing a hostile entry name. With the default
+of `false`, extraction keeps the lossy path-repair baseline: traversal, root and current-directory
+components are dropped and the rest of the name is extracted. With `true`, the pre-extraction gate
+fails the whole extraction with `ArchiveError::OperationBlocked` (operation `extract`, reason
+containing `unsafe path components`) when the name of any entry it is about to extract carries an
+absolute prefix, a `..` segment or a `.` segment. It does so before the destination directory is
+created or any entry is written. The gate runs on the routes that write to disk (`extract_all`,
+`extract_file` and the selective extractors). `extract_to_memory` and `extract_to_stream` never
+turn an entry name into a path, and they do not consult the flag. The repair baseline and its
+trade-offs are explained in
 [The extraction safety model](../../../explanation/user/en/extraction-safety-model.md).
 
 ### Named default constants
@@ -295,20 +385,24 @@ Declared in `src/security.rs` and reachable as `unified_archive::security::<NAME
 | `DEFAULT_MAX_COMPRESSION_RATIO` | `u64` | `1000` | not a byte count; the numerator of a `1000:1` ratio |
 | `DEFAULT_MAX_ENTRY_COUNT` | `usize` | `100_000` | not a byte count; an entry count |
 | `DEFAULT_MAX_SFX_PAYLOAD_SIZE` | `u64` | `16 * 1024 * 1024 * 1024` | 17 179 869 184 |
-| `MAX_COMMENT_SIZE` | `u32` | `64 * 1024` | 65 536 |
+| `MAX_COMMENT_SIZE` | `u32` | `u16::MAX as u32` | 65 535 |
 
-`MAX_COMMENT_SIZE` is not part of `ExtractionLimits` and is not read by any code in `src/`. It is
-a declared ceiling only: the UnRAR header path never populates a comment buffer, so no comment
-length is ever compared against it.
+`MAX_COMMENT_SIZE` is not part of `ExtractionLimits`. It is the largest archive comment the ZIP
+end-of-central-directory record can encode in its `u16` length field. The ZIP writer refuses a
+longer comment with `ArchiveError::OperationBlocked` instead of truncating the field. Outside the
+hidden `ffi` module, the only comment it writes is the one a modify commit carries over from the
+source ZIP.
 
 ### `unlimited()`
 
 `ExtractionLimits::unlimited()` sets every `Cap` to `Cap::Unlimited` and the ratio to `None`. It
 is **`pub(crate)`**: not callable from outside the crate. It is the typed successor to a removed
-public constructor that used sentinel numbers, and it exists for the one internal caller that must
-bypass every ceiling — the content-multiset digest, which bounds itself by each entry's declared
-size instead. There is no single public call that disables every gate; a caller wanting that must
-set each ceiling through the builder.
+public constructor that used sentinel numbers. The crate passes it to the per-entry stream where
+no per-entry ceiling may apply: in the content-multiset digest, which bounds itself by each entry's
+declared size instead, and in the modify commit's replay of retained entries, which re-reads bytes
+the source archive already holds after the commit-level checks have run
+(`grep -rn 'ExtractionLimits::unlimited()' src` lists the call sites). There is no single public
+call that disables every gate; a caller wanting that must set each ceiling through the builder.
 
 ### `Cap`
 
@@ -362,8 +456,8 @@ constructing the `CompressionRatio` beforehand.
 | `max_entry_count` | `(self, cap: impl Into<Cap>) -> Self` | Sets the entry-count ceiling. |
 | `max_compression_ratio` | `(self, ratio: CompressionRatio) -> Self` | Enables the ratio gate at `ratio`. |
 | `unlimited_compression_ratio` | `(self) -> Self` | Sets the ratio to `None`, disabling that gate. |
-| `max_sfx_payload_size` | `(self, cap: impl Into<Cap>) -> Self` | Records the staged-payload ceiling; behaviour is not wired. |
-| `reject_unsafe_paths` | `(self, reject: bool) -> Self` | Records the flag; behaviour is deferred. |
+| `max_sfx_payload_size` | `(self, cap: impl Into<Cap>) -> Self` | Sets the staged-payload ceiling that `Archive::open_sfx_with_limits`, `Archive::open_with_sfx_progress_and_limits` and `Archive::open_at_offset_with_limits` enforce. |
+| `reject_unsafe_paths` | `(self, reject: bool) -> Self` | `true` makes the pre-extraction gate refuse, rather than repair, unsafe entry names. |
 | `build` | `(self) -> ExtractionLimits` | Returns the finished value. Always valid. |
 
 Any ceiling not overridden keeps its default. Because the `Cap` setters take `impl Into<Cap>`, a
@@ -426,9 +520,9 @@ operation in the process.
 
 ## `RateLimiter`
 
-Defined in `src/options.rs`. It is not re-exported at the crate root; the path is
-`unified_archive::options::RateLimiter`. It throttles progress-callback frequency using
-`std::time::Instant`.
+Defined in `src/options.rs` and re-exported at the crate root, so both
+`unified_archive::RateLimiter` and `unified_archive::options::RateLimiter` name it. It throttles
+progress-callback frequency using `std::time::Instant`.
 
 | Item | Signature | Behaviour |
 |---|---|---|
@@ -445,8 +539,9 @@ the same as the default constructor on its first call and never underflows on pl
 ## `StreamBound`
 
 Defined in `src/streaming.rs`. Derives `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`. It selects how
-`Archive::extract_to_stream` and `Archive::extract_to_stream_with_options` cap the returned
-`StreamingExtractor`. There is no default; the value is a required argument.
+`v2::ReadArchive::extract_to_stream` and `v2::ReadArchive::extract_to_stream_with_options` (and the
+deprecated `Archive` methods of the same names) cap the returned `StreamingExtractor`. There is no
+default; the value is a required argument.
 
 | Variant | Cap |
 |---|---|
@@ -470,21 +565,33 @@ covered in [Streaming and memory behaviour](../../../explanation/developer/en/st
 
 ## `SfxStagingProgress`
 
-Defined in `src/options.rs`. Opening a self-extracting archive copies the embedded payload into a
-temporary file so a normal backend can reopen it at offset zero. This type is the hook that
-observes that copy and may abort it. It is passed to `Archive::open_with_sfx_progress`.
+Defined in `src/options.rs`. When an SFX open has to stage the embedded payload, it copies the
+payload into a temporary file so a normal backend can reopen it at offset zero. This type is the
+hook that observes that copy and may abort it. Pass it, wrapped in `Some`, to
+`v2::ReadArchive::open_with_sfx_progress`, or to `Archive::open_with_sfx_progress_and_limits` to
+stage under your own ceiling; `Archive::open_with_sfx_progress` is deprecated in favour of the v2
+method.
+
+Not every SFX open stages. A ZIP, RAR or 7z payload behind a path with an executable extension,
+such as `.exe` or `.sh` (the full list is `extension_suggests_executable` in `src/format.rs`), is
+normally read in place. Nothing is copied, so the callback is never invoked and there is nothing to
+cancel: the open returns `Ok` with no emissions. On an `Archive` handle, `payload_access()` returns
+`PayloadAccess::InPlace` in that case; `v2::ReadArchive` has no equivalent. Every libarchive-backed
+payload (the TAR family, ISO and the standalone compressed streams) always stages, as does any ZIP,
+RAR or 7z payload whose in-place conditions decline.
 
 | Constructor | Signature | Behaviour |
 |---|---|---|
 | `new` | `fn new(cb: impl FnMut(u64) + Send + 'static) -> Self` | Observe-only. The closure receives cumulative bytes copied and cannot cancel. |
 | `with_cancel` | `fn with_cancel(cb: impl FnMut(u64) -> bool + Send + 'static) -> Self` | The closure receives cumulative bytes copied; returning `false` requests cancellation. |
 
-When the `with_cancel` closure returns `false`, staging aborts and
-`Archive::open_with_sfx_progress` returns `ArchiveError::Cancelled { operation: "sfx_staging" }`.
-The partial temporary file is dropped automatically. The staged payload is separately bounded by
-the crate's built-in 16 GiB ceiling (`DEFAULT_MAX_SFX_PAYLOAD_SIZE`, reached through the
-`pub(crate)` alias `crate::sfx::limits::MAX_SFX_PAYLOAD_SIZE`), not by any `ExtractionLimits`
-value: this entry point takes no limits argument.
+When the `with_cancel` closure returns `false`, staging aborts and the open returns
+`ArchiveError::Cancelled { operation: "sfx_staging" }`. The partial temporary file is dropped
+automatically. The staged payload is separately bounded by a ceiling. `open_with_sfx_progress`
+takes no limits argument and stages under the default `DEFAULT_MAX_SFX_PAYLOAD_SIZE` (16 GiB);
+`Archive::open_with_sfx_progress_and_limits` uses the caller's
+`ExtractionLimits::max_sfx_payload_size()` instead. The ceiling is checked against the payload's
+size before the first byte is copied, so an over-cap payload fails without the callback firing.
 
 ## `Password`
 
