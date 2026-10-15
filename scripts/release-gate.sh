@@ -382,6 +382,33 @@ run_lane test-v2-api-only \
 # binaries, so it cannot hit the first-exec admission stall.
 run_lane check-default cargo check --all-targets
 
+# L5b: the manual's Rust snippets, type-checked against the crate a consumer
+# gets (ticgit 3783d441). `tests/manual_snippets.rs` has carried this check
+# since ticgit c8d771eb, `#[ignore]`d, and no committed command ran it: from
+# 2026-09-10 to 2026-10-14 eleven documented snippets did not compile and
+# nothing said so.
+#
+# Two commands in one lane, because the second means nothing without the
+# first. The test compiles against the rlib `cargo build` leaves in the profile
+# directory. `cargo test` rebuilds the library under deps/ but never refreshes
+# that copy, so without the build the lane would check the manual against
+# whatever crate the last `cargo build` produced. The test refuses an rlib
+# older than the sources, so a missing build turns this lane red, not
+# silently green.
+#
+# Default features, not --all-features: the user manual is written for the
+# crate `cargo add` gives a reader, and --all-features adds only
+# `external-rar-create`. A snippet that needs it should say so, and this lane
+# is what notices when one does not.
+#
+# Cost, measured 2026-10-15 on macOS with the library already built: about 4 s
+# wall, about 1.4 s of it the single batched rustc. When the default-feature
+# library is not yet built, the `cargo build` half also pays for that compile.
+# Two test threads rather than the four the lanes above use: there are only two
+# tests here, and the count for everything else is ticgit cb344fde's question.
+run_lane manual-snippets bash -c \
+    'cargo build && cargo test --test manual_snippets -- --ignored --test-threads=2'
+
 # L6: Windows cfg-compile. OWNER-INVOKED ONLY — see --with-windows-check.
 if [[ "${with_windows}" -eq 1 ]]; then
     run_lane check-windows-cfg \

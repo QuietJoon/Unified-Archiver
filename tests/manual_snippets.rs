@@ -8,10 +8,13 @@
 //! This target is split the same way, and **not** everything in it is
 //! `#[ignore]`d:
 //!
-//! * Exactly the two tests that shell out to `rustc` are ignored, because a
-//!   compiler invocation is far too expensive for the default gate:
+//! * Exactly the two tests that shell out to `rustc` are ignored:
 //!   [`checked_snippets_type_check`] and
-//!   [`broken_snippet_fixture_is_rejected`].
+//!   [`broken_snippet_fixture_is_rejected`]. The reason used to be cost, but
+//!   the batched compile measures about 1.4 s. The reason that holds is that
+//!   both need the rlib `cargo build` produces, which a plain `cargo test`
+//!   does not refresh (see the stale-rlib note below), so in the default run
+//!   they would fail for anyone who had not just run `cargo build`.
 //! * The other four are **not** ignored and run on every `cargo test`:
 //!   [`collection_is_not_vacuous`], [`fragment_blocks_are_not_compiled`],
 //!   [`control_fixture_shape_is_intact`] and
@@ -24,11 +27,13 @@
 //! What the default run deliberately cannot tell you is whether the snippets
 //! actually compile. Only the `--ignored` run answers that.
 //!
-//! Run the expensive half deliberately:
+//! `scripts/release-gate.sh` runs the compiled half as its `manual-snippets`
+//! lane (ticgit 3783d441). By hand, it is the same two commands, in order and
+//! with default features:
 //!
 //! ```text
 //! cargo build
-//! TMPDIR=/Volumes/Temp/claude cargo test --test manual_snippets -- --ignored --test-threads=4
+//! cargo test --test manual_snippets -- --ignored --test-threads=2
 //! ```
 //!
 //! ## Design notes
@@ -50,6 +55,15 @@
 //!   `CARGO_TARGET_DIR` is never read, never set, and never redirected.
 //! * **Missing rlib fails, it does not skip.** A snippet lane that silently
 //!   no-ops is worse than no lane at all.
+//! * **A stale rlib fails too.** The rlib in the profile directory is the
+//!   one `cargo build` places there, and `cargo test` never refreshes it: it
+//!   rebuilds the library under `deps/` and leaves the profile-directory copy
+//!   alone. Measured 2026-10-15, that copy was five days and one commit older
+//!   than the tree, and every `--ignored` run in between had type-checked the
+//!   manual against it while reporting green. [`prepare`] now refuses an
+//!   rlib older than any file under `src/`, `build.rs`, `Cargo.toml` or
+//!   `Cargo.lock`, which is the same mtime rule cargo itself uses to decide
+//!   the library needs rebuilding.
 //! * **The positive control runs whenever the compiled lane runs.**
 //!   [`broken_snippet_fixture_is_rejected`] still exists as its own focused
 //!   test, but it is a thin wrapper: the work lives in [`positive_control`],
@@ -65,8 +79,10 @@
 //!   `tests/manual_conformance.rs`. A `!is_empty()` check passes with one
 //!   surviving snippet, so an allowlist that quietly grew to cover the rest
 //!   of the bundle would still have reported success.
-//! * **Scratch files go under `/Volumes/Temp/claude/`**, never `/tmp`, never
-//!   `$TMPDIR`.
+//! * **Scratch files go under `/Volumes/Temp/claude/<checkout dir>/`**,
+//!   never `/tmp`, never `$TMPDIR`, and never the shared
+//!   `/Volumes/Temp/claude/` root that other projects' sessions also write
+//!   into. `<checkout dir>` is the basename of `CARGO_MANIFEST_DIR`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -78,7 +94,16 @@ mod manual_pages;
 
 use manual_pages::{Page, bundle_root, concept_pages, fences, load_page, repo_root};
 
-const SCRATCH: &str = "/Volumes/Temp/claude/ua-manual-snippets";
+/// `/Volumes/Temp/claude/<checkout dir>/manual-snippets`.
+fn scratch() -> PathBuf {
+    let project = repo_root()
+        .file_name()
+        .map(|n| n.to_os_string())
+        .expect("CARGO_MANIFEST_DIR has no final component");
+    Path::new("/Volumes/Temp/claude")
+        .join(project)
+        .join("manual-snippets")
+}
 
 /// Assert the manual bundle is present.
 ///
@@ -359,8 +384,59 @@ fn prepare() -> (PathBuf, PathBuf) {
             profile.display()
         )
     });
-    fs::create_dir_all(SCRATCH).expect("cannot create the scratch directory under /Volumes/Temp");
+    let built = fs::metadata(&lib)
+        .and_then(|m| m.modified())
+        .expect("cannot read the rlib's modification time");
+    if let Some((changed, path)) = newest_library_input() {
+        assert!(
+            changed <= built,
+            "{} is older than {}. `cargo test` rebuilds the library under deps/ but never \
+             refreshes this copy, so the lane would type-check the manual against a stale \
+             crate and could report green over a break. Run `cargo build` first (the release \
+             gate's `manual-snippets` lane does).",
+            lib.display(),
+            path.display()
+        );
+    }
+    let dir = scratch();
+    fs::create_dir_all(&dir)
+        .unwrap_or_else(|e| panic!("cannot create the scratch directory {}: {e}", dir.display()));
     (profile, lib)
+}
+
+/// The most recently modified file among the library's own build inputs:
+/// everything under `src/`, plus `build.rs`, `Cargo.toml` and `Cargo.lock`.
+fn newest_library_input() -> Option<(std::time::SystemTime, PathBuf)> {
+    fn walk(dir: &Path, newest: &mut Option<(std::time::SystemTime, PathBuf)>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                walk(&path, newest);
+            } else if let Ok(modified) = meta.modified()
+                && newest.as_ref().is_none_or(|(t, _)| modified > *t)
+            {
+                *newest = Some((modified, path));
+            }
+        }
+    }
+    let root = repo_root();
+    let mut newest = None;
+    walk(&root.join("src"), &mut newest);
+    for file in ["build.rs", "Cargo.toml", "Cargo.lock"] {
+        let path = root.join(file);
+        if let Ok(modified) = fs::metadata(&path).and_then(|m| m.modified())
+            && newest.as_ref().is_none_or(|(t, _)| modified > *t)
+        {
+            newest = Some((modified, path));
+        }
+    }
+    newest
 }
 
 /// Compiles the control fixture and asserts `rustc` rejects it for the
@@ -373,7 +449,7 @@ fn positive_control(profile: &Path, lib: &Path) {
     let c = control_fixture();
     assert_control_shape(&c);
 
-    let path = Path::new(SCRATCH).join("control.rs");
+    let path = scratch().join("control.rs");
     fs::write(&path, wrap(0, &c.checked[0])).expect("cannot write the control snippet");
     let (ok, err) = compile(&path, profile, lib);
     assert!(
@@ -387,9 +463,9 @@ fn positive_control(profile: &Path, lib: &Path) {
 }
 
 #[test]
-#[ignore = "shells out to rustc, which is far too expensive for the default gate; run with \
-            `cargo build && TMPDIR=/Volumes/Temp/claude cargo test --test manual_snippets \
-            --all-features -- --ignored --test-threads=4`"]
+#[ignore = "needs the rlib `cargo build` produces, which `cargo test` does not refresh; the \
+            release gate's `manual-snippets` lane runs it as `cargo build && cargo test --test \
+            manual_snippets -- --ignored --test-threads=2`"]
 fn checked_snippets_type_check() {
     let (profile, lib) = prepare();
     // Prove the compile step can still go red before believing anything it
@@ -422,7 +498,7 @@ fn checked_snippets_type_check() {
         batch.push_str(&wrap(i, s));
         spans.push((start, batch.lines().count(), i));
     }
-    let batch_path = Path::new(SCRATCH).join("batch.rs");
+    let batch_path = scratch().join("batch.rs");
     fs::write(&batch_path, &batch).expect("cannot write the batched snippet crate");
 
     let (ok, err) = compile(&batch_path, &profile, &lib);
@@ -507,9 +583,9 @@ fn checked_snippets_type_check() {
 }
 
 #[test]
-#[ignore = "shells out to rustc, which is far too expensive for the default gate; run with \
-            `cargo build && TMPDIR=/Volumes/Temp/claude cargo test --test manual_snippets \
-            --all-features -- --ignored --test-threads=4`"]
+#[ignore = "needs the rlib `cargo build` produces, which `cargo test` does not refresh; the \
+            release gate's `manual-snippets` lane runs it as `cargo build && cargo test --test \
+            manual_snippets -- --ignored --test-threads=2`"]
 fn broken_snippet_fixture_is_rejected() {
     // The positive control, as its own named test so a failure here reads as
     // "the control is broken" rather than "a manual snippet is broken".

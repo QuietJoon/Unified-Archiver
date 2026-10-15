@@ -253,8 +253,9 @@ All contributions must align with these principles.
      AD-0058 profile lanes (`profile-read-minimal`, `profile-read-zip`, `profile-read-all-formats`,
      `check-profile-create-pure` + `profile-create`, `profile-modify`, `profile-full`), the six
      per-feature isolation lanes (`test-sevenzip-only`, `test-zip-crypto-only`, `test-libarchive-only`,
-     `test-sfx-only`, `test-rar-support-only`, `test-v2-api-only`), and `check-default`. `doc-hygiene`
-     runs first, so a documentation-hygiene violation fails the gate before `fmt`. `check-windows-cfg`
+     `test-sfx-only`, `test-rar-support-only`, `test-v2-api-only`), `check-default`, and
+     `manual-snippets`, which type-checks every `rust` fence in `manual/` against a fresh `cargo build`.
+     `doc-hygiene` runs first, so a documentation-hygiene violation fails the gate before `fmt`. `check-windows-cfg`
      and `check-linux-musl` are **off by default** and never fire on target availability: they run only
      under `--with-windows-check` and `--with-cross-check` respectively, the first of which the script
      marks owner-invoked only. There is no bare `--no-default-features` lane — that configuration no
