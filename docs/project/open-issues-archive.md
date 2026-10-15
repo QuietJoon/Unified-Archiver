@@ -4,8 +4,8 @@ title: "Open Issues — Archive"
 description: "Discharged OI entries moved verbatim out of open-issues.md, kept for audit and historical context."
 tags: [project-control]
 generated:
-  by: "claude-code/claude-opus-5[1m]"
-  at: 2026-10-09T00:00:00Z
+  by: "claude-code/claude-opus-5-5"
+  at: 2026-10-15T00:00:00Z
 status: deprecated
 ---
 
@@ -20,6 +20,9 @@ ledger at the 2026-09-13 move because they still had unticked boxes or pending p
 Ten of those sixteen were moved here on 2026-10-09 (ticgit `d8f6b11a`) after each was re-checked
 against the tree: the work had landed and the register had not caught up. The other six stayed, and
 their Status lines in the live ledger now name what is outstanding.
+
+One more was moved on 2026-10-15: `OI-0076-005`, once the manual debt it had created was paid and
+a gate lane held it.
 
 Bodies are unchanged, including their per-box HTML evidence comments. Each entry keeps its original
 id, so a citation from source or from `docs/records/index.yaml` resolves here by id.
@@ -2382,3 +2385,321 @@ Additional verification performed for the resolution, beyond the criteria above:
 - DCR-011 — the exact/ceiling payload bound the one-pass walk reuses unchanged
 - DCR-012 — dropped the per-path ordinal, which is why this rewrite had to stay id-keyed
 - OI-0001-008 (RESOLVED 2026-08-17) — the encoding half of the same API
+
+---
+
+## OI-0076-005: Encapsulate public-field structs (v0.4)
+
+- **Source:** R0076-0003, 0082 (Review 0076), R0076-0095 partial
+- **Date:** 2026-05-01
+- **Decision:** ACCEPT (Phase 2 routing — auto mode default, deferred to v0.4 deprecation cycle)
+- **Status:** RESOLVED 2026-09-10 — both halves are complete. `ExtractionLimits` was first
+  (R0081 I1, 2026-07-22); the `#[non_exhaustive]` half finished 2026-08-29 / 2026-09-01; the
+  accessor prerequisite and then the field demotion landed 2026-09-10 under ticgit `c1296744`.
+  All eight structs in scope carry non-`pub` fields, proved from outside the crate by
+  `scripts/encapsulation-probe.sh`. See the two 2026-09-10 updates below.
+  **Amended 2026-10-09 (ticgit `d8f6b11a`):** the API work above is resolved and both verification
+  boxes now tick, but this entry is **not discharged** — the `write-diataxis-manual` sync it created
+  remains open, and the live register it names as that work's owner no longer holds it. See
+  the 2026-10-09 update below.
+  **Discharged 2026-10-15 (ticgit `1e6360b0`, `3783d441`):** the manual debt that amendment held
+  open is paid, and a committed gate lane now holds it. See the 2026-10-15 update below. Moved
+  to the archive the same day.
+
+### Problem
+
+`ExtractionLimits` (R0076-0003) and `ArchiveEntry` (R0076-0082) expose
+every field as public mutable. Validators have invariants that public
+field assignment can bypass: `ArchiveEntry::permissions` should not
+contain file-type bits, directories should not have sizes,
+`ExtractionLimits::max_compression_ratio` should be finite and
+positive (the R0076-0001 inline fix added a runtime guard but does not
+prevent invalid construction).
+
+`CompressionOptions` (R0076-0095) overlaps: format-specific builders
+(`ZipCompressionOptions`, etc.) already exist as the recommended path,
+but the flat-bag `CompressionOptions` remains struct-literal-compatible
+for v0.3.
+
+### Impact
+
+Future invariants added by builders/setters can be bypassed by struct
+literal updates. Adding a field is a source-breaking change for every
+struct-literal initialiser in the wild.
+
+### Required Actions
+
+1. Define a private-fields + builder API for `ExtractionLimits` with
+   validation in setters. Deprecate public-field access paths.
+2. Promote `ArchiveEntryBuilder` (already shipped, R0075-0078) to the
+   primary construction path; deprecate `ArchiveEntry::new` /
+   `directory` and demote public fields to `pub(crate)` in v0.4.
+3. Decide CompressionOptions deprecation timeline alongside the
+   format-specific builders — coordinate with v0.4 cut.
+
+### Verification
+
+- [x] `ExtractionLimits::builder` is the documented primary API (R0081 I1) — public fields removed outright (pre-1.0), not `#[deprecated]`
+- [x] `ArchiveEntry::new` / `directory` carry `#[deprecated]`
+  <!-- Ticked 2026-09-01, verified by reading `src/entry.rs` rather than inferred from a closing report: `ArchiveEntry::new`, `ArchiveEntry::directory` and `ArchiveEntry::symlink` all carry `#[deprecated(since = "0.5.0", …)]`, each note naming its builder replacement (`file(..).build()`, `dir_at(..).build()`, `symlink_at(..).build()`) and the 0.6.0 removal. The 2026-08-21 note above ("still unticked, item 2 untouched") was true when written and is superseded. The rest of item 2 — demoting `ArchiveEntry`'s public fields to `pub(crate)` — is NOT done; what landed instead is `#[non_exhaustive]` on the struct, which closes external construction and exhaustive matching while leaving the fields `pub` and assignable. That is a different guarantee (field-addition freedom, not invariant enforcement) and is recorded as such in the 2026-09-01 Progress section below. OI-0001-005 (ticgit deff990a) still owns the entry-kind invariant half. -->
+- [x] `CompressionOptions` deprecation pathway documented
+  <!-- Ticked 2026-10-09 (ticgit d8f6b11a), from `src/options.rs` rather than from a closing report: the type carries an `# Encapsulation timeline (OI-0076-005)` doc block whose last stage reads "**0.6.0** — [`Self::new`] is removed; construct through [`Self::for_writable`], [`Self::try_new`], or a typed builder", and `CompressionOptions::new` carries its own `# Deprecation timeline (OI-0076-005)` block — 0.4.x un-attributed, 0.5.0 attributed, 0.6.0 removed — plus `#[deprecated(since = "0.5.0", note = "… Removed in 0.6.0.")]`. Required Action 3's decision is made and written down, and it is not "deprecate the bag": the flat `CompressionOptions` stays, its loose constructor is scheduled out, and the typed builders are "deliberately left alone" because every method on a builder is a setter and nothing competes for a name there. The comment below was true the day it was written — the attribute landed 2026-08-22 in `01e65bd`, the following day. -->
+  <!-- Deliberately unticked 2026-08-21: partly satisfied, and the tick would overstate it. What landed (ticgit 165103b8) is a documented pathway for the *loose libarchive constructor* and for the *7z-style password setter*: `LibarchiveCompressionOptions::new` and `CompressionOptions::password` are both `#[deprecated(since = "0.4.0")]` with notes naming the replacement (`for_writable` / `try_new`) or the condition that lifts the deprecation (OI-0081-006). The flat-bag `CompressionOptions` itself is NOT deprecated and no timeline for it is recorded — `CompressionOptions::new` is the ordinary construction path for ZIP and 7z creation and carries no attribute. Item 3's decision, "the deprecation timeline alongside the format-specific builders", is therefore still unmade. -->
+- [x] Internal call sites migrated to builders
+  <!-- Ticked 2026-10-09 (ticgit d8f6b11a): the `ArchiveEntry` axis the comment below calls untouched landed 2026-08-22 in `01e65bd` — 187 sites, of which 48 entry constructions moved to `ArchiveEntry::file(path, id).build()`, 132 literal formats to `CompressionOptions::for_writable` and 7 computed ones to `::try_new`. Re-derived from the tree rather than taken from that commit message: `ArchiveEntry::new(` and `ArchiveEntry::directory(` appear nowhere under `src/`, `tests/`, `examples/` or `benches/`, and the one `ArchiveEntry::symlink(` left is the equivalence test `deprecated_symlink_constructor_matches_symlink_at` in `src/entry.rs`. Four loose-constructor call sites remain and all four are the kept-with-a-reason shape this box's own comment below already accepts — `WritableFormat` cannot express `Iso` or `Rar`, so migrating would delete the test's subject: `src/options/writable_format.rs`, `src/options.rs`, `tests/integration/creation.rs` and `tests/integration/compression_builder_split.rs`, each `#[allow(deprecated)]` with the reason written above it. What this tick does NOT claim: in-crate field-by-field construction stays, by the decision recorded in the 2026-09-10 second update — the backend parse paths finish through `pub(crate) build_unchecked()`, and `make_entry` in `src/extraction/tests.rs` is still a struct literal. -->
+  <!-- Deliberately unticked 2026-08-21: satisfied for the typed-options work, not for this entry's scope. Three in-crate callers of the deprecated loose libarchive constructor were migrated to `for_writable`, and two are kept on the loose path with recorded reasons rather than by oversight (one because `WritableFormat` cannot express `Rar`, so migrating the test would delete its subject; one to pin the loose path's back-compat behaviour). That is the CompressionOptions axis. The `ArchiveEntry` axis of this box is untouched, so the box stays open with the item it belongs to. -->
+
+### Progress (2026-07-22, R0081 I1)
+
+`ExtractionLimits` is done. Its fields are now private behind
+`ExtractionLimits::builder()` (`ExtractionLimitsBuilder`); the raw `f64`
+compression ratio and `f64::MAX` / `u64::MAX` sentinels are gone,
+replaced by the typed `Cap` (`Limited(u64)` / `Unlimited`) and the exact
+rational `CompressionRatio` (integer `u128` cross-multiplication). This
+resolves the Problem statement's specific concern that
+`max_compression_ratio` "should be finite and positive ... but [runtime
+guard] does not prevent invalid construction" — an invalid ratio is now
+unconstructible (`CompressionRatio::new` rejects zero operands). The SFX
+ceiling (AD 0040) and `reject_unsafe_paths` (AD 0066) were folded in as
+first-class validated fields at the same time. All in-crate callers,
+tests, and examples were migrated to the builder / accessors.
+
+Because this is pre-1.0, the old public fields were removed rather than
+`#[deprecated]` — the deprecation-cycle framing in the Required Actions
+does not apply to `ExtractionLimits`. `ArchiveEntry` (item 2) and
+`CompressionOptions` (item 3) remain open.
+
+### Progress (2026-08-21) — the two folded-in `ExtractionLimits` fields now do something
+
+Bookkeeping, because the Progress note above records these two as "folded in as first-class
+validated fields" and a reader could take that to mean they were *enforced*. They were validated and
+stored; neither was read. Both are now wired, which does not advance items 2 or 3 but does remove the
+worst reading of this entry — a security setter that accepts a value and ignores it.
+
+* **`max_sfx_payload_size`** (ticgit `1dfb92d6`, closed). The real gate in `stage_sfx_payload`
+  compared against a `pub(crate)` alias of the default constant, so the default happened to agree
+  and only a caller who *lowered* the cap was betrayed, silently. The ceiling is now a parameter,
+  and three additive entry points — `open_sfx_with_limits`, `open_with_sfx_progress_and_limits`,
+  `open_at_offset_with_limits` — source it from the caller's `ExtractionLimits`. The three
+  limits-free entry points keep today's default, so nothing breaks, and
+  `default_sfx_cap_matches_extraction_limits_default` pins the default and the alias together. The
+  plumbing question this entry's sibling register framed as "signature change across the SFX
+  surface" was answered additively.
+* **`reject_unsafe_paths`** (ticgit `0d98ed8c`, closed). AD 0066 had specified the behaviour down to
+  the error, and this is that implementation: `check_entry_paths_safe` is the gate where the flag
+  binds, running one pass over the entries about to be materialized *before* a destination directory
+  is created or a byte is decoded, and reporting the offending name rather than a laundered one.
+  Default `false` returns `Ok(())` immediately, so the AD 0066 lossy-repair baseline pays nothing
+  and behaves exactly as before.
+
+### Progress (2026-08-29 and 2026-09-01) — the `#[non_exhaustive]` half is complete
+
+Recorded here because this ledger was silent on both landings and a reader would otherwise take the
+entry to be where it was in August.
+
+**2026-08-29 — five structs.** `CompressionOptions`, `ModificationOptions`, `ValidationReport`,
+`ResultWithWarnings<T>` and `StreamChecksum` gained `#[non_exhaustive]`, joining `ArchiveEntry`. No
+new constructor was added for any of them, because none was missing. Nothing under `src/` needed an
+edit — the attribute never restricts the defining crate.
+
+**2026-09-01 — `ExtractionOptions`, the sixth, and the one deliberately split out of that group.**
+It was the largest migration of the six on its own: 9 public fields, and the one type where
+`..Default::default()` was the idiomatic in-tree spelling. It now carries the attribute and, unlike
+the other five, gained a constructor because it needed one:
+
+* `ExtractionOptions::new(destination)` — the documented defaults with `destination` filled in.
+* Consuming setters chaining off it, in the style of the pre-existing `.password(…)`:
+  `.overwrite(bool)`, `.preserve_permissions(bool)`, `.preserve_times(bool)`, `.verify_crc32(bool)`,
+  `.limits(ExtractionLimits)`, `.filter(…)` and `.progress(…)`. The last two box internally, so a
+  caller passes the closure or the callback itself.
+* `Default` is untouched: a bare `ExtractionOptions::default()` still compiles outside the crate,
+  with `destination` at `PathBuf::from(".")`. Only the literal form is gone — including
+  `..Default::default()`, which `E0639` refuses by syntax whatever the base expression is, so the
+  functional-update form is not an escape hatch.
+* Two shapes stay field assignment and no setter is owed for either: an already-boxed
+  `Box<dyn ProgressCallback>`, which does not satisfy `impl ProgressCallback` because the trait has
+  no impl for the box, and clearing an `Option` back to `None`.
+
+**What this does and does not settle.** It buys field-addition freedom on all seven structs and
+nothing else: the fields stay `pub` and assignable, so no invariant is enforced by the attribute.
+The Problem statement's concern about bypassable invariants is answered for `ExtractionLimits`
+(private fields since R0081 I1) and for the entry-kind invariants only insofar as `build_checked`
+exists; it is not answered by `#[non_exhaustive]`. Required Action 3 — the `CompressionOptions`
+deprecation/demotion timeline — is still unmade, and still blocked on the same missing
+`level`/`progress` setter pair, so this entry stays OPEN for it.
+
+**Downstream debt this created, tracked in `docs/backlog.md` under the same id:** the `manual/`
+bundle's `--ignored` snippet lane now has eight red fences, its allowlist escape hatch is closed by
+three separate floors in `tests/manual_snippets.rs`, and two reference pages state the opposite of
+what the code now does. That is a `write-diataxis-manual` sync job, not a hand-edit — editing a page
+body invalidates its `synced_hash`.
+
+### Update (2026-09-02) — the residual is re-homed to ticgit `c1296744`; nothing is owed by the owner
+
+Recorded because `docs/backlog.md`'s copy of this entry was discharged on 2026-09-02 as a stale
+premise, and an entry that stays OPEN here while leaving the backlog needs to say where its work
+went. This entry's own status is unchanged in substance: the `#[non_exhaustive]` half is complete and
+the field-demotion half is not.
+
+What changed is that the demotion half is no longer waiting on a decision from this register. Ticket
+`c1296744`, filed 2026-09-01, owns it and is the fuller record — it carries acceptance criteria,
+scope, out-of-scope and verification commands this entry does not, and it fixes the accessor shape
+that Required Action 3 was written to collect: bare name for `Copy` values, `_ref` for references,
+`has_` for boxed callbacks. The ordering constraint that made demotion impossible is stated there
+too and is real in the tree: `CompressionOptions` has read accessors (`format`, `level`,
+`split_size`, `password_ref`, `has_progress`) but **no** `level` or `progress` setter, so demoting
+the fields today would strand both. The setters come first; the demotion follows.
+
+One half of this entry is not API work at all and is filed where it can actually be done. Seven
+English manual pages still hold `ExtractionOptions { … }` struct literals, and two reference pages
+are false rather than merely stale against the tree — `options-and-defaults.md` states "All fields
+are public and the struct is not `#[non_exhaustive]`", and `public-api-surface.md` states "Nine
+public types are marked `#[non_exhaustive]`" against 30-plus. `manual/` is a one-way generated
+bundle, so those corrections must ride a `write-diataxis-manual` sync run rather than be
+hand-patched. Worth knowing before that sync is scheduled: the snippet lane has headroom but not
+much — `tests/fixtures/manual/unmarked_fragments.txt` holds 32 entries against a
+`MAX_UNMARKED_FRAGMENTS` of 34, so absorbing six more red fences would breach it, and the
+allowlisted-block and minimum-checked-snippet ceilings close the other two escapes. The sync has to
+fix the pages, not silence the lane.
+
+### Update (2026-09-10) — the accessor half is done; only the demotion is left
+
+The ordering constraint the 2026-09-02 update stated is discharged. `ExtractionOptions` has one read
+accessor per field — `destination_ref`, `password_ref`, `overwrite`, `preserve_permissions`,
+`preserve_times`, `verify_crc32`, `limits_ref`, `has_filter`, `has_progress` — and
+`CompressionOptions` has the `with_level` / `with_progress` pair it was missing. Nothing is stranded
+by demotion now.
+
+**The accessor shape Required Action 3 collects cost a rename, and the reason is worth recording
+because it is a property of the convention rather than an accident.** Getter and setter compete for
+one name. `CompressionOptions::level` was already a getter, so that type's level setter could never
+be `level`; `ExtractionOptions::overwrite` was already a setter, so that type's getter could never be
+`overwrite`. One half had to move, and it was the setters: the getters are the half already released
+on `CompressionOptions` and the half every external reader uses once the fields are non-`pub`.
+`ExtractionOptions`' eight setters are now `with_`-prefixed. They landed after 0.4.0 was tagged, so
+no released spelling changed. `CompressionOptions::password` keeps its bare name deliberately — it is
+deprecated with no removal version (MADR-0027 / OI-0081-006), and renaming a spelling callers are
+being told not to use buys nothing.
+
+**The 2026-09-01 note above says two shapes "stay field assignment and no setter is owed for
+either". That is withdrawn.** It was written while the fields were staying `pub`; under the demotion
+it would have meant deleting two capabilities outright. Moving an already-boxed
+`Box<dyn ProgressCallback>` and clearing one back to `None` both go through
+`with_boxed_progress(Option<Box<dyn ProgressCallback>>)`, and the filter equivalent is
+`with_boxed_filter(Option<EntryFilter>)`.
+
+Also decided and recorded here because the ticket asks for it explicitly: **neither boxed callback
+gets an accessor beyond presence.** `&Box<dyn …>` cannot call the trait's `&mut self` method and is
+useless; `&mut` would let a caller drive the callback outside any extraction, so a progress report
+could describe bytes nobody moved; and `take`/`into_inner` would leave the options value silently no
+longer reporting — the exact failure the removed `Clone` impl caused (R0070-0068), through a
+different door. `has_filter` / `has_progress` are the whole surface.
+
+**Still open, and now unblocked:** the fields themselves. That is the remaining half of ticgit
+`c1296744`, along with the entry-kind invariants folded into it from OI-0001-005.
+
+One line of new manual drift from this change, on top of the debt the 2026-09-02 update already
+records: the `with_` rename invalidates the `ExtractionOptions` setter spellings in the manual
+bundle's snippets as well as its struct literals. Same sync job, same reason it is not hand-patched.
+
+### Update (2026-09-10, second) — RESOLVED: the fields are demoted
+
+All eight types now carry non-`pub` fields: `ArchiveEntry`, `FileAttributes`, `ExtractionOptions`,
+`CompressionOptions`, `ModificationOptions`, `ValidationReport`, `ResultWithWarnings<T>` and
+`StreamChecksum`. Every field has an accessor of the same name, and every field a caller can
+legitimately set has a setter, so nothing that was reachable stopped being reachable.
+
+**The visibility is `pub(crate)`, and the reason is worth stating because the ticket's scope note
+assumed private.** What this entry is about is what a *caller* can assemble — the attribute half
+stopped struct-literal construction and stopped nothing else, so `opts.format = …` could still turn
+a validated value into a rejected one from outside the crate. `pub(crate)` closes exactly that.
+Inside the crate the backends must fill a listing entry field by field from an archive's own
+metadata; making the fields private would route every internal write through a consuming setter and
+buy no guarantee a caller can observe. The ticket expected the in-crate call sites to be "the bulk
+of the work" — under `pub(crate)` they are not, and the bulk landed instead in `tests/` and
+`examples/`, which *are* external crates and did have to move (about 500 sites, all named by the
+compiler).
+
+**The cost of that choice, paid rather than hidden:** no target inside this package can distinguish
+`pub(crate)` from `pub`, so the crate's own suite cannot prove the demotion is real.
+`scripts/encapsulation-probe.sh` compiles a throwaway crate that depends on this one and asserts
+each probe is rejected with `E0616`, plus one `E0639` probe so that a change which dropped the
+attribute while keeping the visibility would still be caught. It is not a cargo test target: it
+builds a second package and a build that is supposed to fail.
+
+**Out of scope and unchanged**, as recorded on `479aa5`: `RARHeaderDataEx` and
+`RAROpenArchiveDataEx` mirror a C ABI and stay open literals. `ExtractionLimits` was already
+encapsulated behind a validating builder (Innovation I1).
+
+**This entry closes.** Its remaining half was the demotion; the accessor prerequisite closed earlier
+today and the manual-sync debt it created is tracked in `docs/backlog.md` and is a
+`write-diataxis-manual` job, not an API one.
+
+### Update (2026-10-09) — both boxes tick; the residual's pointer does not resolve
+
+The two boxes 2026-08-21 left open are ticked above, each comment naming what was read. Nothing in
+the API half of this entry is owed: `CompressionOptions::new` is `#[deprecated(since = "0.5.0")]`
+with a 0.6.0 removal, the `ArchiveEntry` constructor migration landed 2026-08-22 in `01e65bd`, and
+all eight structs parse out at zero `pub` fields.
+
+What keeps this entry live is the third discharge condition, not a box. The sentence immediately
+above says the manual-sync debt "is tracked in `docs/backlog.md`"; it is not. The entry it names was
+discharged to `docs/backlog-archive.md` on 2026-09-10, and that discharge note reads "**Residual:**
+none owed by this entry. The `manual/` bundle's snippets go stale against the renamed setters and the
+removed field access; that is a `write-diataxis-manual` sync job, recorded on OI-0076-005 and not
+hand-patchable." Each register hands the work to the other. `ti list --all --search OI-0076-005`
+returns no open ticket that owns it — `c1296744`, `479aa5b8` and `deff990a` are all closed, and
+`9af70b15` is open but scoped to `docs/API_REFERENCE.md`, which is a different document and has its
+own filing.
+
+The debt itself is unchanged, re-checked in the bundle today.
+`manual/reference/user/en/options-and-defaults.md` still says "All fields are public and the struct
+is not `#[non_exhaustive]`", now false on both halves;
+`manual/reference/user/en/public-api-surface.md` still says "Nine public types are marked
+`#[non_exhaustive]`"; and seven English pages under `manual/how-to/user/en/` and
+`manual/tutorials/user/en/` still show `ExtractionOptions { … }` struct literals that no longer
+compile outside the crate. The snippet lane's headroom is exactly what the 2026-09-02 update
+measured and no more — `tests/fixtures/manual/unmarked_fragments.txt` holds 32 entries against
+`MAX_UNMARKED_FRAGMENTS = 34` in `tests/manual_snippets.rs` — so the sync has to fix the pages
+rather than widen the allowlist.
+
+This entry becomes archive-eligible the moment that sync has a live owner. It is not API work and it
+is not hand-patchable, so what is owed is the filing decision, not the edit.
+
+### Update (2026-10-15) — the manual debt is paid, and a gate lane holds it
+
+The three corrections the 2026-10-09 update listed are made. They were applied by hand, English
+pages only, by the 2026-10-10 drift sweep (ticgit `1e6360b0`, `3783d441`), not by a
+`write-diataxis-manual` run. Each was re-checked in the tree today:
+
+- `manual/reference/user/en/options-and-defaults.md` now says `ExtractionOptions`,
+  `CompressionOptions` and `ModificationOptions` are `#[non_exhaustive]` with `pub(crate)` fields,
+  and documents their constructors, setters and accessors (`01369f6`).
+- `manual/reference/user/en/public-api-surface.md` now lists every `#[non_exhaustive]` type by
+  module, with the grep that re-derives the list, in place of "Nine public types" (`1e40e3f`).
+- The struct literals are gone from the tutorials (`56af324`) and the how-to recipes (`09fd298`):
+  `git grep -nE '(ExtractionOptions|CompressionOptions|ModificationOptions) \{' -- 'manual/**/en/*.md'`
+  returns nothing.
+
+What makes this hold beyond one cleanup is that the snippet lane this entry kept pointing at now
+runs in a committed command. `scripts/release-gate.sh` lane L5b `manual-snippets` (`f6f72ee`)
+builds the crate and type-checks every `rust` fence in `manual/`, so the next demotion or rename
+that breaks a documented snippet fails the gate. The lane had been checking a stale crate. The
+test compiles against the rlib `cargo build` leaves in the profile directory, and `cargo test`
+never refreshes that copy. It now refuses a stale one. The allowlist shrank instead of growing:
+30 rows against `MAX_UNMARKED_FRAGMENTS`, which is now 32 (`0bd4e54`).
+
+Two things this entry does not own, so that nobody reads them as its residue:
+
+- The edited pages' frontmatter `synced_hash` no longer matches their bodies. That is true of
+  most of the bundle, belongs to the manual sync ritual, and is what the `#[ignore]`d
+  `strict_bundle_is_in_sync` in `tests/manual_conformance.rs` reports. It is not encapsulation
+  debt.
+- The same drift in `docs/` has its own tickets: `afff68e3` (`docs/API_REFERENCE.md`),
+  `9af70b15` (`CompressionOptions::split_size` in the same file) and `595ea346`
+  (`docs/USER_MANUAL.md`, `docs/GETTING_STARTED.md`).
+
+### Related
+
+- R0075-0078 / R0075-0081 (builder + format-specific options shipped)
+- AD 0053 (Group D architectural pass)
