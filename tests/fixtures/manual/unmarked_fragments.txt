@@ -15,8 +15,8 @@
 #   <repo-relative page path> :: <first non-blank line of the block>
 #
 # An entry covers every ```rust``` block on that page whose first non-blank
-# line matches exactly; three blocks in your-first-archive.md share
-# `fn main() -> Result<(), ArchiveError> {`, and one entry covers all three.
+# line matches exactly, so one row can silence several blocks that open the
+# same way. MAX_ALLOWLISTED_BLOCKS in tests/manual_snippets.rs bounds that.
 #
 # `fragment_allowlist_is_not_stale` fails on any entry that no longer matches
 # a block, so this table can only shrink: mark a block in the page, and its
@@ -52,5 +52,3 @@ manual/reference/user/en/errors-and-warnings.md :: use unified_archive::ArchiveE
 manual/reference/user/en/options-and-defaults.md :: impl<F> ProgressCallback for F
 manual/reference/user/en/options-and-defaults.md :: pub fn entry_filter_from_fn<F>(f: F) -> EntryFilter
 manual/reference/user/en/options-and-defaults.md :: pub type EntryFilter = Box<dyn FnMut(&ArchiveEntry) -> bool + Send>;
-manual/tutorials/user/en/your-first-archive.md :: fn main() -> Result<(), ArchiveError> {
-manual/tutorials/user/en/your-first-archive.md :: use unified_archive::{Archive, ArchiveError, CompressionLevel, CompressionOptions, WritableFormat};

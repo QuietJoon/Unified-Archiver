@@ -77,7 +77,7 @@ has already emitted, not the entries of a finished archive.
 Reading back is the only way to know what actually landed in the file. Add a
 second function and call it:
 
-```rust
+```rust,fragment
 fn main() -> Result<(), ArchiveError> {
     create_bundle()?;
     show_bundle("after create")?;
@@ -119,7 +119,7 @@ paths they came from.
 memory, and applies them all at `commit_changes`. Add a third function and call
 it:
 
-```rust
+```rust,fragment
 fn main() -> Result<(), ArchiveError> {
     create_bundle()?;
     show_bundle("after create")?;
@@ -160,7 +160,7 @@ you named — `1` here, and `0` if the path is not in the archive at all.
 
 No new code is needed; call `show_bundle` a second time.
 
-```rust
+```rust,fragment
 fn main() -> Result<(), ArchiveError> {
     create_bundle()?;
     show_bundle("after create")?;

@@ -147,22 +147,28 @@ const BROKEN_FIXTURE: &str = "tests/fixtures/manual/broken_snippet.md";
 /// anybody deciding to let it, and every entry it gains is one more block the
 /// compiler never sees. Raising this is a deliberate act and belongs in the
 /// same commit as the entries that need the room.
-const MAX_UNMARKED_FRAGMENTS: usize = 34;
+///
+/// 2026-10-15: ratcheted again, from 34 to 32, against the 30 entries left
+/// after your-first-archive.md's two rows went (ticgit 3783d441). Its opening
+/// program is now compiled, and its three continuation blocks are marked
+/// `rust,fragment` in the page.
+const MAX_UNMARKED_FRAGMENTS: usize = 32;
 
 /// Ceiling on the *blocks* those entries absorb.
 ///
 /// Distinct from [`MAX_UNMARKED_FRAGMENTS`]: one entry matches by first code
-/// line, so a single row can silence several identical openings. 34 blocks are
-/// absorbed today by 32 rows, and bounding only the rows would leave that
-/// multiplier unwatched.
-const MAX_ALLOWLISTED_BLOCKS: usize = 36;
+/// line, so a single row can silence several identical openings, and bounding
+/// only the rows would leave that multiplier unwatched. 2026-10-15: 30 blocks
+/// are absorbed by 30 rows, so the cap moves from 36 to 32.
+const MAX_ALLOWLISTED_BLOCKS: usize = 32;
 
 /// Floor on blocks that actually reach `rustc`.
 ///
-/// 31 are compiled today. This is the guarantee the file claims — "the
+/// 32 are compiled as of 2026-10-15, so the floor moved from 28 to 30.
+/// This is the guarantee the file claims — "the
 /// manual's Rust snippets type-check" is worth nothing if the collection can
 /// shrink to one block and still pass.
-const MIN_CHECKED_SNIPPETS: usize = 28;
+const MIN_CHECKED_SNIPPETS: usize = 30;
 
 /// Floor on ```rust``` fences seen across the bundle, compiled or allowlisted.
 ///
