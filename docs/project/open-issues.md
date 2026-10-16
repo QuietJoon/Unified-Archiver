@@ -173,10 +173,11 @@ Status against the Required Actions above:
 - **RA 5 — COMPLETE.** Dependency tree, build time and binary size are measured
   for every shipped feature, and **re-measured against the real floor once the
   operation features landed**: `read-minimal` is **578 KB stripped** against
-  1,897 KB for `full` — a **3.28×** spread — with **122 crates against 154**, no
-  C toolchain and no system library. (The 891 KB figure this line carried
-  earlier was correct when taken, before `sfx` and the operation features were
-  extracted; the floor moves with each increment.)
+  1,897 KB for `full` — a **3.28×** spread — with no C toolchain and no system
+  library. (The 891 KB figure this line carried earlier was correct when taken,
+  before `sfx` and the operation features were extracted; the floor moves with
+  each increment. The crate count this line also carried is withdrawn — see the
+  RA 3 correction above and AD-0058's 2026-09-09 amendment.)
 
   Two findings outlive the numbers. The three metrics rank features in nearly
   opposite orders — `zip-crypto` removes the most crates (22) and the least

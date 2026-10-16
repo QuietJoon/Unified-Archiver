@@ -1,7 +1,7 @@
 ---
 type: Design Note
 title: "OI-0058-001 — Feature-first footprint split & facade crates: cons / pros"
-description: "Status: Stage 1 shipped 2026-09-07 (v0.4.0); Stage 2 facade crates parked."
+description: "Status: Stage 1 landed 2026-09-07, after the v0.4.0 tag, and is unreleased; Stage 2 (facade crates) parked."
 tags: [design-note, ADR-0058, OI-0058-001]
 timestamp: 2026-04-29T00:00:00Z
 status: active
@@ -9,10 +9,10 @@ status: active
 
 # OI-0058-001 — Feature-first footprint split & facade crates: cons / pros
 
-**Status:** partly superseded. Stage 1 (the feature split sketched below) shipped 2026-09-07 at v0.4.0 — see AD-0058's 2026-09-07 amendments. Only Stage 2 (facade crates) is still parked, by the 2026-09-02 owner ruling. The pros/cons below are kept as the pre-implementation record.
+**Status:** partly superseded. Stage 1 (the feature split sketched below) landed 2026-09-07 — see AD-0058's 2026-09-07 amendments. No release carries it yet: `v0.4.0` was tagged on 2026-08-20, before it landed. Only Stage 2 (facade crates) is still parked, by the 2026-09-02 owner ruling. The pros/cons below are kept as the pre-implementation record.
 
 ## Problem (one sentence)
-Before AD-0058 Stage 1, read-only consumers of the crate paid the full dependency cost (libarchive, RAR, the sevenz reader, modify, SFX, …) because operation families and backend formats were not feature-gated. Resolved 2026-09-07: `read` + `zip-read` measures 577,784 bytes stripped / 122 crates against 1,897,112 / 154 for `full`.
+Before AD-0058 Stage 1, read-only consumers of the crate paid the full dependency cost (libarchive, RAR, the sevenz reader, modify, SFX, …) because operation families and backend formats were not feature-gated. Resolved 2026-09-07: `read` + `zip-read` (the `read-minimal` profile) measured 577,784 bytes stripped against 1,897,112 for `full`, in AD-0058's "Stage 1 complete" amendment. The crate counts once quoted beside those sizes were withdrawn by its 2026-09-09 amendment as not reproducible under any single stated method; that amendment names `cargo tree --edges normal` as the measure future footprint claims in that record should use (34 unique crate names for `read,zip-read`).
 
 ## Sketch of the chosen plan (per AD 0058)
 Stage 1 — feature flags only, single crate:
