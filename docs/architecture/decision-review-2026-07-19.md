@@ -9,6 +9,29 @@ status: advisory
 
 # Decision-record design review (2026-07-19)
 
+> **R1's outcome, recorded 2026-10-16.** This review is a dated snapshot. The body below is left
+> as written and is not updated as its items are acted on; where an item has been acted on, look
+> for the outcome on the record it concerns — often a dated amendment whose heading cites this
+> review or the item's number. R1 is noted here because it changed the record system itself, and
+> its outcome is described in `docs/records/README.md` rather than in any record.
+>
+> R1 was carried out on 2026-07-23. The four stores it lists were consolidated into
+> `docs/records/`, with `docs/records/index.yaml` as the authoritative catalogue and
+> `docs/records/redirects.yaml` resolving the old paths; the three old record directories now
+> hold "Moved" pages. The `reviews/` DD-/IG- logs were retired as a write-path the same day — R1's
+> cheap sub-revert, and its share of step 1 under "Suggested sequencing".
+>
+> Two parts landed in a different form from the one proposed. The namespace is typed by prefix
+> (`AD-`, `MADR-`, `DCR-`, `DD-`, `IG-`), not one monotonic sequence: existing AD, MADR and DCR
+> numbers were kept under their prefixes, except the archived AD `0051`, which collided with the
+> live one and became `AD-0068`. And `index.yaml` links records through `mentions:`, not
+> `supersedes`/`amends` keys. Prefixed ids are unique, but the `AD-` and `MADR-` number ranges
+> overlap, so a bare number written before the migration can name either record — in this
+> review, R3's "AD 0029" is `AD-0029` while R6's "AD 0029 (gate, R0060)" is `MADR-0029`.
+> `tests/record_citations_test.rs` (ticgit `dd119253`) flags such citations in the documents it
+> scans, and exempts this one by name. The R1 text below describes the record system as it stood
+> on 2026-07-19.
+
 Scope: every ADR/MADR/DCR as a **design artifact**, at two zoom levels (small = record integrity;
 big = is the decision still right). Reviewed by eight parallel read-only reviewers. **No code or
 records were changed** — this is an advisory synthesis. Priority order per the request:
