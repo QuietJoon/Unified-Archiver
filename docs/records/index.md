@@ -69,6 +69,7 @@ Generated view; the authoritative catalogue is [`index.yaml`](index.yaml). See [
 - [AD-0073](AD-0073-integrity-scan-aborted-is-a-third-class.md) — AD 0073: an abandoned integrity scan is a third outcome class, not a corruption verdict
 - [AD-0074](AD-0074-zip-central-extended-timestamp-not-pursued.md) — AD 0074: the ZIP central-directory extended-timestamp convention is not pursued
 - [AD-0075](AD-0075-change-records-carry-their-own-impact.md) — AD 0075: design-change effect is recorded in the change records themselves, not in a numbered impact-report series
+- [AD-0076](AD-0076-dcr-012-version-bump-discharged.md) — AD 0076: the 0.4.0 bump DCR-012 prescribed was performed and tagged
 
 ## Review-gate Decisions (MADR)
 
