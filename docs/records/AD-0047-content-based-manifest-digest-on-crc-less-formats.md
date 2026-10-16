@@ -391,3 +391,10 @@ saw three fewer lib unit tests and two integration failures that were shared-scr
 on `/Volumes/Temp/claude` between concurrent suite runs, not defects in anything described here. The
 tree is being edited by several agents at once, which is precisely the condition that produced the
 pass-2 amendment this one corrects.
+
+## Amendment (2026-10-16, item 5 expired — 0.4.0 was bumped the day it was restated, and tagged three days later)
+
+Item 5, and its restatement under "Items 1, 4 and 5 stand", were true when written. DCR-012's "owner
+ruled the version" amendment, also of 2026-08-17, records the bump of `Cargo.toml` to `0.4.0` that day
+and that no tag was created. `v0.4.0` was tagged on 2026-08-20 at `2c7f349`, and not published to a
+registry; it carries the three-conjunct AE-2 gate, the `ZipArchive` forward and the single-pass walk.
