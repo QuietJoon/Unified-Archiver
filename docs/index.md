@@ -38,6 +38,7 @@ okf_version: "0.1"
 * [Architecture: unified-archive](architecture/README.md) - Maintainer note: this directory is design and implementation material, not the release-facing contract.
 * [ADR / DCR corpus design review — revert, improve, innovate (incomplete)](architecture/adr-dcr-design-review-2026-07-19.md) - Incomplete: only the scope and method preamble was preserved; the findings were never part of this file. Superseded in practice by decision-review-2026-07-19.md, which covers the same 2026-07-19 corpus review and is complete.
 * [ADR / DCR design review — revert / improve / innovate](architecture/decision-review-2026-07-19.md) - Cross-cutting critique of all 93 decision records (57 architecture ADs + 30 review-gate MADRs + 8 DCRs), prioritising reversible decisions. Design-only; no code changes made.
+* [Architecture insights](architecture/insight/README.md) - Traces that start from a knowledge-graph signal (graphify-out/) and are checked against source before anything is concluded. Advisory analysis, not decisions.
 * [Bootstrap Config](architecture/bootstrap-config.md) - This document describes how the project is run locally, how processes are started, and where environment / configuration is sourced from.
 * [Config Surface](architecture/config-surface.md) - Configuration categories, ownership, and usage.
 * [Dictionary](architecture/dictionary.md) - Project terminology for unified-archive.
@@ -48,6 +49,7 @@ okf_version: "0.1"
 * [Scenario Matrix](architecture/scenario-matrix.md) - Scenario-to-system mapping for all mandatory MVP scenarios.
 * [Verification Matrix](architecture/verification-matrix.md) - Scenario-to-verification mapping.
 * [Walkthroughs](architecture/walkthroughs.md) - End-to-end architectural walkthroughs for mandatory scenarios.
+* [Why UnRAR's `File` class bridges the knowledge graph, and what that coupling means for the RAR wrapper](architecture/insight/unrar-file-bridge.md) - Graph-insight trace (2026-10-15). The `File` bridge graphify reports is mostly a graph artifact; the live coupling it stands for is by-name archive and volume opens, UnRAR-written staging files, and a process-global error channel. Source reading turned up five correctness findings for the wrapper; none was executed.
 * [ZIP backend comparison: piz vs the `zip` crate (dual-backend revert input)](architecture/zip-piz-backend-comparison.md) - Historical. Read-only investigation that fed the AD 0007 dual-ZIP-backend revert decision; the collapse landed 2026-07-23 as DCR-009, so the dual-backend tree it describes no longer exists.
 
 ## Implementation design

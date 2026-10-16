@@ -1,5 +1,28 @@
 # Documentation Log
 
+## 2026-10-16 — `docs/architecture/insight/`, and a graph bridge that was mostly artifact
+
+* **New directory, first document.** `docs/architecture/insight/` holds traces that start from a
+  knowledge-graph signal (`graphify-out/`) and are checked against source. Its first document,
+  `unrar-file-bridge.md`, follows the question graphify listed first after the 2026-10-15
+  incremental update: why UnRAR's C++ `File` class bridges eleven communities. Both the directory
+  README and the document are registered in `docs/architecture/index.md` and `docs/index.md`.
+* **The signal did not survive.** About 93% of `File`'s betweenness runs through five mis-resolved
+  edges joining the vendored C++ to the Rust graph, and the report's 0.104 is a sampled figure
+  that does not reproduce. The coupling that matters — by-name archive and volume opens,
+  UnRAR-written staging files, a process-global sticky error object — has no graph edge at all.
+* **What following it found.** Five correctness findings for the RAR wrapper, all from reading source
+  and none executed, each with the smallest probe that would confirm it. AD-0019 states a rationale
+  ("file-pointer registries") the vendored 7.13 does not bear out; amending it is left to the owner.
+  Findings with a security bearing are kept out of the document by the directory's own rule and are
+  tracked as tickets instead.
+* **How it was checked.** Five tracers, each answered by an adversarial verifier that corrected about
+  half the findings and refuted one. The hand-written text then went to five reviewers, who raised
+  50 issues (a few duplicates); all were applied. Among them: a rank quoted for the wrong graph
+  variant, an endpoint split presented as the share of crossing paths, DEF-004 called open when it
+  closed on 2026-09-05, "7.13 beta 0" for a release build, and three quotations — "accepted sliver",
+  "highest bridge", "store identical files as references" — that no source contains.
+
 ## 2026-10-09 — the impact-report rule retired, and what four lenses took out of the record first
 
 * **Owner decision.** Asked to choose between filing the successor impact report and retiring the

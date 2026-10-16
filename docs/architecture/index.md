@@ -7,6 +7,8 @@
 * [ADR / DCR design review — revert / improve / innovate](decision-review-2026-07-19.md) - Cross-cutting critique of all 93 decision records (57 architecture ADs + 30 review-gate MADRs + 8 DCRs), prioritising reversible decisions. Design-only; no code changes made.
 * [Dictionary](dictionary.md) - Project terminology for unified-archive.
 * [Effort and Risk](effort-and-risk.md) - Dependency-ordered implementation slices with risk notes.
+* [Architecture insights](insight/README.md) - Traces that start from a knowledge-graph signal (graphify-out/) and are checked against source before anything is concluded. Advisory analysis, not decisions.
+* [Why UnRAR's `File` class bridges the knowledge graph, and what that coupling means for the RAR wrapper](insight/unrar-file-bridge.md) - Graph-insight trace (2026-10-15). The `File` bridge graphify reports is mostly a graph artifact; the live coupling it stands for is by-name archive and volume opens, UnRAR-written staging files, and a process-global error channel. Source reading turned up five correctness findings for the wrapper; none was executed.
 * [MVP Scope: unified-archive v0.1.0](mvp-scope.md) - List archive contents with metadata via unified API (ZIP, RAR/RAR5, 7z, TAR variants, ISO)
 * [Persistence and Files](persistence-and-files.md) - State persistence and file lifecycle design for unified-archive.
 * [Rough Schema](rough-schema.md) - In-memory entity structure for unified-archive.
