@@ -578,6 +578,14 @@ counterpart here are `open_sfx_with_limits`, `open_at_offset_with_limits`,
 `open_with_sfx_progress_and_limits` and `payload_access`, which is why those carry no
 `#[deprecated]`.
 
+`consumed_volumes(&self) -> Vec<PathBuf>` has no equivalent on `Archive`: it returns the volume
+files the archive actually read, open member first, where `volume_set_report` returns the files
+named like its volumes. For RAR these are the volumes UnRAR reported opening during the listing
+walk; for a 7z `.001` set, the shortest prefix of the chain that reaches the end the start
+header declares; for every other archive, `vec![path]`. It is complete once `list_files`
+(or `validate`) has returned `Ok`, and empty before that and after a failed listing. A listing
+that needs a volume it cannot have fails with `ArchiveError::MissingVolume`, in both formats.
+
 ### `WriteArchive`
 
 Constructors: `create(path, options: CompressionOptions)`, `create_zip(path, opts)`,

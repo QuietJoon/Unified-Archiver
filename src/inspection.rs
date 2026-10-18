@@ -757,6 +757,28 @@ impl ArchiveState {
         Ok(parse_volume_set_for(&self.path, &candidates))
     }
 
+    /// The volume files this handle's listing actually read, open member
+    /// first (ticgit f8a4c499). See `ReadArchive::consumed_volumes` for the
+    /// contract.
+    ///
+    /// Empty until a listing of this handle has succeeded — and for a write
+    /// handle, which reads nothing — so "not known yet" never looks like an
+    /// answer. Once it has, never empty: the backend names the volumes of a
+    /// set, and its "only the opened file" becomes this handle's own
+    /// caller-facing path, never the backend's, so a staged SFX payload
+    /// reports the file the caller opened rather than its tempfile.
+    #[cfg_attr(not(feature = "v2-api"), allow(dead_code))]
+    pub(crate) fn consumed_volumes(&self) -> Vec<PathBuf> {
+        if self.mode == crate::archive::ArchiveMode::Write {
+            return Vec::new();
+        }
+        match crate::backend::read_backend_view(&self.backend).and_then(|b| b.consumed_volumes()) {
+            None => Vec::new(),
+            Some(read) if read.is_empty() => vec![self.path.clone()],
+            Some(read) => read,
+        }
+    }
+
     pub(crate) fn multipart_layout(&self) -> Result<MultipartLayout> {
         let (is_multi, parts) = self.detect_multipart()?;
         if is_multi {

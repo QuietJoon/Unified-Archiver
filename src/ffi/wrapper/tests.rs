@@ -808,33 +808,39 @@ fn unrar_callback_keeps_the_default_for_other_messages() {
 }
 
 /// The abort must surface as a typed error a caller can act on, and the
-/// action is named: `VolumeSetReport::defects()` answers "which volume", which the
-/// callback itself cannot do portably (the `W` message that arrives first
-/// carries a platform-width `wchar` buffer).
+/// action is named: `VolumeSetReport::defects()` answers "which volume" for
+/// every other gap in the set. Since ticgit f8a4c499 the type is
+/// `MissingVolume` (it was `Corruption`); with no name recorded — only the
+/// abort, as here — `volume` is `None` rather than a guess.
 #[test]
-fn missing_volume_maps_to_corruption_pointing_at_the_defect_list() {
+fn missing_volume_maps_to_the_typed_variant_pointing_at_the_defect_list() {
     let mut ctx = volume_test_context();
     ctx.abort = Some(UnrarAbort::MissingVolume);
     let err = ctx
         .take_abort_error(Path::new("/tmp/set.part1.rar"))
         .expect("a recorded abort must produce an error");
     match err {
-        ArchiveError::Corruption { path, details } => {
-            assert!(path.contains("set.part1.rar"), "path was {path}");
+        ArchiveError::MissingVolume {
+            archive,
+            volume,
+            reason,
+        } => {
+            assert_eq!(archive, Path::new("/tmp/set.part1.rar"));
+            assert_eq!(volume, None, "no name was recorded");
             assert!(
-                details.contains("not available"),
-                "details must say the volume is missing: {details}"
+                reason.contains("not available"),
+                "the reason must say the volume is missing: {reason}"
             );
             assert!(
-                details.contains("defects()"),
-                "details must point the caller at the typed parser: {details}"
+                reason.contains("defects()"),
+                "the reason must point the caller at the typed parser: {reason}"
             );
             assert!(
-                details.contains("VolumeSetReport"),
-                "details must name the type that owns defects(): {details}"
+                reason.contains("VolumeSetReport"),
+                "the reason must name the type that owns defects(): {reason}"
             );
         }
-        other => panic!("expected Corruption, got {other:?}"),
+        other => panic!("expected MissingVolume, got {other:?}"),
     }
     assert!(
         ctx.abort.is_none(),
@@ -1422,5 +1428,368 @@ fn the_sfx_scan_bound_tracks_the_vendored_maxsfxsize() {
          reach of the vendored scan ({max_sfx_size:#x} - 16); the vendored \
          sources changed and the gate in crate::Archive now admits offsets \
          unrar cannot find"
+    );
+}
+
+// ── Consumed-volume record (ticgit f8a4c499) ──
+//
+// The handle callback records each volume UnRAR reports opening. These drive
+// it the way `volume.cpp` does: `DllVolNotify` sends `UCM_CHANGEVOLUMEW` with
+// the wide name and then `UCM_CHANGEVOLUME` with the narrow one, for every
+// volume; `DllVolChange` sends `RAR_VOL_ASK` with the name it could not open.
+
+/// A NUL-terminated `wchar_t` buffer holding `name`.
+fn wide_name(name: &str) -> Vec<RarWchar> {
+    #[cfg(windows)]
+    let mut units: Vec<RarWchar> = name.encode_utf16().collect();
+    #[cfg(not(windows))]
+    let mut units: Vec<RarWchar> = name.chars().map(|c| c as RarWchar).collect();
+    units.push(0);
+    units
+}
+
+/// A NUL-terminated `char` buffer holding `name`.
+fn narrow_name(name: &[u8]) -> Vec<u8> {
+    let mut bytes = name.to_vec();
+    bytes.push(0);
+    bytes
+}
+
+/// Call the handle trampoline with `ctx` and a name buffer.
+fn call_handle_callback(ctx: &UnrarHandleContext, msg: c_uint, p1: isize, p2: isize) -> c_int {
+    let user_data = ctx as *const UnrarHandleContext as isize;
+    // SAFETY: `user_data` is `ctx`, alive for the call; `p1` is zero or a
+    // NUL-terminated buffer of the width `msg` implies, alive for the call.
+    unsafe { unrar_handle_callback(msg, user_data, p1, p2) }
+}
+
+/// Both halves of one `DllVolNotify` pair.
+fn notify_pair(ctx: &UnrarHandleContext, wide: &[RarWchar], narrow: &[u8]) {
+    let rc = call_handle_callback(
+        ctx,
+        UCM_CHANGEVOLUMEW,
+        wide.as_ptr() as isize,
+        RAR_VOL_NOTIFY,
+    );
+    assert_eq!(rc, 1, "a notification must never abort the walk");
+    let rc = call_handle_callback(
+        ctx,
+        UCM_CHANGEVOLUME,
+        narrow.as_ptr() as isize,
+        RAR_VOL_NOTIFY,
+    );
+    assert_eq!(rc, 1, "a notification must never abort the walk");
+}
+
+/// Each opened volume is recorded once, in open order, from its wide name.
+///
+/// The narrow names here deliberately differ from the wide ones: a record
+/// that took the narrow twin as a second volume, or preferred it, fails.
+#[test]
+fn the_handle_callback_records_each_opened_volume_once_from_its_wide_name() {
+    let ctx = UnrarHandleContext::new(None).expect("context");
+    notify_pair(
+        &ctx,
+        &wide_name("/set/x.part2.rar"),
+        &narrow_name(b"/narrow/x.part2.rar"),
+    );
+    notify_pair(
+        &ctx,
+        &wide_name("/set/x.part3.rar"),
+        &narrow_name(b"/narrow/x.part3.rar"),
+    );
+
+    let opened = ctx
+        .take_opened_volumes(Path::new("/set/x.part1.rar"))
+        .expect("every name decoded");
+    assert_eq!(
+        opened,
+        vec![
+            PathBuf::from("/set/x.part2.rar"),
+            PathBuf::from("/set/x.part3.rar"),
+        ]
+    );
+    assert!(
+        ctx.take_opened_volumes(Path::new("/set/x.part1.rar"))
+            .expect("empty log")
+            .is_empty(),
+        "taking the record leaves the log empty"
+    );
+}
+
+/// With no wide name — a zero pointer here — the narrow name is the record.
+#[test]
+fn the_narrow_name_is_recorded_when_no_wide_name_came() {
+    let ctx = UnrarHandleContext::new(None).expect("context");
+    let narrow = narrow_name(b"/set/x.part2.rar");
+    call_handle_callback(&ctx, UCM_CHANGEVOLUMEW, 0, RAR_VOL_NOTIFY);
+    call_handle_callback(
+        &ctx,
+        UCM_CHANGEVOLUME,
+        narrow.as_ptr() as isize,
+        RAR_VOL_NOTIFY,
+    );
+    assert_eq!(
+        ctx.take_opened_volumes(Path::new("/set/x.part1.rar"))
+            .expect("the narrow name decoded"),
+        vec![PathBuf::from("/set/x.part2.rar")]
+    );
+}
+
+/// Off Windows, a wide name carrying UnRAR's mapped-string mark has had
+/// undecodable bytes parked in the private-use area; the narrow twin restores
+/// them, so it is the record. The narrow bytes here are not UTF-8, which is
+/// exactly the case the mark exists for.
+#[cfg(unix)]
+#[test]
+fn a_wide_name_with_unrars_mapped_mark_yields_to_the_narrow_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let ctx = UnrarHandleContext::new(None).expect("context");
+    let mut wide: Vec<RarWchar> = "/set/x".chars().map(|c| c as RarWchar).collect();
+    wide.extend([0xFFFE, 0xE0FF]);
+    wide.extend(".part2.rar".chars().map(|c| c as RarWchar));
+    wide.push(0);
+    let narrow = narrow_name(b"/set/x\xFF.part2.rar");
+    notify_pair(&ctx, &wide, &narrow);
+
+    assert_eq!(
+        ctx.take_opened_volumes(Path::new("/set/x.part1.rar"))
+            .expect("the narrow name decoded"),
+        vec![PathBuf::from(std::ffi::OsStr::from_bytes(
+            b"/set/x\xFF.part2.rar"
+        ))]
+    );
+}
+
+/// A notification whose name decodes in neither form makes the record
+/// refuse, rather than come back one volume short.
+#[test]
+fn an_unreadable_volume_name_refuses_the_record_instead_of_shortening_it() {
+    let ctx = UnrarHandleContext::new(None).expect("context");
+    call_handle_callback(&ctx, UCM_CHANGEVOLUMEW, 0, RAR_VOL_NOTIFY);
+    call_handle_callback(&ctx, UCM_CHANGEVOLUME, 0, RAR_VOL_NOTIFY);
+    let err = ctx
+        .take_opened_volumes(Path::new("/set/x.part1.rar"))
+        .expect_err("a volume with no readable name must not vanish from the list");
+    assert!(err.to_string().contains("could not be read"), "{err}");
+}
+
+/// A name with no terminator inside the bound is not read past it.
+#[test]
+fn a_volume_name_without_a_terminator_is_not_read_past_the_bound() {
+    let unterminated: Vec<RarWchar> = vec![b'a' as RarWchar; VOLUME_NAME_MAX_UNITS + 8];
+    // SAFETY: the buffer holds more units than the scan's bound, so every
+    // read the bound admits is inside it.
+    let read = unsafe { read_terminated(unterminated.as_ptr()) };
+    assert!(read.is_none());
+}
+
+/// `RAR_VOL_ASK` still aborts, and the error is the typed missing-volume
+/// signal naming the volume asked for.
+#[test]
+fn a_missing_volume_error_names_the_volume_unrar_asked_for() {
+    let ctx = UnrarHandleContext::new(None).expect("context");
+    let asked = wide_name("/set/x.part2.rar");
+    let rc = call_handle_callback(
+        &ctx,
+        UCM_CHANGEVOLUMEW,
+        asked.as_ptr() as isize,
+        RAR_VOL_ASK,
+    );
+    assert_eq!(rc, -1, "a missing volume must abort, never retry");
+
+    let err = ctx
+        .take_abort_error(Path::new("/set/x.part1.rar"))
+        .expect("the abort produces an error");
+    match &err {
+        ArchiveError::MissingVolume {
+            archive,
+            volume,
+            reason,
+        } => {
+            assert_eq!(archive, Path::new("/set/x.part1.rar"));
+            assert_eq!(volume.as_deref(), Some(Path::new("/set/x.part2.rar")));
+            assert!(
+                reason.contains("VolumeSetReport"),
+                "the reason still points at the typed parser: {reason}"
+            );
+        }
+        other => panic!("expected MissingVolume, got {other:?}"),
+    }
+    assert!(
+        err.to_string()
+            .contains("missing volume `/set/x.part2.rar`"),
+        "{err}"
+    );
+}
+
+/// A request whose name cannot be read still aborts and is still the typed
+/// signal — with no volume, rather than a guessed one.
+#[test]
+fn a_missing_volume_with_an_unreadable_name_names_no_volume() {
+    let ctx = UnrarHandleContext::new(None).expect("context");
+    let rc = call_handle_callback(&ctx, UCM_CHANGEVOLUMEW, 0, RAR_VOL_ASK);
+    assert_eq!(rc, -1, "a missing volume must abort, never retry");
+    match ctx.take_abort_error(Path::new("/set/x.part1.rar")) {
+        Some(ArchiveError::MissingVolume { volume, reason, .. }) => {
+            assert_eq!(volume, None);
+            assert!(reason.contains("could not be read"), "{reason}");
+        }
+        other => panic!("expected MissingVolume, got {other:?}"),
+    }
+}
+
+/// Off Windows, a `RAR_VOL_ASK` for a name the locale could not convert
+/// arrives with UnRAR's mapped-string mark and the undecodable bytes parked
+/// at `0xE000 + byte`. The callback aborts on this wide request, so no narrow
+/// twin follows: the bytes must be restored from the wide form, exactly as
+/// `WideToCharMap` restores them, or the error names a file that does not
+/// exist.
+#[cfg(unix)]
+#[test]
+fn an_asked_for_name_with_unrars_mapped_mark_is_restored_byte_for_byte() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let ctx = UnrarHandleContext::new(None).expect("context");
+    let mut wide: Vec<RarWchar> = "/set/x".chars().map(|c| c as RarWchar).collect();
+    wide.extend([0xFFFE, 0xE0FF, 0xE080]);
+    wide.extend(".part2.rar".chars().map(|c| c as RarWchar));
+    wide.push(0);
+    let rc = call_handle_callback(&ctx, UCM_CHANGEVOLUMEW, wide.as_ptr() as isize, RAR_VOL_ASK);
+    assert_eq!(rc, -1);
+
+    match ctx.take_abort_error(Path::new("/set/x.part1.rar")) {
+        Some(ArchiveError::MissingVolume { volume, .. }) => assert_eq!(
+            volume.as_deref(),
+            Some(Path::new(std::ffi::OsStr::from_bytes(
+                b"/set/x\xFF\x80.part2.rar"
+            )))
+        ),
+        other => panic!("expected MissingVolume, got {other:?}"),
+    }
+}
+
+/// The restoration is UnRAR's, not a general private-use decoder: only
+/// parked high bytes come back as bytes, a name without the mark is not
+/// touched, and a unit that is not a scalar refuses the whole name.
+#[cfg(unix)]
+#[test]
+fn unmapping_follows_wide_to_char_map_and_nothing_more() {
+    let units = |s: &str| s.chars().map(|c| c as RarWchar).collect::<Vec<_>>();
+
+    let mut marked = units("a");
+    marked.extend([0xFFFE, 0xE0C3]);
+    marked.extend(units("\u{e9}b"));
+    assert_eq!(
+        unmapped_wide_name(&marked),
+        Some(b"a\xC3\xC3\xA9b".to_vec()),
+        "a parked byte becomes itself, a converted character its UTF-8"
+    );
+
+    assert_eq!(unmapped_wide_name(&units("plain")), None, "no mark");
+
+    let mut low = units("a");
+    low.extend([0xFFFE, 0xE02F]);
+    assert_eq!(
+        unmapped_wide_name(&low),
+        Some("a\u{e02f}".as_bytes().to_vec()),
+        "a low code was never parked, so it is a real character"
+    );
+
+    let mut broken = units("a");
+    broken.extend([0xFFFE, 0xD800]);
+    assert_eq!(
+        unmapped_wide_name(&broken),
+        None,
+        "a surrogate is no scalar"
+    );
+}
+
+/// A walk that ends at a volume with no abort recorded — the SDK refused
+/// the next volume without asking — is still the typed signal: on a volume
+/// archive, `ERAR_EOPEN` from a header read or a skip has no other source.
+#[test]
+#[serial_test::file_serial(rar)]
+fn an_eopen_on_a_volume_walk_with_no_abort_is_a_missing_volume() {
+    let archive = UnrarArchive::open(crate::test_utils::fixture("test_multivol.part1.rar"))
+        .expect("open part1");
+    match archive.walk_error(ERAR_EOPEN) {
+        ArchiveError::MissingVolume {
+            archive: path,
+            volume,
+            reason,
+        } => {
+            assert!(path.ends_with("test_multivol.part1.rar"), "{path:?}");
+            assert_eq!(volume, None, "UnRAR named nothing, so nothing is guessed");
+            assert!(
+                reason.contains("test_multivol.part1.rar"),
+                "the reason names the volume the missing one follows: {reason}"
+            );
+        }
+        other => panic!("expected MissingVolume, got {other:?}"),
+    }
+
+    // Not a volume: the same code keeps its ordinary meaning.
+    let single = UnrarArchive::open(crate::test_utils::fixture("test.rar")).expect("open test.rar");
+    assert!(
+        matches!(single.walk_error(ERAR_EOPEN), ArchiveError::Io { .. }),
+        "ERAR_EOPEN on a single archive is an open failure"
+    );
+}
+
+/// A continuation volume UnRAR names under a case-folded spelling takes the
+/// spelling its directory lists; an exact name, a name nothing matches, and
+/// an empty list are left alone.
+#[test]
+fn continuation_volumes_take_the_spelling_their_directory_lists() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path();
+    for name in ["X.PART1.EXE", "X.PART2.RAR", "x.part3.rar"] {
+        std::fs::write(dir.join(name), b"v").expect("write");
+    }
+    let open_member = dir.join("X.PART1.EXE");
+    assert_eq!(
+        spelled_as_listed(
+            &open_member,
+            vec![
+                dir.join("X.PART2.rar"),
+                dir.join("x.part3.rar"),
+                dir.join("X.PART4.rar"),
+            ],
+        ),
+        vec![
+            dir.join("X.PART2.RAR"),
+            dir.join("x.part3.rar"),
+            dir.join("X.PART4.rar"),
+        ]
+    );
+    assert!(spelled_as_listed(&open_member, Vec::new()).is_empty());
+}
+
+/// The extract trampoline names the missing volume the same way.
+#[test]
+fn the_extract_callback_names_the_missing_volume_too() {
+    let mut ctx = volume_test_context();
+    let asked = wide_name("/set/x.part2.rar");
+    let user_data = &mut ctx as *mut UnrarExtractContext<'_> as isize;
+    // SAFETY: `user_data` points at `ctx` and `asked` is a NUL-terminated
+    // wide buffer, both alive for the call.
+    let rc = unsafe {
+        unrar_process_callback(
+            UCM_CHANGEVOLUMEW,
+            user_data,
+            asked.as_ptr() as isize,
+            RAR_VOL_ASK,
+        )
+    };
+    assert_eq!(rc, -1);
+    let err = ctx
+        .take_abort_error(Path::new("/set/x.part1.rar"))
+        .expect("the abort produces an error");
+    assert!(
+        err.to_string()
+            .contains("missing volume `/set/x.part2.rar`"),
+        "{err}"
     );
 }

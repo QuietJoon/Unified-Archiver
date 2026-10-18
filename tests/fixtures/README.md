@@ -146,6 +146,32 @@ route, which is why `ArchiveFormat::Rar`'s `multipart_read` is `Support::Full`
 - **Note**: argument order is storage order, so `volume_payload.bin` must be
   listed before `tail_marker.txt` when regenerating, or the shape is lost.
 
+#### test_multivol_boundary.part1.rar / .part2.rar (two whole files, one per volume)
+
+- **Generation**: `scripts/generate-rar-fixtures.sh`
+  (`rar a -m0 -ma5 -v3044b -ep test_multivol_boundary.rar first.bin second.bin`)
+- **Payload**: `first.bin` and `second.bin`, each 100 lines of
+  `boundary fixture first  NNNN` / `boundary fixture second NNNN` (2900 bytes),
+  with whole-second mtimes so rar writes no high-precision time record
+- **Sizes**: 3044 / 2970 bytes. The volume size is tuned to the names and
+  sizes: `first.bin`'s 2900 bytes plus volume 1's headers fill volume 1
+  exactly. Change either and the shape has to be re-tuned.
+- **Shape as written**: volume 1 holds all of `first.bin`, then a zero-length
+  header for `second.bin` flagged split-after, then the end-of-archive header
+  with the next-volume flag; volume 2 holds all of `second.bin` under a header
+  flagged split-before. rar 7 writes that stub even when a file ends exactly
+  at a volume boundary, and it no longer writes RAR4.
+- **Purpose**: the SDK changes volume at two sites, and every other set here
+  reaches only the first — skipping an entry whose data continues
+  (`RARProcessFile` with `RAR_SKIP` on a split-after header). The second,
+  `RARReadHeaderEx` meeting an end-of-archive header with the next-volume
+  flag, needs a volume that ends between two files. `tests/consumed_volumes_test.rs`
+  (`stage_boundary_set`) builds that from these bytes at test time — the stub
+  block deleted from volume 1, split-before cleared on volume 2's header and
+  its CRC refreshed — and pins that a volume change there is recorded by
+  `consumed_volumes()` and that a volume missing there is named (ticgit
+  `f8a4c499`).
+
 #### test_split.7z.001 / .002 / .003 / .004 + test_split_whole.7z (7z volume set)
 
 - **Generation**: `scripts/generate-7z-fixtures.sh`

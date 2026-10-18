@@ -199,6 +199,14 @@ pub struct UnrarArchive {
     /// See [`UnrarHandleContext`] for why it has to outlive individual
     /// operations.
     callback_context: Box<UnrarHandleContext>,
+    /// The volumes after [`Self::path`] that the memoised listing walk opened,
+    /// in open order (ticgit f8a4c499).
+    ///
+    /// Filled in the same `get_or_try_init` that fills `listing`, from the
+    /// walk handle's own callback record, so the two describe one walk: unset
+    /// until a listing succeeds, empty for a single-volume archive. See
+    /// [`Self::consumed_volumes`].
+    continuation_volumes: OnceCell<Vec<PathBuf>>,
 }
 
 // SAFETY: `handle` is a raw UnRAR SDK handle owned exclusively by this
@@ -366,6 +374,7 @@ impl UnrarArchive {
                 listing: OnceCell::new(),
                 identity,
                 callback_context,
+                continuation_volumes: OnceCell::new(),
             })
         }
     }
@@ -655,7 +664,7 @@ impl UnrarArchive {
                 ERAR_END_ARCHIVE => Ok(None),
                 ERAR_BAD_PASSWORD => Err(ArchiveError::password("Wrong password")),
                 ERAR_MISSING_PASSWORD => Err(ArchiveError::password("Password required")),
-                _ => Err(self.unrar_error(result)),
+                _ => Err(self.walk_error(result)),
             }
         }
     }
@@ -669,9 +678,47 @@ impl UnrarArchive {
             if result == ERAR_SUCCESS {
                 Ok(())
             } else {
-                Err(self.unrar_error(result))
+                Err(self.walk_error(result))
             }
         }
+    }
+
+    /// [`Self::unrar_error`] for the two walk calls — a header read and a
+    /// `RAR_SKIP` — in which the SDK moves on to the next volume when the
+    /// current one ends (ticgit f8a4c499).
+    ///
+    /// In both, `ERAR_EOPEN` on a volume has one source: `MergeArchive` could
+    /// not open the next volume (`dll.cpp` returns it from exactly those two
+    /// sites). An absent file is asked for first, and the abort that answers
+    /// it is reported by name through the callback record. What arrives here
+    /// with no record is the one refusal `volume.cpp` makes *without* asking —
+    /// a directory standing at the next volume's name, which the Unix pre-check
+    /// skips rather than open. A directory is not a volume, so that is a
+    /// missing volume as well; UnRAR never said which name it derived, so the
+    /// error names the volume it follows instead of guessing.
+    fn walk_error(&self, result: c_int) -> ArchiveError {
+        if let Some(err) = self.callback_context.take_abort_error(&self.path) {
+            return err;
+        }
+        if result == ERAR_EOPEN && self.flags & ROADF_VOLUME != 0 {
+            let after = self
+                .callback_context
+                .last_opened_volume()
+                .unwrap_or_else(|| self.path.clone());
+            return ArchiveError::missing_volume(
+                &self.path,
+                None,
+                format!(
+                    "UnRAR could not open the volume that follows `{}` and did not ask for it \
+                     by name — something that is not a regular file, such as a directory, \
+                     stands at the name it derived. Call \
+                     unified_archive::format::multipart::parse_volume_set on the sibling paths \
+                     and read VolumeSetReport::defects() to learn which volume is missing",
+                    after.display()
+                ),
+            );
+        }
+        map_unrar_error(result, &self.path)
     }
 
     /// List all files in archive with CRC32.
@@ -697,11 +744,44 @@ impl UnrarArchive {
     ) -> Result<std::sync::Arc<Vec<ArchiveEntry>>> {
         self.listing
             .get_or_try_init(|| {
-                self.fresh_handle(crate::error::ops::LIST_FILES)?
-                    .walk_entries(budget)
-                    .map(std::sync::Arc::new)
+                let walk = self.fresh_handle(crate::error::ops::LIST_FILES)?;
+                let entries = walk.walk_entries(budget)?;
+                // ticgit f8a4c499: the volumes this walk crossed into, as the
+                // walk handle's callback heard UnRAR report them, spelled as
+                // their directory spells them. Recorded only once the walk
+                // succeeded, and set at most once because `listing` itself is
+                // initialised at most once.
+                let volumes = walk.callback_context.take_opened_volumes(&self.path)?;
+                let _ = self
+                    .continuation_volumes
+                    .set(spelled_as_listed(&self.path, volumes));
+                Ok(std::sync::Arc::new(entries))
             })
             .map(std::sync::Arc::clone)
+    }
+
+    /// The volume files the memoised listing walk read, open member first —
+    /// an empty list when that is the open member alone — or `None` until a
+    /// listing has succeeded (ticgit f8a4c499).
+    ///
+    /// The continuation volumes are not guessed from sibling names: they are
+    /// the names UnRAR itself reported through `UCM_CHANGEVOLUME[W]` with
+    /// `RAR_VOL_NOTIFY` as the walk crossed into each one. UnRAR follows its
+    /// own headers — it opens the next volume only when the current one ends
+    /// with the next-volume flag set — so a leftover `x.part4.rar` from an
+    /// older, longer run is never opened and never listed here.
+    ///
+    /// The facade turns the empty list into the path the caller opened.
+    pub(crate) fn consumed_volumes(&self) -> Option<Vec<PathBuf>> {
+        self.continuation_volumes.get().map(|rest| {
+            if rest.is_empty() {
+                Vec::new()
+            } else {
+                std::iter::once(self.path.clone())
+                    .chain(rest.iter().cloned())
+                    .collect()
+            }
+        })
     }
 
     /// Walk this handle's headers from its current position into a
@@ -1751,11 +1831,17 @@ impl UnrarArchive {
                     // let the caller retry/diagnose. Only a data- or
                     // archive-integrity failure counts as a damaged entry we
                     // record and keep walking past.
+                    //
+                    // The test ran on `fresh`, so an abort its callback
+                    // recorded — a volume UnRAR asked for and could not open —
+                    // is in `fresh`'s context, not this handle's (ticgit
+                    // f8a4c499: asking `self` turned it into a bare
+                    // `ERAR_EOPEN` I/O error).
                     match result {
                         ERAR_BAD_DATA | ERAR_BAD_ARCHIVE => {
                             failed_files.push(entry.path.clone());
                         }
-                        _ => return Err(self.unrar_error(result)),
+                        _ => return Err(fresh.unrar_error(result)),
                     }
 
                     // R0075-0060: force an explicit RAR_SKIP so the next
@@ -2161,6 +2247,10 @@ enum UnrarAbort {
 ///   all. `DllVolChange` then took its own no-callback branch, which sets
 ///   `ERAR_EOPEN` without asking, and the typed `MissingVolume`
 ///   diagnostic could not reach the caller.
+///
+/// A third use rides on the same lifetime: ticgit f8a4c499 has it keep the
+/// [`VolumeLog`] of every volume change the walks on this handle meet, which
+/// is how the listing learns which volume files the archive consumed.
 struct UnrarHandleContext {
     /// Password to answer `UCM_NEEDPASSWORD` with, already NUL-terminated
     /// for the SDK's `char[]` buffer. `None` for an archive opened
@@ -2175,6 +2265,12 @@ struct UnrarHandleContext {
     /// — including the library's synchronous call back into us — onto the
     /// one thread holding `UNRAR_LOCK`, and `UnrarArchive` is `!Sync`.
     abort: Cell<Option<UnrarAbort>>,
+    /// The volume changes UnRAR reported (ticgit f8a4c499).
+    ///
+    /// A `Cell` for the reason `abort` is one, and moved out and back in
+    /// whole rather than borrowed: a take/set pair cannot fail the way a
+    /// second `RefCell` borrow would, so the callback has no panic path here.
+    volumes: Cell<VolumeLog>,
 }
 
 impl UnrarHandleContext {
@@ -2189,7 +2285,15 @@ impl UnrarHandleContext {
         Ok(Box::new(Self {
             password,
             abort: Cell::new(None),
+            volumes: Cell::new(VolumeLog::default()),
         }))
+    }
+
+    /// Apply `change` to the volume log.
+    fn log_volumes(&self, change: impl FnOnce(&mut VolumeLog)) {
+        let mut log = self.volumes.take();
+        change(&mut log);
+        self.volumes.set(log);
     }
 
     /// Take the recorded abort reason, if any, as a typed error.
@@ -2198,10 +2302,331 @@ impl UnrarHandleContext {
     /// the same diagnostic whether the volume ran out during an extract
     /// (extract context installed) or during a listing walk (this one).
     fn take_abort_error(&self, archive_path: &Path) -> Option<ArchiveError> {
+        let mut missing = None;
+        self.log_volumes(|log| missing = log.missing.take());
         self.abort
             .take()
-            .and_then(|abort| shared_abort_error(abort, archive_path))
+            .and_then(|abort| shared_abort_error(abort, archive_path, missing))
     }
+
+    /// The newest volume UnRAR reported opening, without taking the log.
+    fn last_opened_volume(&self) -> Option<PathBuf> {
+        let mut last = None;
+        self.log_volumes(|log| last = log.opened.last().cloned());
+        last
+    }
+
+    /// The volumes UnRAR reported opening since this context was created, in
+    /// open order, leaving the log empty.
+    ///
+    /// Refuses rather than return a list that may be short: a list missing a
+    /// volume would tell a caller that a file the archive read is not part
+    /// of it. Unreachable while the SDK keeps its NUL-termination contract —
+    /// the narrow form of a name always decodes on Unix and the wide form
+    /// always decodes on Windows — so this is a guard, not a code path.
+    fn take_opened_volumes(&self, archive_path: &Path) -> Result<Vec<PathBuf>> {
+        let log = self.volumes.take();
+        if log.unreadable || log.twin == NotifyTwin::WideUnreadable {
+            return Err(ArchiveError::operation_blocked(
+                crate::error::ops::LIST_FILES,
+                format!(
+                    "UnRAR reported opening a volume of {} whose name could not be read, so \
+                     the volumes this archive consumed cannot be reported completely",
+                    archive_path.display()
+                ),
+            ));
+        }
+        Ok(log.opened)
+    }
+}
+
+/// Each continuation volume UnRAR reported, spelled the way its directory
+/// lists it (ticgit f8a4c499).
+///
+/// UnRAR derives the next volume's name from the open one's — `SetExt` to
+/// `rar` for an SFX, then the number bumped — and opens that, so on a
+/// filesystem that folds case (APFS and HFS+ by default, NTFS, most SMB
+/// shares) an `X.PART1.EXE` reports `X.PART2.rar` for the file listed as
+/// `X.PART2.RAR`. A caller comparing this list with the name report, or with
+/// its own directory walk, would then see a volume the archive read as a
+/// file it never read. So a reported name with no exact match in the open
+/// member's directory takes the spelling of the one entry that matches it
+/// ASCII-case-insensitively — the crate's volume-name rule (R0080-0087).
+///
+/// Anything less certain keeps UnRAR's spelling, which names the file UnRAR
+/// opened either way: no listed match at all (the entry is not a regular
+/// file, or the directory changed), more than one, or a directory that cannot
+/// be read — in which case the name report cannot be produced either, so
+/// there is nothing for the two spellings to disagree with.
+fn spelled_as_listed(open_member: &Path, volumes: Vec<PathBuf>) -> Vec<PathBuf> {
+    if volumes.is_empty() {
+        return volumes;
+    }
+    let Ok(listed) = crate::format::multipart::regular_file_siblings(open_member) else {
+        return volumes;
+    };
+    let names: Vec<&std::ffi::OsStr> = listed.iter().filter_map(|p| p.file_name()).collect();
+    volumes
+        .into_iter()
+        .map(|volume| {
+            let Some(name) = volume.file_name() else {
+                return volume;
+            };
+            if names.contains(&name) {
+                return volume;
+            }
+            let mut folded = names.iter().filter(|listed| {
+                listed
+                    .as_encoded_bytes()
+                    .eq_ignore_ascii_case(name.as_encoded_bytes())
+            });
+            match (folded.next(), folded.next()) {
+                (Some(only), None) => volume.with_file_name(only),
+                _ => volume,
+            }
+        })
+        .collect()
+}
+
+/// Where the second half of a `DllVolNotify` pair stands.
+///
+/// `volume.cpp`'s `DllVolNotify` reports every opened volume twice — first
+/// as `UCM_CHANGEVOLUMEW` with the wide name, then as `UCM_CHANGEVOLUME` with
+/// the narrow one — so a log that recorded both would list each volume twice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum NotifyTwin {
+    /// No pair is open: a narrow notification here is a volume on its own.
+    #[default]
+    Idle,
+    /// The wide name of the newest volume was recorded; its narrow twin is
+    /// the same volume and is skipped.
+    WideRecorded,
+    /// The wide name of the newest volume could not be decoded exactly; its
+    /// narrow twin is the record.
+    WideUnreadable,
+}
+
+/// The volume changes one handle's walks met (ticgit f8a4c499).
+#[derive(Debug, Default)]
+struct VolumeLog {
+    /// Every volume UnRAR reported opening (`RAR_VOL_NOTIFY`), in order —
+    /// the wide name when it decodes exactly, the narrow name otherwise.
+    opened: Vec<PathBuf>,
+    /// See [`NotifyTwin`].
+    twin: NotifyTwin,
+    /// A notification whose name decoded in neither form, so `opened` is
+    /// short by one volume.
+    unreadable: bool,
+    /// The volume UnRAR asked for and could not open (`RAR_VOL_ASK`).
+    missing: Option<PathBuf>,
+}
+
+impl VolumeLog {
+    /// `UCM_CHANGEVOLUMEW` + `RAR_VOL_NOTIFY`: always the first of a pair.
+    fn opened_wide(&mut self, name: Option<PathBuf>) {
+        if self.twin == NotifyTwin::WideUnreadable {
+            // The previous volume's narrow twin never came, so neither of
+            // its names was recorded.
+            self.unreadable = true;
+        }
+        self.twin = match name {
+            Some(path) => {
+                self.opened.push(path);
+                NotifyTwin::WideRecorded
+            }
+            None => NotifyTwin::WideUnreadable,
+        };
+    }
+
+    /// `UCM_CHANGEVOLUME` + `RAR_VOL_NOTIFY`: the narrow twin of the wide
+    /// notification before it, or — with no wide name recorded — the record.
+    fn opened_narrow(&mut self, name: Option<PathBuf>) {
+        if std::mem::take(&mut self.twin) == NotifyTwin::WideRecorded {
+            return;
+        }
+        match name {
+            Some(path) => self.opened.push(path),
+            None => self.unreadable = true,
+        }
+    }
+
+    /// `RAR_VOL_ASK`: the volume UnRAR could not find. The first request is
+    /// kept; the callback aborts on it, so in practice there is no second.
+    fn asked_for(&mut self, name: Option<PathBuf>) {
+        if self.missing.is_none() {
+            self.missing = name;
+        }
+    }
+}
+
+/// Longest name, in code units, read out of a `UCM_CHANGEVOLUME[W]` buffer.
+///
+/// `MAXPATHSIZE` in the vendored `rardefs.hpp` (`0x10000`): the capacity of
+/// the buffer `DllVolChange` hands over with `RAR_VOL_ASK`, and far past any
+/// path a supported platform can open. The SDK always NUL-terminates these
+/// strings; the bound only stops a broken terminator from walking the scan
+/// off the end of the buffer.
+const VOLUME_NAME_MAX_UNITS: usize = 0x10000;
+
+/// The units of the NUL-terminated string at `ptr`, or `None` for a null
+/// pointer, an empty string, or no terminator within
+/// [`VOLUME_NAME_MAX_UNITS`].
+///
+/// # Safety
+/// `ptr` must be null or point at a readable, NUL-terminated array of `T`
+/// that stays valid for the duration of the call. Reading stops at the first
+/// NUL, so nothing past the terminator is touched.
+unsafe fn read_terminated<T: Copy + Default + PartialEq>(ptr: *const T) -> Option<Vec<T>> {
+    if ptr.is_null() {
+        return None;
+    }
+    let nul = T::default();
+    let mut units = Vec::new();
+    for index in 0..VOLUME_NAME_MAX_UNITS {
+        // SAFETY: per the contract, every unit up to and including the
+        // terminator is readable, and the loop returns at the terminator.
+        // `read_unaligned` makes no alignment demand of the SDK's buffer.
+        let unit = unsafe { ptr.add(index).read_unaligned() };
+        if unit == nul {
+            return (!units.is_empty()).then_some(units);
+        }
+        units.push(unit);
+    }
+    None
+}
+
+/// The path a wide (`W`) volume-change name denotes, when it can be
+/// recovered exactly.
+///
+/// On Windows the wide name is the one UnRAR opened, and `from_wide` takes
+/// it unchanged. Elsewhere UnRAR opens the *narrow* form, and the wide form
+/// is its own conversion of that: exact for every name that is valid
+/// Unicode — on macOS always, since `CharToWide` is plain UTF-8 there — but a
+/// name the locale could not convert has its undecodable bytes parked in the
+/// private-use area and carries `MappedStringMark` (U+FFFE, `unicode.cpp`).
+/// Such a name, and any unit that is not a Unicode scalar, returns `None`
+/// so the caller takes the narrow form, which restores those bytes.
+fn volume_path_from_wide(units: &[RarWchar]) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        Some(PathBuf::from(std::ffi::OsString::from_wide(units)))
+    }
+    #[cfg(not(windows))]
+    {
+        const MAPPED_STRING_MARK: RarWchar = 0xFFFE;
+        if units.contains(&MAPPED_STRING_MARK) {
+            return None;
+        }
+        units
+            .iter()
+            .map(|&unit| char::from_u32(unit))
+            .collect::<Option<String>>()
+            .map(PathBuf::from)
+    }
+}
+
+/// The path a narrow volume-change name denotes: its bytes as given on Unix,
+/// where they are exactly what UnRAR passed to `open(2)`; valid UTF-8 only
+/// elsewhere, where the narrow form is the ANSI-codepage copy of a wide
+/// name.
+fn volume_path_from_narrow(bytes: &[u8]) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(bytes).ok().map(PathBuf::from)
+    }
+}
+
+/// The volume name a `UCM_CHANGEVOLUME[W]` message carries in `p1`, decoded
+/// exactly, or `None` when it cannot be.
+///
+/// # Safety
+/// `p1` must be zero or the SDK's NUL-terminated name buffer for `msg`:
+/// `wchar_t` units for `UCM_CHANGEVOLUMEW`, `char`s for `UCM_CHANGEVOLUME`.
+unsafe fn volume_message_path(msg: c_uint, p1: isize) -> Option<PathBuf> {
+    if msg == UCM_CHANGEVOLUMEW {
+        // SAFETY: forwarded from this function's contract.
+        unsafe { read_terminated(p1 as *const RarWchar) }
+            .and_then(|units| volume_path_from_wide(&units))
+    } else {
+        // SAFETY: forwarded from this function's contract.
+        unsafe { read_terminated(p1 as *const u8) }
+            .and_then(|bytes| volume_path_from_narrow(&bytes))
+    }
+}
+
+/// The volume a `RAR_VOL_ASK` names, recovered exactly, or `None` when it
+/// cannot be.
+///
+/// The callback aborts on the wide request, so the narrow request that would
+/// follow it never comes — the wide name is the only one there is. Off
+/// Windows, a name the locale could not convert reaches the wide form with
+/// `MappedStringMark` and its undecodable bytes parked in the private-use
+/// area; [`unmapped_wide_name`] restores those bytes exactly as UnRAR's own
+/// `WideToCharMap` does, which is the name UnRAR would have passed to
+/// `open(2)`. Nothing approximate is returned: the name ends up in
+/// [`ArchiveError::MissingVolume`]'s `volume`, where a caller may act on it.
+///
+/// # Safety
+/// As [`volume_message_path`].
+unsafe fn asked_volume_path(msg: c_uint, p1: isize) -> Option<PathBuf> {
+    if msg != UCM_CHANGEVOLUMEW {
+        // SAFETY: forwarded from this function's contract.
+        return unsafe { volume_message_path(msg, p1) };
+    }
+    // SAFETY: forwarded from this function's contract.
+    let units = unsafe { read_terminated(p1 as *const RarWchar) }?;
+    if let Some(path) = volume_path_from_wide(&units) {
+        return Some(path);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        unmapped_wide_name(&units).map(|bytes| PathBuf::from(std::ffi::OsStr::from_bytes(&bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// The bytes of a wide name UnRAR marked with `MappedStringMark`, restored as
+/// `unicode.cpp`'s `WideToCharMap` restores them, or `None` for a name that
+/// carries no mark or holds a unit that is not a Unicode scalar.
+///
+/// `CharToWideMap` puts the mark (U+FFFE) before the first byte the locale
+/// could not convert and parks each such byte at `0xE000 + byte`; only bytes
+/// `0x80..=0xFF` are ever parked, so a low code there is a real character, not
+/// a hidden separator. The mark is dropped, a parked unit becomes its byte
+/// again, and every other unit is a character the locale did convert,
+/// encoded back as UTF-8. That is exact for ASCII and under a UTF-8 locale;
+/// this crate never calls `setlocale`, so unless the host program does, UnRAR
+/// runs in the C locale and the characters it converted are ASCII.
+#[cfg(unix)]
+fn unmapped_wide_name(units: &[RarWchar]) -> Option<Vec<u8>> {
+    const MAPPED_STRING_MARK: RarWchar = 0xFFFE;
+    const PARKED: std::ops::Range<RarWchar> = 0xE080..0xE100;
+    if !units.contains(&MAPPED_STRING_MARK) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(units.len());
+    for &unit in units {
+        if unit == MAPPED_STRING_MARK {
+            continue;
+        }
+        if PARKED.contains(&unit) {
+            bytes.push(u8::try_from(unit - 0xE000).ok()?);
+        } else {
+            let mut utf8 = [0u8; 4];
+            bytes.extend_from_slice(char::from_u32(unit)?.encode_utf8(&mut utf8).as_bytes());
+        }
+    }
+    Some(bytes)
 }
 
 /// Registered through `RAROpenArchiveDataEx` for a handle's whole life.
@@ -2233,14 +2658,34 @@ unsafe extern "C" fn unrar_handle_callback(
             return 1;
         }
         // SAFETY: the pointer registered at open, per the contract above.
-        // Shared reference only — the context's one mutable field is a
-        // `Cell`.
+        // Shared reference only — the context's mutable fields are `Cell`s.
         let ctx = unsafe { &*(user_data as *const UnrarHandleContext) };
 
         if msg == UCM_CHANGEVOLUME || msg == UCM_CHANGEVOLUMEW {
             if p2 == RAR_VOL_NOTIFY {
+                // ticgit f8a4c499: the volume *was* opened — record it, in
+                // open order. `p1` is the name the SDK just opened: the
+                // `std::wstring` / `std::string` data `DllVolNotify` hands
+                // over, NUL-terminated by the C++ standard.
+                //
+                // SAFETY: `p1` is that buffer for this `msg`, valid for the
+                // duration of the callback.
+                let name = unsafe { volume_message_path(msg, p1) };
+                ctx.log_volumes(|log| {
+                    if msg == UCM_CHANGEVOLUMEW {
+                        log.opened_wide(name);
+                    } else {
+                        log.opened_narrow(name);
+                    }
+                });
                 return 1;
             }
+            // `RAR_VOL_ASK`: keep the name so the error can say which volume
+            // is missing. `p1` is `DllVolChange`'s `MAXPATHSIZE` name buffer.
+            //
+            // SAFETY: as above — the SDK's NUL-terminated buffer for `msg`.
+            let name = unsafe { asked_volume_path(msg, p1) };
+            ctx.log_volumes(|log| log.asked_for(name));
             ctx.abort.set(Some(UnrarAbort::MissingVolume));
             return -1;
         }
@@ -2327,6 +2772,9 @@ struct UnrarExtractContext<'a> {
     /// Error returned by `sink`, stashed because the trampoline can only
     /// answer the C ABI with an int.
     sink_error: Option<ArchiveError>,
+    /// The volume UnRAR asked for with `RAR_VOL_ASK` and could not open, so
+    /// the error can name it (ticgit f8a4c499).
+    missing_volume: Option<PathBuf>,
 }
 
 impl<'a> UnrarExtractContext<'a> {
@@ -2348,6 +2796,7 @@ impl<'a> UnrarExtractContext<'a> {
             abort: None,
             sink: None,
             sink_error: None,
+            missing_volume: None,
         }
     }
 
@@ -2365,6 +2814,7 @@ impl<'a> UnrarExtractContext<'a> {
     fn begin_file(&mut self, max_file_size: Option<u64>) {
         self.entry_decoded = 0;
         self.abort = None;
+        self.missing_volume = None;
         self.entry_cap = min_opt(max_file_size, self.total_remaining);
     }
 
@@ -2480,7 +2930,7 @@ impl<'a> UnrarExtractContext<'a> {
                     self.entry_cap.unwrap_or(0)
                 ),
             )),
-            Some(other) => shared_abort_error(other, archive_path),
+            Some(other) => shared_abort_error(other, archive_path, self.missing_volume.take()),
             None => None,
         }
     }
@@ -2499,7 +2949,15 @@ impl<'a> UnrarExtractContext<'a> {
 /// Returns `None` for the reasons that need the extract context's own
 /// counters; those are reported by
 /// [`UnrarExtractContext::take_abort_error`].
-fn shared_abort_error(abort: UnrarAbort, archive_path: &Path) -> Option<ArchiveError> {
+///
+/// `missing_volume` is the name the callback read out of the `RAR_VOL_ASK`
+/// it aborted (ticgit f8a4c499); `None` when there was no abort of that kind
+/// or no name could be read.
+fn shared_abort_error(
+    abort: UnrarAbort,
+    archive_path: &Path,
+    missing_volume: Option<PathBuf>,
+) -> Option<ArchiveError> {
     match abort {
         // R0081-0069: a negative processed-length surfaced by the
         // trampoline is neither a byte-cap breach nor a cancellation — it
@@ -2508,21 +2966,41 @@ fn shared_abort_error(abort: UnrarAbort, archive_path: &Path) -> Option<ArchiveE
             archive_path.display().to_string(),
             "UnRAR data callback reported a negative processed-length; aborting to avoid masking ABI/state corruption",
         )),
-        // A volume the set references is absent, so the entry's data is
-        // truncated at the set boundary — the same class as a central
-        // directory that ends mid-record, hence `Corruption` rather than
-        // `Io`. The message points at the typed parser instead of guessing
-        // a name here: the callback receives the wanted volume in `p1`, but
-        // as a platform-width `wchar` buffer for the `W` message that
-        // arrives first, and `VolumeSetReport::defects()` already answers
-        // "which volume" precisely and portably.
-        UnrarAbort::MissingVolume => Some(ArchiveError::corruption(
-            archive_path.display().to_string(),
-            "UnRAR asked for the next volume of this multi-volume set and it is not available; \
-             aborted rather than retrying the same volume name under the process-wide UnRAR lock. \
-             Call unified_archive::format::multipart::parse_volume_set on the sibling paths and \
-             read VolumeSetReport::defects() to learn which volume is missing",
-        )),
+        // A volume the set references is absent, so nothing past the set
+        // boundary can be read. ticgit f8a4c499 gave this its own variant:
+        // it used to be `Corruption`, which a caller could not tell from a
+        // damaged volume without matching the text, and the 7z backend's
+        // equivalent was a third shape again.
+        //
+        // The volume named is the one UnRAR asked for — the name it derived
+        // from the open volume's and would have opened. That is the one gap
+        // the name report cannot be trusted to find: it reports every hole
+        // among the *names*, but only the archive knows which volume comes
+        // next. `VolumeSetReport::defects()` stays the pointer for the rest of
+        // the set, and the whole answer when the callback could read no name.
+        UnrarAbort::MissingVolume => {
+            let reason = match missing_volume {
+                Some(_) => {
+                    "UnRAR asked for the next volume of this multi-volume set and it is not \
+                     available; aborted rather than retrying the same volume name under the \
+                     process-wide UnRAR lock. Call \
+                     unified_archive::format::multipart::parse_volume_set on the sibling paths \
+                     and read VolumeSetReport::defects() for any other gap in the set"
+                }
+                None => {
+                    "UnRAR asked for the next volume of this multi-volume set and it is not \
+                     available, and the name it asked for could not be read; aborted rather \
+                     than retrying the same volume name under the process-wide UnRAR lock. \
+                     Call unified_archive::format::multipart::parse_volume_set on the sibling \
+                     paths and read VolumeSetReport::defects() to learn which volume is missing"
+                }
+            };
+            Some(ArchiveError::missing_volume(
+                archive_path,
+                missing_volume,
+                reason,
+            ))
+        }
         UnrarAbort::Cancelled | UnrarAbort::CapExceeded => None,
     }
 }
@@ -2616,6 +3094,13 @@ unsafe extern "C" fn unrar_process_callback(
                 // single-threaded under AD 0019.
                 let ctx = unsafe { &mut *(user_data as *mut UnrarExtractContext<'_>) };
                 ctx.abort = Some(UnrarAbort::MissingVolume);
+                // ticgit f8a4c499: and which volume, so the error names it.
+                //
+                // SAFETY: `p1` is `DllVolChange`'s NUL-terminated name buffer
+                // for this `msg`, valid for the duration of the callback.
+                if ctx.missing_volume.is_none() {
+                    ctx.missing_volume = unsafe { asked_volume_path(msg, p1) };
+                }
             }
             // Abort even with no context to record into: a stalled lock is
             // worse than an unlabelled error.

@@ -403,9 +403,11 @@ Two behaviours to know:
 
 - **The entry's `crc32` is `None`.** Each volume carries a checksum over its own fragment, not over
   the file, so there is no per-file checksum to report. `validate_integrity()` still walks content.
-- **A set with a missing volume fails at *listing*,** not part-way through a write, with an error
-  naming `parse_volume_set` as the way to learn which volume is absent. You will not get a
-  truncated output file.
+- **A set with a missing volume fails at *listing*,** not part-way through a write, with
+  `ArchiveError::MissingVolume` naming the volume UnRAR asked for, and `parse_volume_set` as the
+  way to find any other gap. You will not get a truncated output file.
+  `v2::ReadArchive::consumed_volumes()` then reports which volume files the archive read — a
+  leftover volume from an older, longer run is not among them.
 
 ZIP split volumes (`.z01`, `.z02`, …) are name-level detection only — `detect_multipart` enumerates
 sibling file names and never opens a volume, and no read route spans segments. A split ZIP is not a
@@ -416,10 +418,12 @@ concatenation approach that works for 7z does not apply.
 lists and extracts as the archive it is. A 7z volume set is a plain byte split — no part carries a
 header, a footer, or a volume number — so the members are read as their concatenation.
 
-An **incomplete** 7z set is refused by name, before any bytes are read. That is deliberate: a byte
-split has nothing marking a boundary, so a missing middle volume cannot be noticed while reading —
-the later parts simply land at the wrong offsets and the archive would decode as corruption. You
-would be sent looking for a damaged file instead of a missing one.
+A 7z set whose volumes run out before the end its start header declares is refused as
+`ArchiveError::MissingVolume`, naming the missing volume, before the archive is parsed. That is
+deliberate: a byte split has nothing marking a boundary, so a missing middle volume cannot be
+noticed while reading — the later parts simply land at the wrong offsets and the archive would
+decode as corruption. You would be sent looking for a damaged file instead of a missing one. The
+same declared end decides which volumes are read at all: a stray volume past it is never opened.
 
 Creating a split archive is not supported for any format.
 

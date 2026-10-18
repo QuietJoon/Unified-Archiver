@@ -626,6 +626,24 @@ pub(crate) trait ReadBackend {
             reason: "extract_all not implemented for this backend".to_string(),
         })
     }
+
+    /// The volume files the memoised listing read, in read order
+    /// (ticgit f8a4c499): `None` until that listing has succeeded, an empty
+    /// list when it read only the file the handle was opened on, and the
+    /// volumes — opened file first — when it read more.
+    ///
+    /// `None` is what keeps "not known yet" apart from "one file": a caller
+    /// about to move or delete a set must not mistake the first for the
+    /// second. The facade turns the empty list into the caller-facing path
+    /// rather than this backend's own, so a staged SFX payload never reports
+    /// its tempfile.
+    ///
+    /// No default, so every backend answers from its own listing cache. Two
+    /// can span files: UnRAR reports what the SDK said it opened, 7z the
+    /// chain cut at the start header's declared end. ZIP and libarchive read
+    /// one file.
+    #[cfg_attr(not(feature = "v2-api"), allow(dead_code))]
+    fn consumed_volumes(&self) -> Option<Vec<std::path::PathBuf>>;
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -649,6 +667,11 @@ impl ReadBackend for crate::ffi::zip_wrapper::ZipArchive {
         // bounded (see trait rustdoc). The post-materialization gate stays the
         // real cap.
         Self::list_files_budgeted(self, budget)
+    }
+
+    #[inline]
+    fn consumed_volumes(&self) -> Option<Vec<std::path::PathBuf>> {
+        Self::consumed_volumes(self)
     }
 
     #[inline]
@@ -764,6 +787,11 @@ impl ReadBackend for crate::ffi::sevenz_wrapper::SevenZArchive {
     }
 
     #[inline]
+    fn consumed_volumes(&self) -> Option<Vec<std::path::PathBuf>> {
+        Self::consumed_volumes(self)
+    }
+
+    #[inline]
     fn extract_to_memory(&self, file_path: &str) -> Result<Vec<u8>> {
         Self::extract_to_memory(self, file_path)
     }
@@ -871,6 +899,11 @@ impl ReadBackend for crate::ffi::libarchive_wrapper::LibarchiveArchive {
         // abort — it bounds the library's header reads too, not just our `Vec`
         // (see trait rustdoc).
         Self::list_files_metadata_only_budgeted(self, budget)
+    }
+
+    #[inline]
+    fn consumed_volumes(&self) -> Option<Vec<std::path::PathBuf>> {
+        Self::consumed_volumes(self)
     }
 
     #[inline]
@@ -1025,6 +1058,7 @@ pub(crate) fn dispatch_read_archive<T>(
         return Err(ArchiveError::write_mode_only(op));
     }
     dispatch_read_backend(&archive.backend, op, f)
+        .map_err(|error| archive.restate_staged_volume_error(op, error))
 }
 
 impl ArchiveState {
@@ -1061,6 +1095,11 @@ impl ReadBackend for crate::ffi::wrapper::UnrarArchive {
         // budget-th record — a true streaming early abort that bounds the
         // library's header reads too, not just our `Vec` (see trait rustdoc).
         Self::list_files_budgeted(self, budget)
+    }
+
+    #[inline]
+    fn consumed_volumes(&self) -> Option<Vec<std::path::PathBuf>> {
+        Self::consumed_volumes(self)
     }
 
     #[inline]

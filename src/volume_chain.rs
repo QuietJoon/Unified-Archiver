@@ -26,19 +26,23 @@
 //! # What it does not do
 //!
 //! It does not decide *which* files form the set — `crate::format::multipart`
-//! already does that, and it is the one place that should. This type takes an
-//! ordered list of paths and presents their concatenation.
+//! names the candidates, and the 7z backend decides how many of them the
+//! archive needs. This type takes paths in order, all at once
+//! ([`VolumeChain::open`]) or one at a time ([`VolumeChain::push`]), and
+//! presents their concatenation.
 //!
 //! It also does not detect a gap. A missing middle volume in a byte-split set
 //! cannot be seen from the bytes: the parts after the gap simply appear at the
 //! wrong offsets, so the archive reads as corrupt rather than as incomplete.
 //! That is a real difference from RAR, where a missing volume is named. The
-//! completeness answer therefore has to come from the volume-set report before
-//! a chain is built, not from anything observed while reading it.
+//! completeness answer therefore comes from outside the chain's reads — the
+//! volume names, and for 7z the start header's declared end, which the backend
+//! reads through a chain of the first volume and then pushes volumes until the
+//! chain reaches it (ticgit f8a4c499).
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One member of the chain, with its position in the concatenation.
 #[derive(Debug)]
@@ -116,6 +120,40 @@ impl VolumeChain {
             pos: 0,
             synced: None,
         })
+    }
+
+    /// Open `path` and append it as the next part of the chain.
+    ///
+    /// For a caller that learns from the chain's own bytes how long it must
+    /// be — the 7z start header declares where the archive ends — and so
+    /// opens volumes one at a time, stopping as soon as it has enough. A
+    /// volume past that point is then never opened at all, which is the
+    /// property the incremental shape exists for (ticgit f8a4c499).
+    ///
+    /// The part is measured from the `fstat` of the descriptor the chain
+    /// keeps, exactly as in [`Self::open`]. The logical position is
+    /// unchanged; a position that was at the old end now reads into the new
+    /// part.
+    pub(crate) fn push(&mut self, path: &Path) -> io::Result<()> {
+        let file = File::open(path)?;
+        let meta = file.metadata()?;
+        let len = meta.len();
+        let identity = crate::fs_identity::FileIdentity::from_metadata(&meta);
+        let start = self.total_len;
+        let total_len = start.checked_add(len).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "volume set is larger than u64 can address",
+            )
+        })?;
+        self.parts.push(Part {
+            file,
+            start,
+            len,
+            identity,
+        });
+        self.total_len = total_len;
+        Ok(())
     }
 
     /// A chain of one already-open file — the ordinary, unsplit case.

@@ -183,6 +183,100 @@ impl ReadArchive {
         self.state.volume_set_report()
     }
 
+    /// The volume files this archive actually consumed, in the order they
+    /// were read, open member first.
+    ///
+    /// Where [`Self::volume_set_report`] answers "which files are *named*
+    /// like this archive's volumes", this answers "which files did the
+    /// archive *read*" — the set a caller may move or delete as a unit
+    /// without touching a byte nobody read. The two differ exactly when it
+    /// matters: today's `backup.part1..3.rar` beside a `backup.part4.rar`
+    /// left over from an older, longer run is a four-volume `Complete` set by
+    /// name and three consumed volumes here; a healthy single `x.part1.rar`
+    /// beside a stray `x.part3.rar` is `Incomplete` by name and one consumed
+    /// volume here.
+    ///
+    /// # How each format knows
+    ///
+    /// - **RAR / RAR5** — the open member plus every volume UnRAR reported
+    ///   opening (`UCM_CHANGEVOLUME[W]` with `RAR_VOL_NOTIFY`) during the
+    ///   listing walk, in open order. UnRAR follows the archive's own headers
+    ///   — it moves to the next volume only when the current one ends with
+    ///   the next-volume flag — so a volume past the real last one is never
+    ///   opened. A handle opened on a middle volume reads forward from it, so
+    ///   that volume is first and the ones before it are not listed.
+    /// - **7z** — the shortest prefix of the numbered chain (`.001`,
+    ///   `.002`, …) whose cumulative length reaches the end the start header
+    ///   declares (`32 + next_header_offset + next_header_size`). Volumes
+    ///   past it are not opened or joined. The chain begins at `.001`,
+    ///   which carries the start header and is the volume a handle is
+    ///   opened on — a later part has no 7z signature to open by. A `.001`
+    ///   with no other numbered sibling is an ordinary single-file archive.
+    /// - **Every other format, and any single-file archive** — just
+    ///   [`Self::path`].
+    ///
+    /// # When the answer is complete
+    ///
+    /// The volumes are recorded by the listing parse, so the list is
+    /// complete once that parse has succeeded: after [`Self::list_files`]
+    /// (or [`Self::validate`], which forces the same memoised parse) returns
+    /// `Ok`. From then on it is never empty.
+    ///
+    /// Before that — and after a listing that failed — it is **empty**: not
+    /// known yet, which must not be mistaken for "the set is just the open
+    /// member". Call [`Self::list_files`] first and treat its error as the
+    /// answer when it fails.
+    ///
+    /// # When the listing fails instead
+    ///
+    /// The listing fails, rather than this list coming back short, when the
+    /// archive needs a volume it cannot have. That error is
+    /// [`ArchiveError::MissingVolume`](crate::ArchiveError::MissingVolume)
+    /// for both formats: UnRAR asked for a volume it could not open, or a 7z
+    /// chain runs out before its declared end (a hole, or a set truncated at
+    /// its tail). Its `volume` field names the volume when one path does —
+    /// the name UnRAR asked for, or the path the next 7z volume would have —
+    /// and is `None` when UnRAR's request carried no readable name, when
+    /// UnRAR failed without asking (a directory stands at the next volume's
+    /// name), and when the next 7z volume number is claimed by more than one
+    /// file.
+    ///
+    /// Two related refusals are not `MissingVolume`, or not always. A
+    /// numbered 7z set (more than one `.NNN` file) whose start header
+    /// declares no usable end — zeroed, or failing its CRC — is refused
+    /// rather than joined by name: as `MissingVolume` when the names show a
+    /// gap, as `Format` when they do not. And a multi-volume RAR SFX whose
+    /// payload had to be staged to a temporary copy (its outer name has no
+    /// executable extension) reports `Unsupported`, not a missing volume: a
+    /// set cannot be followed from a copy.
+    ///
+    /// # How the paths are spelled
+    ///
+    /// The open member is [`Self::path`] as given. Every other volume is in
+    /// the same directory, written in the same form — absolute or relative —
+    /// with its file name as the directory lists it, so a volume UnRAR
+    /// opened under a case-folded name (an `X.PART1.EXE` asks for
+    /// `X.PART2.rar` where `X.PART2.RAR` is listed) is reported under its
+    /// listed name. Compare with [`Self::volume_set_report`] by file name:
+    /// for a bare relative path such as `x.part1.rar`, the name report
+    /// spells the siblings through `./`.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// use unified_archive::v2::ReadArchive;
+    ///
+    /// let archive = ReadArchive::open("backup.part1.rar")?;
+    /// archive.list_files()?; // the walk that opens the volumes
+    /// for volume in archive.consumed_volumes() {
+    ///     println!("read {}", volume.display());
+    /// }
+    /// # Ok::<(), unified_archive::ArchiveError>(())
+    /// ```
+    pub fn consumed_volumes(&self) -> Vec<PathBuf> {
+        self.state.consumed_volumes()
+    }
+
     /// Compute the archive's content-multiset digest.
     pub fn calculate_manifest_digest(&self) -> Result<String> {
         self.state.calculate_manifest_digest()

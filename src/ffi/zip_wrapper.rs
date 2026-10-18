@@ -639,6 +639,15 @@ impl ZipArchive {
         self.list_files_budgeted(None)
     }
 
+    /// The volume files the memoised listing read (ticgit f8a4c499): `None`
+    /// until a listing has succeeded, then an empty list — this backend reads
+    /// one file (split ZIP volumes are not read), and the facade turns empty
+    /// into the path the caller opened.
+    #[cfg_attr(not(feature = "v2-api"), allow(dead_code))]
+    pub(crate) fn consumed_volumes(&self) -> Option<Vec<std::path::PathBuf>> {
+        self.listing.get().map(|_| Vec::new())
+    }
+
     /// Budgeted listing (OI-0080-003). `budget = Some(n)` aborts before
     /// building our `Vec<ArchiveEntry>` when the archive declares more than
     /// `n` entries. Residual: the `zip` crate parsed the whole central

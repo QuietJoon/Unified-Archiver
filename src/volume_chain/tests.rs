@@ -219,3 +219,52 @@ fn reads_and_backward_seeks_survive_the_cached_lookup() {
     chain.read_to_end(&mut tail).expect("read tail");
     assert_eq!(tail, b"hi");
 }
+
+/// `push` grows a chain one part at a time and reads exactly like `open` of
+/// the same parts — the incremental shape the 7z backend uses to stop at its
+/// declared end without opening anything past it (ticgit f8a4c499).
+#[test]
+fn a_pushed_chain_reads_like_an_opened_one() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut paths = Vec::new();
+    for (i, bytes) in [&b"abc"[..], b"", b"defgh"].iter().enumerate() {
+        let path = dir.path().join(format!("part.{:03}", i + 1));
+        std::fs::write(&path, bytes).expect("write part");
+        paths.push(path);
+    }
+
+    let mut chain = VolumeChain::open(&paths[..1]).expect("open part 1");
+    assert_eq!(chain.total_len(), 3);
+    // Read to the end of what is there, then grow the chain under the cursor.
+    let mut head = Vec::new();
+    chain.read_to_end(&mut head).expect("read part 1");
+    assert_eq!(head, b"abc");
+    for path in &paths[1..] {
+        chain.push(path).expect("push");
+    }
+    assert_eq!(chain.total_len(), 8);
+    assert_eq!(chain.volume_count(), 3);
+
+    let mut rest = Vec::new();
+    chain
+        .read_to_end(&mut rest)
+        .expect("read on from the old end");
+    assert_eq!(rest, b"defgh", "the position carries across the push");
+
+    chain.rewind().expect("rewind");
+    let mut all = Vec::new();
+    chain.read_to_end(&mut all).expect("read all");
+    assert_eq!(all, b"abcdefgh");
+}
+
+/// A part that cannot be opened fails the push and leaves the chain as it was.
+#[test]
+fn a_failed_push_leaves_the_chain_unchanged() {
+    let (dir, mut chain) = chain_of(&[b"abc"]);
+    let err = chain
+        .push(&dir.path().join("absent.002"))
+        .expect_err("an absent part cannot be pushed");
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(chain.total_len(), 3);
+    assert_eq!(chain.volume_count(), 1);
+}

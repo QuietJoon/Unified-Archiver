@@ -175,12 +175,13 @@ decrypt. `Archive::open_encrypted` says exactly that rather than "not yet".
   one logical entry that every read route reaches. Two consequences: the coalesced
   entry reports `crc32: None` (each volume carries a CRC over its own fragment, not
   over the file, so surfacing one would verify nothing), and a set with a volume
-  missing fails at listing with an error naming what is absent.
+  missing fails at listing with `ArchiveError::MissingVolume` naming what is absent.
 - **7z — ✅** (since 2026-09-05). A 7z volume set is a plain byte split of one
-  archive, so the members are read as their concatenation. An **incomplete** set is
-  refused by name before any bytes are read — a byte split has nothing marking a
-  boundary, so a missing middle volume would otherwise decode as corruption rather
-  than as an absence.
+  archive, so the members are read as their concatenation — only as many as reach
+  the end the start header declares. A set whose volumes run out before that end is
+  refused as `ArchiveError::MissingVolume` before the archive is parsed — a byte
+  split has nothing marking a boundary, so a missing middle volume would otherwise
+  decode as corruption rather than as an absence.
 - **ZIP — △ `upstream`.** Detection only: sibling names (`base.z01`, `base.z02`, …)
   are enumerated and never opened, and no read route spans segments. The `zip` crate
   refuses multi-disk archives, and unlike 7z a split ZIP is **not** a plain byte

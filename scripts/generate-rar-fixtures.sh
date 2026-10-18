@@ -52,7 +52,9 @@ fi
 # shorter than a couple of minutes, and never inside a test.
 echo "note: each \`rar\` invocation may stall ~1 minute on macOS (syspolicyd)."
 
-staging="$(mktemp -d)"
+# An explicit template, so TMPDIR is honoured: macOS `mktemp -d` with no
+# template ignores it and always uses the per-user /var/folders directory.
+staging="$(mktemp -d "${TMPDIR:-/tmp}/ua-rar-fixtures.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 
 # Small payload: byte-identical to the one behind test.rar, so the recovery
@@ -73,6 +75,21 @@ done
 # only breaks when a split entry is SKIPPED and the walk carries on, which
 # needs something after it to walk to (ticgit 3b4d15 remainder).
 printf 'tail marker after the split file\n' > "$staging/tail_marker.txt"
+
+# Two 2900-byte files for the volume-boundary set (6. below). The names are
+# part of the fixture: header sizes depend on them, and the volume size there
+# is tuned to them.
+: > "$staging/first.bin"
+: > "$staging/second.bin"
+for i in $(seq 0 99); do
+    printf 'boundary fixture first  %04d\n' "$i" >> "$staging/first.bin"
+    printf 'boundary fixture second %04d\n' "$i" >> "$staging/second.bin"
+done
+# Whole-second mtimes. A sub-second mtime makes rar add a high-precision time
+# record to each file header, 13 bytes that would move the volume boundary
+# the set depends on — and whether the filesystem keeps sub-second times
+# (APFS does, HFS+ does not) must not decide the fixture's shape.
+touch -t 202601010000.00 "$staging/first.bin" "$staging/second.bin"
 
 want() {
     local target="$1"
@@ -252,6 +269,27 @@ if want_volume_set "test_multivol_tail.part1.rar" "test_multivol_tail.part*.rar"
     done
 fi
 
+# 6. test_multivol_boundary.part1.rar / .part2.rar — two whole files, the
+#    first exactly filling volume 1 (`-v3044b`, tuned to these names and
+#    sizes: 2900 data bytes plus volume 1's headers). rar 7 still ends volume 1
+#    with a zero-length, split-after header for second.bin, and volume 2 holds
+#    all of second.bin under a split-before header. That stub is what makes
+#    UnRAR change volume while skipping a split entry; with it removed, volume
+#    1 ends in an end-of-archive header carrying the next-volume flag, and the
+#    change happens in RARReadHeaderEx's HEAD_ENDARC branch instead — the
+#    other of the SDK's two volume-change sites. rar 7 cannot write that shape
+#    (and has dropped RAR4 output), so `tests/consumed_volumes_test.rs` derives
+#    it from these bytes at test time: delete the stub block from volume 1,
+#    clear split-before on volume 2's header and refresh its CRC (ticgit
+#    f8a4c499).
+if want_volume_set "test_multivol_boundary.part1.rar" "test_multivol_boundary.part*.rar"; then
+    rm -f "$staging"/test_multivol_boundary.part*.rar
+    run_rar a -m0 -ma5 -v3044b -ep -idq test_multivol_boundary.rar first.bin second.bin
+    for part in "$staging"/test_multivol_boundary.part*.rar; do
+        made+=("$(basename "$part")")
+    done
+fi
+
 if [[ ${#made[@]} -eq 0 ]]; then
     echo "nothing to do."
     exit 0
@@ -278,6 +316,10 @@ if command -v "$UNRAR_BIN" >/dev/null 2>&1; then
             test_multivol_tail.part1.rar)
                 "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
             test_multivol_tail.part*)
+                : ;;  # covered by part1
+            test_multivol_boundary.part1.rar)
+                "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
+            test_multivol_boundary.part*)
                 : ;;  # covered by part1
             test_encrypted_recovery.rar|test_encrypted_data_recovery.rar)
                 "$UNRAR_BIN" t "-p$PASSWORD" "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
@@ -306,8 +348,21 @@ for name in "${made[@]}"; do
 done
 
 # Retire parts left over from a set that shrank — after publication, so a
-# failure above never removes a committed part (R0002-0048).
-for glob in "test_multivol.part*.rar" "test_multivol_tail.part*.rar"; do
+# failure above never removes a committed part (R0002-0048). Only a set this
+# run regenerated can have shrunk: a set that was skipped has no parts in
+# staging at all, and without this check every one of its committed parts
+# looked "no longer part of the set" and was deleted (found adding the
+# boundary set, ticgit f8a4c499).
+for glob in "test_multivol.part*.rar" "test_multivol_tail.part*.rar" "test_multivol_boundary.part*.rar"; do
+    regenerated=0
+    for name in "${made[@]}"; do
+        # shellcheck disable=SC2053 # $glob is a pattern on purpose
+        if [[ "$name" == $glob ]]; then
+            regenerated=1
+            break
+        fi
+    done
+    [[ $regenerated -eq 1 ]] || continue
     while IFS= read -r stale; do
         base="$(basename "$stale")"
         [[ -e "$staging/$base" ]] || { echo "retire $base (no longer part of the set)"; rm -f "$stale"; }

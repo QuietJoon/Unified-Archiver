@@ -217,6 +217,52 @@ pub enum ArchiveError {
     /// instead of sniffing `Format` / `OperationBlocked` message text
     /// (R0076-0012 / R0076-0064 / R0076-0065).
     Cancelled { operation: &'static str },
+
+    /// A multi-volume archive needs a volume that cannot be had, so its
+    /// volume chain cannot be completed and nothing past the gap can be
+    /// read (ticgit `f8a4c499`).
+    ///
+    /// One typed signal for "the chain the archive itself demands is not all
+    /// there", raised by both backends that read volume sets, so a caller can
+    /// tell a missing volume from a damaged one without reading message text:
+    ///
+    /// - **RAR / RAR5** — UnRAR asked for the next volume (`RAR_VOL_ASK`) and
+    ///   it could not be opened, or a listing walk found UnRAR unable to open
+    ///   the next volume without asking, which happens when a directory stands
+    ///   at its name.
+    /// - **7z** — a numbered `.001` set whose volumes run out before the end
+    ///   its start header declares (a hole, or a set truncated at its tail),
+    ///   whose start header itself continues past the volumes present, or
+    ///   whose next volume number is claimed by more than one file. A start
+    ///   header that declares no usable end, beside a name report that finds
+    ///   a gap, is refused here too: the gap cannot be ruled out.
+    ///
+    /// Fields:
+    ///
+    /// - `archive` — the file the handle was opened on.
+    /// - `volume` — the volume that was needed, when one path names it: the
+    ///   name UnRAR asked for, or the path the next 7z volume would have.
+    ///   `None` when no single path does: UnRAR's request carried no name that
+    ///   could be read, UnRAR failed without asking, or the next 7z volume
+    ///   number is claimed by more than one file (`reason` names them).
+    /// - `reason` — what happened and what to supply.
+    ///
+    /// Raised by `list_files` (and `validate`, which runs the same parse) for
+    /// every case above: the listing walks every volume of a RAR set and reads
+    /// a 7z set's start header first, so a volume missing when the handle is
+    /// used is reported there, before anything is extracted. A RAR volume
+    /// removed *after* the listing is reported this way by an integrity test
+    /// and by the extraction routes that install an extract context
+    /// (`extract_all`, capped memory and stream extraction); the single-entry
+    /// routes that install none still report that late case as an `Io` error
+    /// (`ERAR_EOPEN`). A part of a 7z chain that disappears after a listing
+    /// bound it is not this variant either: that is the set changing under an
+    /// open handle, refused as `OperationBlocked` like a replaced part.
+    MissingVolume {
+        archive: PathBuf,
+        volume: Option<PathBuf>,
+        reason: String,
+    },
 }
 
 /// Operation identifier carried by `ArchiveError::Unsupported`,
@@ -567,6 +613,24 @@ impl std::fmt::Display for ArchiveError {
             ArchiveError::Cancelled { operation } => {
                 write!(f, "Operation '{}' was cancelled by caller", operation)
             }
+            ArchiveError::MissingVolume {
+                archive,
+                volume,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "Volume set of '{}' cannot be completed: ",
+                    archive.display()
+                )?;
+                // The marker is the same phrase both backends' messages
+                // carried before the variant existed, so a caller still
+                // matching text keeps working.
+                if let Some(volume) = volume {
+                    write!(f, "missing volume `{}`. ", volume.display())?;
+                }
+                f.write_str(reason)
+            }
         }
     }
 }
@@ -803,6 +867,21 @@ impl ArchiveError {
     pub fn operation_blocked(operation: impl Into<String>, reason: impl Into<String>) -> Self {
         Self::OperationBlocked {
             operation: operation.into(),
+            reason: reason.into(),
+        }
+    }
+
+    /// Create a [`MissingVolume`](Self::MissingVolume) error: the volume
+    /// chain of `archive` cannot be completed, for want of `volume` when one
+    /// path names it.
+    pub fn missing_volume(
+        archive: impl Into<PathBuf>,
+        volume: Option<PathBuf>,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self::MissingVolume {
+            archive: archive.into(),
+            volume,
             reason: reason.into(),
         }
     }
@@ -1368,6 +1447,58 @@ mod tests {
         }
     }
 
+    #[test]
+    fn missing_volume_carries_the_archive_and_the_volume_it_needed() {
+        let err = ArchiveError::missing_volume(
+            "/set/x.part1.rar",
+            Some(PathBuf::from("/set/x.part2.rar")),
+            "supply it",
+        );
+        match &err {
+            ArchiveError::MissingVolume {
+                archive,
+                volume,
+                reason,
+            } => {
+                assert_eq!(archive, &PathBuf::from("/set/x.part1.rar"));
+                assert_eq!(
+                    volume.as_deref(),
+                    Some(std::path::Path::new("/set/x.part2.rar"))
+                );
+                assert_eq!(reason, "supply it");
+            }
+            other => panic!("Expected MissingVolume variant, got {:?}", other),
+        }
+        assert!(std::error::Error::source(&err).is_none());
+    }
+
+    /// The text keeps the phrase both backends used before the variant
+    /// existed, so a caller still matching on it is not broken — and says
+    /// nothing about a volume when none could be named.
+    #[test]
+    fn missing_volume_display_names_the_volume_only_when_there_is_one() {
+        let named = ArchiveError::missing_volume(
+            "/set/x.7z.001",
+            Some(PathBuf::from("/set/x.7z.003")),
+            "supply it",
+        )
+        .to_string();
+        assert_eq!(
+            named,
+            "Volume set of '/set/x.7z.001' cannot be completed: missing volume \
+             `/set/x.7z.003`. supply it"
+        );
+
+        let unnamed =
+            ArchiveError::missing_volume("/set/x.7z.001", None, "volume 2 is claimed twice")
+                .to_string();
+        assert_eq!(
+            unnamed,
+            "Volume set of '/set/x.7z.001' cannot be completed: volume 2 is claimed twice"
+        );
+        assert!(!unnamed.contains("missing volume `"), "{unnamed}");
+    }
+
     // ── Display trait ──
 
     #[test]
@@ -1551,6 +1682,7 @@ mod tests {
             ArchiveError::read_only_backend("op"),
             ArchiveError::not_implemented("op", "reason"),
             ArchiveError::operation_blocked("op", "reason"),
+            ArchiveError::missing_volume("a", None, "reason"),
         ];
         for err in &variants {
             let debug_str = format!("{:?}", err);

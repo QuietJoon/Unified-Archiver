@@ -1672,6 +1672,11 @@ pub enum ArchiveError {
 
     /// Operation cancelled by a caller-supplied callback
     Cancelled { operation: &'static str },
+
+    /// A multi-volume archive needs a volume it cannot have (RAR: UnRAR asked
+    /// for one it could not open; 7z: the chain runs out before the start
+    /// header's declared end). `volume` names it when one path does.
+    MissingVolume { archive: PathBuf, volume: Option<PathBuf>, reason: String },
 }
 ```
 
@@ -1734,6 +1739,11 @@ Create a `WriteModeOnly` error for attempts to read from a write-only archive.
 #### `ArchiveError::read_only_backend(operation: impl Into<String>) -> Self`
 
 Create a `ReadOnlyBackend` error for read-only backends that do not support creation.
+
+#### `ArchiveError::missing_volume(archive: impl Into<PathBuf>, volume: Option<PathBuf>, reason: impl Into<String>) -> Self`
+
+Create a `MissingVolume` error. See `ReadArchive::consumed_volumes` above for
+when each backend raises it and when `volume` is `None`.
 
 ---
 
@@ -1950,7 +1960,7 @@ to `Archive` for any supported workflow:
 
 | Handle | Exposes |
 |---|---|
-| `ReadArchive` | every constructor that yields a read handle (`open`, `open_encrypted`, `open_at_offset`, `open_sfx`, `open_with_sfx_progress`); the full inspection set (`list_files`, `list_files_for_limits`, `entry_count`, `find_entry`, `find_entries`, `validate_integrity`, `calculate_archive_crc`, `calculate_manifest_digest`, `calculate_content_multiset_digest_and_size`, `calculate_manifest_summary`, `multipart_layout`, `detect_multipart`, `check_symlinks`, `is_solid`, `has_recovery_record`, `recovery_percentage`, `is_encrypted`, `format`, `extension_format`, `path`); the full extraction set (`extract_all`, `extract_file`, `extract_files`, `extract_by_ids`, `extract_some`, `extract_filtered`, `extract_to_memory[_with_options]`, `extract_to_stream[_with_options]` (each taking a `StreamBound`)); and the static SFX helpers `detect_sfx` / `extract_stub`. |
+| `ReadArchive` | every constructor that yields a read handle (`open`, `open_encrypted`, `open_at_offset`, `open_sfx`, `open_with_sfx_progress`); the full inspection set (`list_files`, `list_files_for_limits`, `entry_count`, `find_entry`, `find_entries`, `validate_integrity`, `calculate_archive_crc`, `calculate_manifest_digest`, `calculate_content_multiset_digest_and_size`, `calculate_manifest_summary`, `multipart_layout`, `detect_multipart`, `check_symlinks`, `is_solid`, `has_recovery_record`, `recovery_percentage`, `is_encrypted`, `format`, `extension_format`, `path`), plus `consumed_volumes`, which has no `Archive` counterpart (below); the full extraction set (`extract_all`, `extract_file`, `extract_files`, `extract_by_ids`, `extract_some`, `extract_filtered`, `extract_to_memory[_with_options]`, `extract_to_stream[_with_options]` (each taking a `StreamBound`)); and the static SFX helpers `detect_sfx` / `extract_stub`. |
 | `WriteArchive` | every constructor (`create`, `create_zip`, `create_seven_zip`, `create_libarchive`); all `add_*` operations including `add_directory_recursive`; the write-progress `entry_count`; and the consuming `finish` / `close`. |
 | `ModifyArchive` | constructors (`open`, `open_with_options`); all queue operations (`add_entry`, `add_entry_from_path`, `add_entry_from_reader`, `add_directory_entry`, `remove_entry`, `remove_entry_by_id`, `replace_entry`, `replace_entry_from_path`, `replace_entry_from_reader`, `clear_operations`); source inspection (`list_files`, `entry_count`, `find_entry`, `find_entries`) so callers can discover the `ArchiveEntry::id`s that `remove_entry_by_id` consumes; and the terminal `try_commit_changes` / `commit_changes`. |
 
@@ -1967,6 +1977,60 @@ resources are released — notably the libarchive write handle — rather
 than leaked) and emits exactly one warning; the inner `Archive`'s
 legacy `Drop`-finalize is suppressed so finalization happens once. Use
 `finish()` whenever you need to observe a commit failure.
+
+### `ReadArchive::consumed_volumes(&self) -> Vec<PathBuf>`
+
+The volume files the archive actually **read**, in read order, open member
+first — the set a caller may move or delete as a unit (ticgit `f8a4c499`).
+`volume_set_report()` stays the *name* report and is unchanged; the two differ
+exactly when a directory holds volumes the archive does not use:
+
+| Directory | `volume_set_report()` | `consumed_volumes()` |
+|---|---|---|
+| `backup.part1..3.rar` + `backup.part4.rar` left by an older run | `Complete`, four paths | `part1`, `part2`, `part3` |
+| healthy single `x.part1.rar` + stray `x.part3.rar` | `Incomplete` (part 2 missing) | `x.part1.rar` |
+| `b.7z.001..004` + stray `b.7z.005` | `Complete`, five paths | `.001` … `.004` |
+
+- **RAR / RAR5:** the open member plus every volume UnRAR reported opening
+  (`UCM_CHANGEVOLUME[W]` with `RAR_VOL_NOTIFY`) during the listing walk.
+  UnRAR follows the archive's own headers, so a volume past the real last one
+  is never opened.
+- **7z:** the shortest prefix of the numbered chain whose cumulative length
+  reaches the end the start header declares
+  (`32 + next_header_offset + next_header_size`). Later volumes are never
+  opened or joined. A lone `.001` with no other numbered sibling is still
+  read as an ordinary single-file archive.
+- **Everything else, and any single-file archive:** `vec![path]`.
+
+**When it is complete.** The list is filled by the listing parse: complete
+once `list_files()` (or `validate()`) has returned `Ok`, and never empty from
+then on. Before that, and after a listing that failed, it is **empty** — not
+known yet, which must not be read as "the set is just the open member". Call
+`list_files()` first and treat its error as the answer.
+
+**When the listing fails instead.** A listing that needs a volume it cannot
+have fails with `ArchiveError::MissingVolume { archive, volume, reason }`, in
+both formats: UnRAR asked for a volume it could not open, or a 7z chain runs
+out before its declared end (a hole, or a set truncated at its tail, which its
+names alone report as complete). `volume` names the needed volume when one
+path does — the name UnRAR asked for, or the path the next 7z volume would
+have — and is `None` when UnRAR's request carried no readable name, when UnRAR
+failed without asking (a directory stands at the next volume's name), and when
+the next 7z volume number is claimed by more than one file. The message text
+contains ``missing volume `<path>` `` exactly when `volume` is `Some`. Two
+related refusals: a numbered 7z set whose start header declares no usable end
+(zeroed, or failing its CRC) is refused rather than joined by name —
+`MissingVolume` when the names show a gap, `Format` when they do not — and a
+multi-volume RAR SFX whose payload had to be staged to a temporary copy (no
+executable extension) fails with `Unsupported`, because a set cannot be
+followed from a copy.
+
+**Spelling.** The open member is `path()` as given; every other volume is in
+the same directory, written in the same form, under the file name its
+directory lists — so a RAR volume UnRAR opened under a case-folded name is
+reported as listed. Compare with `volume_set_report()` by file name: for a
+bare relative open such as `x.part1.rar`, the name report spells siblings
+through `./`.
 
 Refer to rustdoc for exact per-method signatures.
 

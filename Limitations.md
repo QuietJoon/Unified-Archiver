@@ -65,16 +65,20 @@ Supported end-to-end:
 
 - **RAR / RAR5 multi-part archives.** Open the first volume: the split file lists as one logical entry and every
   read route reaches it, with UnRAR following the continuation volumes itself
-  (`multipart_read: Support::Full`). `detect_multipart()` and `volume_set_report()` enumerate a set's volumes.
+  (`multipart_read: Support::Full`). `detect_multipart()` and `volume_set_report()` enumerate a set's volumes by
+  name; `ReadArchive::consumed_volumes()` reports the volumes UnRAR actually opened, which leaves out a stray volume
+  past the set's real end.
   Two properties are worth knowing: the entry's `crc32` is `None`, because each volume carries a checksum over its
-  own fragment rather than over the file; and a set with a volume missing fails at *listing* with a bounded error
-  naming `parse_volume_set` as the way to find which one.
+  own fragment rather than over the file; and a set with a volume missing fails at *listing* with
+  `ArchiveError::MissingVolume`, naming the volume UnRAR asked for when the request carried a readable name, and
+  `parse_volume_set` as the way to find any other gap in the set. A multi-volume RAR SFX can follow its volumes only
+  when it is read in place (an executable extension); a staged copy reports `Unsupported`.
 
 Not supported:
 
 - ZIP split volumes (`.z01`, `.z02`, ...) — name-level detection only; `detect_multipart` enumerates sibling file
   names and never opens a volume.
-- 7z numeric split volumes (`.001`, `.002`, ...) — **supported for reading since 2026-09-05.** Open the first part and the set lists and extracts as one archive; an incomplete set is refused by name before any bytes are read. Creating a split 7z is not supported.
+- 7z numeric split volumes (`.001`, `.002`, ...) — **supported for reading since 2026-09-05.** Open the first part and the set lists and extracts as one archive. Only the volumes the start header's declared end reaches are opened — a stray trailing volume is never read, and `ReadArchive::consumed_volumes()` reports the volumes that were — and a set whose volumes run out before that end is refused as `ArchiveError::MissingVolume`, naming the missing volume. A set whose start header declares no usable end (zeroed, or failing its CRC) is refused rather than joined by name. Creating a split 7z is not supported.
 
 ## 4. Streaming is not uniformly bounded-memory
 

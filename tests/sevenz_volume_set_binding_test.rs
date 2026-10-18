@@ -88,25 +88,98 @@ fn replacing_a_continuation_volume_after_listing_is_refused() {
     );
 }
 
-/// Membership changes count too: a part appearing after the listing means the
-/// cached metadata describes a different archive.
+/// Membership changes count too: a part of the chain that disappears after the
+/// listing means the cached metadata describes an archive that is no longer
+/// on disk, and the refusal names the part.
 #[test]
-fn adding_a_volume_after_listing_is_refused() {
+fn removing_a_chained_volume_after_listing_is_refused() {
     let temp = tempfile::tempdir().expect("tempdir");
     let first = split_set(temp.path());
 
     let archive = Archive::open(&first).expect("open");
     archive.list_files().expect("list binds the volume set");
 
-    std::fs::write(temp.path().join("test_split.7z.005"), b"an extra part").expect("add part 5");
+    std::fs::remove_file(temp.path().join("test_split.7z.004")).expect("remove part 4");
 
     let dest = temp.path().join("out");
     let err = archive
         .extract_all(ExtractionOptions::new(&dest))
-        .expect_err("a grown volume set must be refused");
+        .expect_err("a chain missing a bound part must be refused");
+    let shown = format!("{err}");
     assert!(
-        format!("{err}").contains("volume set"),
-        "expected a volume-set refusal, got: {err}"
+        shown.contains("volume set") && shown.contains("changed"),
+        "expected a volume-set drift refusal, got: {shown}"
+    );
+    assert!(
+        shown.contains("test_split.7z.004"),
+        "the refusal should name the part that went, got: {shown}"
+    );
+}
+
+/// What the binding is *not* (ticgit f8a4c499): files that appear after the
+/// listing but outside the bound chain change nothing on this handle.
+///
+/// The chain is the volumes the archive consumes, cut at its start header's
+/// declared end, and a bound handle reopens exactly that chain. A `.005` past
+/// the end holds none of the listed bytes; a `.0002` beside `.002` does not
+/// change what `.002` holds. Both used to be refused, when the chain was every
+/// named volume and a new name really did change what was read.
+#[test]
+fn files_appearing_outside_the_bound_chain_change_nothing() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let first = split_set(temp.path());
+
+    let archive = Archive::open(&first).expect("open");
+    let listed = archive
+        .list_files()
+        .expect("list binds the volume set")
+        .len();
+
+    std::fs::write(temp.path().join("test_split.7z.005"), b"an extra part").expect("add part 5");
+    std::fs::copy(
+        temp.path().join("test_split.7z.002"),
+        temp.path().join("test_split.7z.0002"),
+    )
+    .expect("add a second spelling of volume 2");
+
+    let dest = temp.path().join("out");
+    archive
+        .extract_all(ExtractionOptions::new(&dest))
+        .expect("the bound chain is unchanged, so the bound handle reads it");
+    let extracted = std::fs::read_dir(&dest).expect("read destination").count();
+    assert_eq!(extracted, listed, "every listed entry was extracted");
+}
+
+/// A *fresh* handle derives its own chain, and a volume number claimed by two
+/// files inside it is ambiguous — which file holds the bytes after volume 1
+/// cannot be told from the names — so the listing is refused, naming it.
+#[test]
+fn a_fresh_handle_refuses_a_chain_volume_claimed_twice() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let first = split_set(temp.path());
+    std::fs::copy(
+        temp.path().join("test_split.7z.002"),
+        temp.path().join("test_split.7z.0002"),
+    )
+    .expect("add a second spelling of volume 2");
+
+    let archive = Archive::open(&first).expect("open");
+    let err = archive
+        .list_files()
+        .expect_err("an ambiguous chain must not list");
+    let shown = format!("{err}");
+    assert!(
+        shown.contains("volume set") && shown.contains("volume 2 is claimed by more than one file"),
+        "expected the ambiguity to be named, got: {shown}"
+    );
+    // The chain cannot be completed, so it is the typed missing-volume
+    // signal — with no single path to name, since two files claim the number.
+    assert!(
+        matches!(
+            err,
+            unified_archive::ArchiveError::MissingVolume { volume: None, .. }
+        ),
+        "expected MissingVolume with no volume, got {err:?}"
     );
 }
 

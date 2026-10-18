@@ -1514,3 +1514,72 @@ fn test_integrity_scan_aborted_message_states_the_results_are_incomplete() {
     assert!(msg.contains("untested, not passed"), "{msg}");
     assert!(msg.contains("a.txt"), "{msg}");
 }
+
+// ── The start header's declared end (ticgit f8a4c499) ──
+
+/// The first 32 bytes of `name`, as a start header candidate.
+fn start_header_of(name: &str) -> [u8; START_HEADER_LEN as usize] {
+    let bytes = std::fs::read(fixture(name)).expect("read fixture");
+    bytes[..START_HEADER_LEN as usize]
+        .try_into()
+        .expect("32 bytes")
+}
+
+/// The independent oracle: the split set is a byte split of
+/// `test_split_whole.7z`, whose end header is its last byte, so the end the
+/// first volume declares is the whole archive's length.
+#[test]
+fn the_declared_end_of_the_split_fixture_is_the_whole_archives_length() {
+    let whole = std::fs::metadata(fixture("test_split_whole.7z"))
+        .expect("stat whole")
+        .len();
+    assert_eq!(
+        parse_declared_end(&start_header_of("test_split.7z.001")),
+        Ok(whole)
+    );
+    assert_eq!(
+        parse_declared_end(&start_header_of("test_split_whole.7z")),
+        Ok(whole)
+    );
+}
+
+/// Headers that cannot be trusted declare nothing, each for its own reason:
+/// no signature, a CRC that does not match, the all-zero header of an
+/// unfinished archive, and a sum past `u64`. A zero CRC over fields that are
+/// not zero is a mismatch, not an unfinished archive — sevenz-rust2 searches
+/// the tail only when all twenty bytes are zero too.
+#[test]
+fn an_untrustworthy_start_header_declares_no_end() {
+    let good = start_header_of("test_split.7z.001");
+
+    let mut unsigned = good;
+    unsigned[0] = b'8';
+    assert_eq!(
+        parse_declared_end(&unsigned),
+        Err(NoDeclaredEnd::NoSignature)
+    );
+
+    let mut tampered = good;
+    tampered[12] ^= 0x01;
+    assert_eq!(
+        parse_declared_end(&tampered),
+        Err(NoDeclaredEnd::CrcMismatch)
+    );
+
+    let mut zeroed = good;
+    zeroed[8..].fill(0);
+    assert_eq!(parse_declared_end(&zeroed), Err(NoDeclaredEnd::Unfinished));
+
+    let mut zero_crc = good;
+    zero_crc[8..12].fill(0);
+    assert_eq!(
+        parse_declared_end(&zero_crc),
+        Err(NoDeclaredEnd::CrcMismatch)
+    );
+
+    let mut huge = good;
+    huge[12..28].fill(0xFF);
+    let crc = crc32fast::hash(&huge[12..32]);
+    huge[8..12].copy_from_slice(&crc.to_le_bytes());
+    assert_eq!(parse_declared_end(&huge), Err(NoDeclaredEnd::Overflow));
+}

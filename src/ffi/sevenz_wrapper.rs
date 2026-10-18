@@ -290,44 +290,195 @@ impl SevenZArchive {
     /// identity contract rather than to offset reads, and belongs to
     /// its own ticket alongside the same move for the other backends.
     /// The residual window is unchanged by this ticket, not widened.
-    /// The source this handle reads from: one file, or the concatenation of a
-    /// numerically split volume set.
+    /// The source this handle reads from: one file, or the volumes of a
+    /// numerically split set that the archive actually consumes.
     ///
     /// **Why this is cheap for the common case.** A `.7z` with no numeric
     /// suffix cannot be a volume member, so the name is checked first and an
     /// ordinary archive never pays for a directory scan.
     ///
-    /// **Why completeness is decided here and not while reading.** A byte-split
-    /// set has nothing in its bytes to mark a boundary, so a missing middle
-    /// volume is invisible to the reader — the later parts simply land at the
-    /// wrong offsets and the archive reads as corrupt. That is the opposite of
-    /// RAR, where a volume names itself and its absence is reportable. So the
-    /// set is judged complete *before* a chain is built, and an incomplete one
-    /// is refused by name here rather than surfacing later as "Invalid 7z",
-    /// which would send the caller looking for a damaged file instead of a
-    /// missing one.
+    /// **Which volumes are read (ticgit f8a4c499).** A byte-split set has
+    /// nothing in its bytes to mark a boundary between volumes, but the
+    /// archive does say where it *ends*: the 32-byte start header at the front
+    /// of `.001` records the offset and size of the end header, so
+    /// `32 + next_header_offset + next_header_size` is the archive's whole
+    /// length. The chain is the shortest prefix of the named volumes whose
+    /// cumulative length reaches that end, opened one volume at a time — a
+    /// volume past it is never opened, never joined and never reported as
+    /// consumed. A `.004` left over from an older, longer run is therefore not
+    /// part of the archive, and a complete `.001` beside a stray `.003` reads
+    /// on its own although the names call the set incomplete.
+    ///
+    /// **Why a missing volume is refused here and not while reading.** A hole
+    /// before the declared end is invisible to the reader — the later parts
+    /// simply land at the wrong offsets and the archive reads as corrupt.
+    /// That is the opposite of RAR, where a volume names itself and its
+    /// absence is reportable. So the chain is refused as
+    /// [`ArchiveError::MissingVolume`], naming the path to supply, as soon as
+    /// the volumes present run out short of the declared end, rather than
+    /// surfacing later as "Invalid 7z", which would send the caller looking
+    /// for a damaged file instead of a missing one. That includes a set
+    /// truncated at its tail, which its names alone cannot reveal.
+    ///
+    /// **When the start header declares nothing usable** — zeroed (an archive
+    /// whose writer never finished), failing its CRC, or not a 7z start header
+    /// at all — there is no end to cut at, and the set is refused rather than
+    /// joined by name. Joining every named volume is what the cut exists to
+    /// stop: for a zeroed header sevenz-rust2 searches the tail of whatever it
+    /// is given for an end header, so a stray past the real end could supply
+    /// one and be reported as consumed. A name report that finds a gap makes
+    /// the refusal a [`ArchiveError::MissingVolume`] (the gap cannot be ruled
+    /// out); with the names complete it is a `Format` error naming the start
+    /// header. A lone `.001` is not a set and keeps the parser's own handling.
+    ///
+    /// **Once a chain is bound** (R0002-0007), later operations reopen exactly
+    /// that chain and compare every part's identity — see
+    /// [`Self::reopen_bound_chain`]. Re-deriving it instead would let a
+    /// replaced part change the arithmetic first: a shortened `.002` reads as
+    /// a missing volume past the end rather than as the swap it is.
     fn volume_chain_for(&self, op: &'static str) -> Result<VolumeChain> {
-        let Some(paths) = self.volume_set_paths(op)? else {
+        if let Some(bound) = self.volume_binding.get() {
+            return self.reopen_bound_chain(bound, op);
+        }
+        let Some(candidates) = self.volume_candidates()? else {
             let file = std::fs::File::open(&self.path)
                 .map_err(|e| ArchiveError::io("open", self.path.clone(), e))?;
             return VolumeChain::single(file)
                 .map_err(|e| ArchiveError::io("measure", self.path.clone(), e));
         };
-        let chain = VolumeChain::open(&paths)
-            .map_err(|e| ArchiveError::io("open volume", self.path.clone(), e))?;
-        // R0002-0007: bind the whole ordered set, not just the first part.
+        let (chain, paths) = self.consumed_chain(&candidates)?;
+        // R0002-0007: bind the whole ordered chain, not just the first part.
         self.bind_or_check_volume_set(&paths, &chain, op)?;
         Ok(chain)
+    }
+
+    /// Reopen the chain this handle bound, part by part, and refuse it unless
+    /// every part is still the file that was bound (R0002-0007).
+    ///
+    /// The binding is the archive the cached listing describes, so this is
+    /// the chain a later operation must read: the same paths, each still
+    /// carrying the identity it had. Files that appeared since — a stray
+    /// past the declared end, a second spelling of a volume number — are not
+    /// part of it and are not opened; whether they would change the chain is
+    /// a question for a fresh handle, which derives its own.
+    fn reopen_bound_chain(
+        &self,
+        bound: &[(PathBuf, FileIdentity)],
+        op: &'static str,
+    ) -> Result<VolumeChain> {
+        let paths: Vec<PathBuf> = bound.iter().map(|(path, _)| path.clone()).collect();
+        let gone = |path: &Path, e: std::io::Error| {
+            ArchiveError::operation_blocked(
+                op.to_string(),
+                format!(
+                    "7z volume set for {} changed since this handle was opened: volume {} can \
+                     no longer be opened ({e}). The cached listing describes the original set, \
+                     so {op} is refused — reopen the archive to operate on the current volumes",
+                    self.path.display(),
+                    path.display()
+                ),
+            )
+        };
+        let Some((first, rest)) = paths.split_first() else {
+            return Err(ArchiveError::operation_blocked(
+                op.to_string(),
+                "7z volume binding is empty; this is a library invariant bug",
+            ));
+        };
+        let mut chain =
+            VolumeChain::open(std::slice::from_ref(first)).map_err(|e| gone(first, e))?;
+        for path in rest {
+            chain.push(path).map_err(|e| gone(path, e))?;
+        }
+        self.bind_or_check_volume_set(&paths, &chain, op)?;
+        Ok(chain)
+    }
+
+    /// Open the prefix of `candidates.run` the archive needs, and return it
+    /// with the paths it was opened from (ticgit f8a4c499).
+    ///
+    /// Volumes are opened one at a time and only while the chain is short of
+    /// what it needs — first the start header, then the declared end — so the
+    /// parts the chain holds are exactly the parts it opened.
+    fn consumed_chain(&self, candidates: &VolumeCandidates) -> Result<(VolumeChain, Vec<PathBuf>)> {
+        let open_error = |e| ArchiveError::io("open volume", self.path.clone(), e);
+        let run = &candidates.run;
+        let Some(first) = run.first() else {
+            // Volume 1 itself is absent or ambiguous: nothing can be read.
+            return Err(candidates.cannot_continue(&self.path, Shortfall::FirstVolume));
+        };
+
+        let mut chain = VolumeChain::open(std::slice::from_ref(first)).map_err(open_error)?;
+        let mut used = 1;
+        let header_end = self.payload_offset.saturating_add(START_HEADER_LEN);
+        while chain.total_len() < header_end && used < run.len() {
+            chain.push(&run[used]).map_err(open_error)?;
+            used += 1;
+        }
+        if chain.total_len() < header_end {
+            // The start header itself continues into a volume that is not
+            // there, so the archive certainly needs it.
+            let have = chain.total_len();
+            return Err(candidates.cannot_continue(&self.path, Shortfall::StartHeader { have }));
+        }
+
+        let declared = declared_end(&mut chain, self.payload_offset)
+            .map_err(|e| ArchiveError::io("read start header", self.path.clone(), e))?;
+        let end = match declared {
+            Ok(end) => end,
+            Err(why) => return Err(candidates.no_declared_end(&self.path, first, why)),
+        };
+        while chain.total_len() < end && used < run.len() {
+            chain.push(&run[used]).map_err(open_error)?;
+            used += 1;
+        }
+        if chain.total_len() < end {
+            let have = chain.total_len();
+            return Err(
+                candidates.cannot_continue(&self.path, Shortfall::DeclaredEnd { end, have })
+            );
+        }
+
+        std::io::Seek::rewind(&mut chain)
+            .map_err(|e| ArchiveError::io("rewind volume chain", self.path.clone(), e))?;
+        Ok((chain, run[..used].to_vec()))
+    }
+
+    /// The volume files the memoised listing read, in read order — `.001`
+    /// first, since that is where the start header is — an empty list when
+    /// that is the file the handle was opened on alone, or `None` until a
+    /// listing has succeeded (ticgit f8a4c499).
+    ///
+    /// That is the chain [`Self::volume_chain_for`] bound, cut at the start
+    /// header's declared end. The facade turns the empty list into the path
+    /// the caller opened.
+    pub(crate) fn consumed_volumes(&self) -> Option<Vec<PathBuf>> {
+        self.listing.get()?;
+        Some(
+            self.volume_binding
+                .get()
+                .map(|bound| bound.iter().map(|(path, _)| path.clone()).collect())
+                .unwrap_or_default(),
+        )
     }
 
     /// Bind the ordered volume set on first use, and refuse any later open
     /// whose set differs (R0002-0007).
     ///
     /// Three things can change between operations and all three are refused:
-    /// a part's contents (its identity differs), the membership of the set (a
-    /// part added or removed), and its order (a rename that reshuffles the
+    /// a part's contents (its identity differs), the membership of the chain
+    /// (a part added or removed), and its order (a rename that reshuffles the
     /// numbering). Any of them means the cached listing describes an archive
     /// that no longer exists on disk.
+    ///
+    /// The chain is the volumes the archive consumes, cut at the start
+    /// header's declared end (ticgit f8a4c499), and once bound it is reopened
+    /// by path ([`Self::reopen_bound_chain`]) rather than re-derived from the
+    /// directory. So a file that appears after the listing — a stray past
+    /// the declared end, or a second spelling of a volume number — is not a
+    /// change of membership: it holds none of the bytes the listing
+    /// describes, and the bound handle never opens it. A replaced, renamed or
+    /// removed part of the chain still refuses.
     ///
     /// Identities come from the chain's own `fstat`s on descriptors it already
     /// holds, so the comparison names the exact inodes about to be read rather
@@ -388,9 +539,13 @@ impl SevenZArchive {
         ))
     }
 
-    /// The ordered member paths when `self.path` belongs to a complete numeric
-    /// volume set, or `None` when it is an ordinary single-file archive.
-    fn volume_set_paths(&self, op: &'static str) -> Result<Option<Vec<PathBuf>>> {
+    /// The volumes a chain may be built from when `self.path` belongs to a
+    /// numeric volume set of more than one file, or `None` when it is an
+    /// ordinary single-file archive.
+    ///
+    /// A lone `.001` is just a file with an odd name and stays a single-file
+    /// archive, exactly as before ticgit f8a4c499.
+    fn volume_candidates(&self) -> Result<Option<VolumeCandidates>> {
         use crate::format::multipart::{VolumeScheme, parse_volume_name, parse_volume_set_for};
 
         // Cheap gate: only a `.NNN`-suffixed name can be a member.
@@ -421,27 +576,14 @@ impl SevenZArchive {
         let Some(set) = report.set() else {
             return Ok(None);
         };
-        if set.scheme != VolumeScheme::Numeric {
+        if set.scheme != VolumeScheme::Numeric || set.volumes.len() <= 1 {
             return Ok(None);
         }
-        let paths = set.paths();
-        if paths.len() <= 1 {
-            // A lone `.001` is just a file with an odd name.
-            return Ok(None);
-        }
-        if !report.is_complete() {
-            return Err(ArchiveError::operation_blocked(
-                op,
-                format!(
-                    "7z volume set {} is incomplete ({:?}). A split 7z set is a plain byte \
-                     split, so a missing volume cannot be detected once reading starts — it \
-                     would surface as a corrupt archive instead. Supply every volume and retry.",
-                    set.base,
-                    report.defects(),
-                ),
-            ));
-        }
-        Ok(Some(paths))
+        Ok(Some(VolumeCandidates::new(
+            &self.path,
+            set,
+            report.defects(),
+        )))
     }
 
     /// Physical size of the whole payload when this archive is a split set
@@ -455,13 +597,15 @@ impl SevenZArchive {
     /// decompression bomb.
     ///
     /// The length is taken from a freshly opened [`VolumeChain`], which is the
-    /// same call the decode path makes: it opens every part, and
-    /// `bind_or_check_volume_set` checks each against the identities this
-    /// handle bound at its first open. So the denominator is measured from the
-    /// same files the numerator will be decoded out of, rather than from a
-    /// separate stat of names that could have changed in between.
+    /// same call the decode path makes: it opens every part the archive
+    /// consumes, and `bind_or_check_volume_set` checks each against the
+    /// identities this handle bound at its first open. So the denominator is
+    /// measured from the same files the numerator will be decoded out of,
+    /// rather than from a separate stat of names that could have changed in
+    /// between — and a stray volume past the declared end, which holds none
+    /// of the archive's bytes, is not counted as payload (ticgit f8a4c499).
     pub(crate) fn multipart_payload_len(&self, op: &'static str) -> Result<Option<u64>> {
-        if self.volume_set_paths(op)?.is_none() {
+        if self.volume_binding.get().is_none() && self.volume_candidates()?.is_none() {
             return Ok(None);
         }
         Ok(Some(self.volume_chain_for(op)?.total_len()))
@@ -2574,6 +2718,281 @@ fn is_sevenz_encryption_message(message: &str) -> bool {
         "aes encryption requires",
     ];
     ENCRYPTION_PHRASES.iter().any(|p| lower.contains(p))
+}
+
+/// Length of a 7z start header: signature (6), version (2), start-header
+/// CRC (4), next-header offset (8), next-header size (8), next-header CRC (4).
+const START_HEADER_LEN: u64 = 32;
+
+/// The six-byte signature every 7z archive opens with.
+const SEVEN_Z_SIGNATURE: [u8; 6] = *b"7z\xBC\xAF\x27\x1C";
+
+/// Why a start header declares no end that a chain can be cut at
+/// (ticgit f8a4c499).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoDeclaredEnd {
+    /// The bytes do not open with the 7z signature.
+    NoSignature,
+    /// CRC and fields all zero: an archive whose writer never came back to
+    /// fill the start header in. sevenz-rust2 searches the tail of its source
+    /// for the end header instead (`try_to_locale_end_header`).
+    Unfinished,
+    /// The stored CRC does not match the twenty bytes it covers.
+    CrcMismatch,
+    /// `32 + next_header_offset + next_header_size` overflows `u64`.
+    Overflow,
+}
+
+impl NoDeclaredEnd {
+    fn describe(self) -> &'static str {
+        match self {
+            Self::NoSignature => "it does not open with the 7z signature",
+            Self::Unfinished => {
+                "it is all zero, as an archive whose writer never finished leaves it"
+            }
+            Self::CrcMismatch => "its CRC does not match the fields it covers",
+            Self::Overflow => "the end it declares is past any possible file",
+        }
+    }
+}
+
+/// Where the archive starting at `payload_offset` in `source` declares that
+/// it ends, as an offset into `source` (ticgit f8a4c499).
+///
+/// Reads the 32-byte start header through the chain, so a header that spans
+/// a volume boundary is read like any other bytes, and leaves the position
+/// wherever the read left it — the caller rewinds before handing the chain
+/// on. The caller makes sure the chain is long enough to hold the header; a
+/// chain that is not fails the read.
+fn declared_end(
+    source: &mut VolumeChain,
+    payload_offset: u64,
+) -> std::io::Result<std::result::Result<u64, NoDeclaredEnd>> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    source.seek(SeekFrom::Start(payload_offset))?;
+    let mut header = [0u8; START_HEADER_LEN as usize];
+    source.read_exact(&mut header)?;
+    Ok(parse_declared_end(&header).and_then(|len| {
+        payload_offset
+            .checked_add(len)
+            .ok_or(NoDeclaredEnd::Overflow)
+    }))
+}
+
+/// The archive length a 7z start header declares —
+/// `32 + next_header_offset + next_header_size` — or why it cannot be
+/// trusted to say.
+///
+/// The shapes that declare nothing are the ones sevenz-rust2 itself would not
+/// follow: no signature, a CRC that does not match, and the all-zero header
+/// of an unfinished archive (zero CRC and zero fields — the one shape it
+/// answers by searching the tail instead; a zero CRC over non-zero fields is
+/// a plain mismatch). A sum past `u64` declares nothing either: no source is
+/// that long.
+fn parse_declared_end(
+    header: &[u8; START_HEADER_LEN as usize],
+) -> std::result::Result<u64, NoDeclaredEnd> {
+    let field = |range: std::ops::Range<usize>| -> u64 {
+        let mut bytes = [0u8; 8];
+        bytes[..range.len()].copy_from_slice(&header[range]);
+        u64::from_le_bytes(bytes)
+    };
+    if header[..6] != SEVEN_Z_SIGNATURE {
+        return Err(NoDeclaredEnd::NoSignature);
+    }
+    let stored_crc = field(8..12);
+    if stored_crc == 0 && header[12..32].iter().all(|&b| b == 0) {
+        return Err(NoDeclaredEnd::Unfinished);
+    }
+    if stored_crc != u64::from(crc32fast::hash(&header[12..32])) {
+        return Err(NoDeclaredEnd::CrcMismatch);
+    }
+    START_HEADER_LEN
+        .checked_add(field(12..20))
+        .and_then(|sum| sum.checked_add(field(20..28)))
+        .ok_or(NoDeclaredEnd::Overflow)
+}
+
+/// The volumes of a numeric set that a chain may be built from, read off the
+/// name report (ticgit f8a4c499).
+///
+/// Only an unbroken run from volume 1 can be chained: a byte split carries no
+/// boundary marks, so a part after a gap would land at the wrong offset. The
+/// run stops at the first number that is absent or claimed by more than one
+/// file; whether that matters depends on whether the archive needs bytes past
+/// it, which only the start header can say.
+#[derive(Debug)]
+struct VolumeCandidates {
+    /// The set's base name, for diagnostics.
+    base: String,
+    /// Volumes `1..=n`, each claimed by exactly one file, in order.
+    run: Vec<PathBuf>,
+    /// What stops the run after volume `n`.
+    beyond: RunEnd,
+    /// Whether any named volume is numbered past the gap — what makes an
+    /// absent number a hole in the names rather than the end of them.
+    named_past_gap: bool,
+    /// The name report's continuity defects, which still decide the set when
+    /// the start header declares no end to cut at.
+    defects: Vec<crate::format::multipart::VolumeSetDefect>,
+}
+
+/// Why a [`VolumeCandidates::run`] stops where it does.
+#[derive(Debug)]
+enum RunEnd {
+    /// No file claims the next number; this is the path it would have.
+    Absent(PathBuf),
+    /// More than one file claims the next number.
+    Ambiguous { number: u32, paths: Vec<PathBuf> },
+}
+
+/// How far a chain got before it ran out (ticgit f8a4c499).
+#[derive(Debug, Clone, Copy)]
+enum Shortfall {
+    /// Volume 1 itself cannot be had, so there is no start header to read.
+    FirstVolume,
+    /// The volumes present end inside the 32-byte start header.
+    StartHeader { have: u64 },
+    /// The start header declares `end` bytes; the volumes present hold `have`.
+    DeclaredEnd { end: u64, have: u64 },
+}
+
+impl VolumeCandidates {
+    /// Read the run off `set`, spelling every path — the ones found and the
+    /// one missing — against `anchor`'s directory exactly as `anchor` spells
+    /// it, so a consumed list and a diagnostic name files the way the caller
+    /// named the one it opened.
+    fn new(
+        anchor: &Path,
+        set: &crate::format::multipart::VolumeSet,
+        defects: &[crate::format::multipart::VolumeSetDefect],
+    ) -> Self {
+        let respell = |path: &Path| match path.file_name() {
+            Some(name) => anchor.with_file_name(name),
+            None => path.to_path_buf(),
+        };
+        let mut by_number: std::collections::BTreeMap<u32, Vec<PathBuf>> =
+            std::collections::BTreeMap::new();
+        for volume in &set.volumes {
+            by_number
+                .entry(volume.number)
+                .or_default()
+                .push(respell(&volume.path));
+        }
+
+        let mut run = Vec::new();
+        let mut next = 1u32;
+        let beyond = loop {
+            match by_number.remove(&next) {
+                None => break RunEnd::Absent(anchor.with_file_name(set.expected_name(next))),
+                Some(paths) if paths.len() > 1 => {
+                    break RunEnd::Ambiguous {
+                        number: next,
+                        paths,
+                    };
+                }
+                Some(mut paths) => run.push(paths.remove(0)),
+            }
+            // Volume numbers are at most nine digits, so this cannot wrap
+            // before `by_number` runs out and the loop breaks.
+            next += 1;
+        };
+
+        Self {
+            base: set.base.clone(),
+            run,
+            beyond,
+            named_past_gap: !by_number.is_empty(),
+            defects: defects.to_vec(),
+        }
+    }
+
+    /// The refusal for a chain that ends before the archive does — always
+    /// [`ArchiveError::MissingVolume`], naming the absent volume when one
+    /// path names it, and the claimants when the next number is ambiguous.
+    fn cannot_continue(&self, archive: &Path, shortfall: Shortfall) -> ArchiveError {
+        let (volume, claim) = match &self.beyond {
+            RunEnd::Absent(path) => (Some(path.clone()), String::new()),
+            RunEnd::Ambiguous { number, paths } => (
+                None,
+                format!(
+                    ": volume {number} is claimed by more than one file ({})",
+                    paths
+                        .iter()
+                        .map(|p| format!("`{}`", p.display()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ),
+        };
+        let reach = match shortfall {
+            Shortfall::FirstVolume => {
+                "The first volume holds the start header every read begins at".to_string()
+            }
+            Shortfall::StartHeader { have } => format!(
+                "The volumes before the gap hold {have} bytes, which ends inside the \
+                 {START_HEADER_LEN}-byte start header itself"
+            ),
+            Shortfall::DeclaredEnd { end, have } => format!(
+                "Its start header declares {end} bytes and the volumes before the gap hold {have}"
+            ),
+        };
+        ArchiveError::missing_volume(
+            archive,
+            volume,
+            format!(
+                "7z volume set {} is incomplete{claim}. {reach}. A split 7z set is a plain byte \
+                 split, so nothing past the gap can be read — supply the volume and retry.",
+                self.base
+            ),
+        )
+    }
+
+    /// The refusal for a set whose start header (read from `first`) declares
+    /// no end to cut the chain at.
+    ///
+    /// The names decide which refusal: with a gap in them the gap cannot be
+    /// ruled out, which is a [`ArchiveError::MissingVolume`] — the class every
+    /// incomplete set was refused with before the cut existed — naming the
+    /// hole when one path does; with the names complete nothing is known to
+    /// be missing, and the start header is what is wrong, so the refusal is a
+    /// `Format` error that says so. Neither joins the named volumes: that
+    /// would report a stray as consumed whenever it could pass for the rest of
+    /// the archive.
+    fn no_declared_end(&self, archive: &Path, first: &Path, why: NoDeclaredEnd) -> ArchiveError {
+        let header = format!(
+            "the start header of `{}` declares no usable end ({})",
+            first.display(),
+            why.describe()
+        );
+        if self.defects.is_empty() {
+            return ArchiveError::format(
+                Some(ArchiveFormat::SevenZip),
+                format!(
+                    "7z volume set {}: {header}, so which of the {} named volumes the archive \
+                     spans cannot be told from its bytes. Refused rather than joining every \
+                     named volume, which would take in a stray volume left by another run.",
+                    self.base,
+                    self.run.len()
+                ),
+            );
+        }
+        let volume = match &self.beyond {
+            RunEnd::Absent(path) if self.named_past_gap => Some(path.clone()),
+            _ => None,
+        };
+        ArchiveError::missing_volume(
+            archive,
+            volume,
+            format!(
+                "7z volume set {} is incomplete by name ({:?}), and {header}, so whether the \
+                 archive needs the volumes past the gap cannot be told from its bytes. Supply \
+                 every volume and retry.",
+                self.base, self.defects,
+            ),
+        )
+    }
 }
 
 #[cfg(test)]

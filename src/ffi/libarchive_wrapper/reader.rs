@@ -1557,6 +1557,14 @@ impl LibarchiveArchive {
             .map(std::sync::Arc::clone)
     }
 
+    /// The volume files the memoised listing read (ticgit f8a4c499): `None`
+    /// until a listing has succeeded, then an empty list — libarchive reads
+    /// one file, and the facade turns empty into the path the caller opened.
+    #[cfg_attr(not(feature = "v2-api"), allow(dead_code))]
+    pub(crate) fn consumed_volumes(&self) -> Option<Vec<std::path::PathBuf>> {
+        self.cached_listing.get().map(|_| Vec::new())
+    }
+
     fn list_files_metadata_only_uncached(
         &self,
         budget: Option<usize>,

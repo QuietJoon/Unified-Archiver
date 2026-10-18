@@ -100,7 +100,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earlier — so the two messages could only ever disagree in wording. Callers matching the variant or
   the `operation: "modify"` label are unaffected; only a match on the reason text breaks.
 
+- **A missing volume is `ArchiveError::MissingVolume` in both formats** (ticgit `f8a4c499`). It
+  used to be three shapes: `Corruption` when UnRAR asked for a RAR volume it could not open,
+  `OperationBlocked` for a 7z set with a hole in its names, and `Format` "Invalid 7z" for a 7z set
+  truncated at its tail (complete by name, so it was joined and failed in the parser). A caller
+  could tell none of them from damage, or from a resource refusal, without matching message text.
+  All three are now the new `MissingVolume { archive, volume, reason }` variant (see **Added**), and
+  so are the cases that had no shape of their own: a 7z start header that runs past the volumes
+  present, a 7z volume number claimed by two files (was `OperationBlocked`), and a RAR walk that
+  UnRAR ends without asking because a directory stands at the next volume's name (was `Io`
+  "ERAR_EOPEN"). A caller matching `Corruption`, `OperationBlocked`, `Format` or `Io` for a missing
+  volume has to match `MissingVolume` instead; the text still contains ``missing volume `<path>` ``
+  whenever a path is known.
+
+- **A numbered 7z set whose start header declares no usable end is refused, not joined by name**
+  (ticgit `f8a4c499`). A zeroed start header (an archive whose writer never finished) or one
+  failing its CRC gives the chain nothing to cut at; the set used to be joined whole when its names
+  were complete, and for a zeroed header sevenz-rust2 then searches the tail of the joined bytes for
+  an end header — so a stray volume past the real end could supply one, and would have been
+  reported as consumed. Such a set is now refused: `Format`, naming the start header, when the names
+  are complete; `MissingVolume` when they show a gap (an incomplete set was refused before too, as
+  `OperationBlocked`). A lone `.001` is not a set and keeps the parser's own handling.
+
 ### Added
+
+- **`ReadArchive::consumed_volumes() -> Vec<PathBuf>`** — the volume files an archive actually
+  read, open member first (ticgit `f8a4c499`, requested by AdvancedDeduplicator as U1). The name
+  report cannot answer this: today's `backup.part1..3.rar` beside a `backup.part4.rar` left by an
+  older, longer run is a four-volume `Complete` set by name, while UnRAR stops at the volume whose
+  end header carries no next-volume flag — so a caller moving or deleting "the set" would destroy a
+  file nobody read. For RAR the list is the open member plus every volume UnRAR reported opening
+  (`UCM_CHANGEVOLUME[W]` with `RAR_VOL_NOTIFY`, which the handle callback already received and only
+  answered), each spelled as its directory lists it; for a 7z `.001` set it is the chain cut at the
+  start header's declared end (below); for anything else it is the opened file. Complete once
+  `list_files()` (or `validate()`) has returned `Ok`, and never empty from then on; **empty** before
+  that and after a failed listing, so "not known yet" cannot pass for "just the open member".
+  `VolumeSetReport` is unchanged — it stays the name report. v2 only: the deprecated `Archive`
+  facade gets no counterpart.
+
+- **`ArchiveError::MissingVolume { archive: PathBuf, volume: Option<PathBuf>, reason: String }`**
+  and its constructor `ArchiveError::missing_volume` (ticgit `f8a4c499`) — one typed signal for "the
+  volume chain the archive itself demands cannot be completed", raised by the RAR and 7z backends
+  alike. `volume` names the needed volume when one path does: the name UnRAR asked for (restored
+  byte for byte when UnRAR had to park undecodable bytes of it), or the path the next 7z volume
+  would have. It is `None` when UnRAR's request carried no readable name, when UnRAR failed without
+  asking, and when two files claim the next 7z volume number. A part of a bound 7z chain that
+  disappears *after* the listing stays `OperationBlocked`: that is the set changing under an open
+  handle, like a replaced part. `ArchiveError` is `#[non_exhaustive]`, so the variant itself breaks
+  no exhaustive match; what changed for callers is which variant a missing volume arrives as (see
+  **Breaking**).
 
 - **`Archive::volume_set_report()` and `ReadArchive::volume_set_report()`** — the typed volume-set
   report, including what is *wrong* with the set (OI-0080-004). `detect_multipart` and
@@ -115,6 +163,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a caller who does not care about defects should not have to.
 
 ### Fixed
+
+- **A split 7z set reads only the volumes its start header says the archive spans** (ticgit
+  `f8a4c499`). The chain used to join every numbered sibling, so a `.005` left by an older run was
+  opened and appended — harmless to the bytes read, since the end header is reached from the start
+  header, but a stray that could not be opened failed the whole listing, and a caller had no way to
+  tell the stray from a real volume. The chain is now the shortest prefix of the numbered volumes
+  whose cumulative length reaches `32 + next_header_offset + next_header_size`, opened one volume at
+  a time, and nothing past it is opened. Two consequences a caller can see:
+  - a complete `x.7z.001` beside a stray `x.7z.003` now **lists**, where the name report's
+    "missing `.002`" used to refuse it;
+  - a set whose volumes run out before the declared end is refused as `MissingVolume` naming the
+    volume to supply, including a set truncated at its tail, which its names alone report as
+    complete and which used to fail as `Format` "Invalid 7z" (see **Breaking**).
+
+  Once a handle has bound its chain (R0002-0007) it reopens exactly that chain and compares every
+  part's identity, instead of re-deriving the set from the directory. A file that appears after the
+  listing outside the chain — a stray past the declared end, or a second spelling of a volume number —
+  therefore no longer refuses the next operation (`adding_a_volume_after_listing_is_refused` asserted
+  the old refusal and is replaced), while a replaced, renamed or removed part still refuses and is
+  named as such. A fresh handle refuses a chain in which a volume number it needs is claimed by two
+  files. A numbered set whose start header declares no usable end is refused rather than joined
+  (see **Breaking**), and a lone `.001` with no other numbered sibling is still read as an ordinary
+  single-file archive.
+
+- **A missing RAR volume's error names the volume** (ticgit `f8a4c499`). The error raised when
+  UnRAR asks for a volume it cannot open (`RAR_VOL_ASK`) used to point only at `parse_volume_set` +
+  `VolumeSetReport::defects()`; it is now `MissingVolume` with the name UnRAR derived and would have
+  opened in `volume`, from the listing walk at either of the SDK's volume-change sites (skipping a
+  split entry, or an end-of-archive header with the next-volume flag), from an integrity test —
+  which used to consult the wrong handle's callback record and report a bare `ERAR_EOPEN` — and
+  from an extraction that installs an extract context. The pointer at `defects()` stays for any
+  other gap in the set.
+
+- **A multi-volume RAR SFX read from a staged copy no longer reports a temporary file as its
+  missing volume** (ticgit `f8a4c499`). An SFX whose outer name has no executable extension is
+  staged to a tempfile, and UnRAR derives the next volume's name from the file it reads — the
+  copy — so the volume it asked for was a name in the temporary directory. That is now
+  `Unsupported`, naming the file the caller opened: a set cannot be followed from a copy. Read in
+  place (an executable extension), the same SFX finds its volumes.
+
+- **`scripts/generate-rar-fixtures.sh` no longer deletes a volume set it skipped** (ticgit
+  `f8a4c499`). Its retire step removed every committed part not present in staging, which for a set
+  the run did not regenerate was every part. It now retires only within a set the run regenerated.
+  The staging directory also honours `TMPDIR` now (macOS `mktemp -d` ignores it without a
+  template), and the new boundary set's payloads get whole-second mtimes so the filesystem's
+  timestamp resolution cannot move the volume boundary.
 
 - **A password-bearing extraction of an in-place SFX handle no longer stages the payload**
   (ticgit `32ae28`, DEF-001). `Archive::open_at_offset` opens ZIP, RAR and 7z SFX payloads in place

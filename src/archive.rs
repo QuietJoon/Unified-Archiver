@@ -2173,6 +2173,47 @@ impl ArchiveState {
         }
     }
 
+    /// A volume a staged handle's backend asked for, restated as what it is:
+    /// a limit of staging, not a missing file (ticgit f8a4c499).
+    ///
+    /// A staged SFX's backend reads a tempfile copy of the payload, and UnRAR
+    /// derives the next volume's name from the name of the file it reads — so
+    /// the volume it asks for is a name beside the copy, in a temporary
+    /// directory, where it can never be. Passing that on as
+    /// [`ArchiveError::MissingVolume`] would name a file the caller never saw
+    /// and call a set damaged that may well be whole, so it becomes
+    /// `Unsupported` naming the file the caller opened. Read in place, the
+    /// same SFX finds its volumes beside itself: `open_at_offset` reads a RAR
+    /// payload where it lies when the outer file has an executable
+    /// extension.
+    ///
+    /// Every other error, and every error of a handle that is not staged,
+    /// passes through unchanged.
+    pub(crate) fn restate_staged_volume_error(
+        &self,
+        op: &'static str,
+        error: ArchiveError,
+    ) -> ArchiveError {
+        match (&self._backing_tempfile, error) {
+            (Some(PayloadSource::Staged(_)), ArchiveError::MissingVolume { .. }) => {
+                ArchiveError::unsupported(
+                    op,
+                    self.format,
+                    Some(format!(
+                        "{} was read from a staged copy of its payload, and a multi-volume set \
+                         cannot be followed from a copy: the next volume is looked for beside \
+                         the file being read, which is the copy in a temporary directory. Open \
+                         the SFX in place — an executable extension such as `.exe` lets \
+                         open_at_offset read it where it lies — so its volumes are found beside \
+                         it",
+                        self.path.display()
+                    )),
+                )
+            }
+            (_, error) => error,
+        }
+    }
+
     /// The archive file the active read backend is bound to
     /// (OI-0001-002), or `None` when nothing is bound: a write-mode
     /// handle, a backend whose open-time `stat` failed, or a read

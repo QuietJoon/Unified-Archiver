@@ -188,8 +188,10 @@ fn split_set_validates_as_one_archive() {
 /// volume cannot be noticed while reading — the later parts simply land at the
 /// wrong offsets and the archive decodes as garbage. Left alone, that surfaces
 /// as "Invalid 7z" and sends the caller looking for a damaged file instead of a
-/// missing one. So completeness is judged from the *names* before any bytes are
-/// read, and the refusal has to say which volume is absent.
+/// missing one. So completeness is judged before the archive is parsed — from
+/// the names, and since ticgit f8a4c499 from the end the start header declares
+/// (`tests/consumed_volumes_test.rs` pins that half) — and the refusal has to
+/// say which volume is absent.
 #[test]
 fn an_incomplete_set_is_refused_by_name_not_as_corruption() {
     // Stage volumes 1, 2 and 4 — a hole at 3, which is the case that would

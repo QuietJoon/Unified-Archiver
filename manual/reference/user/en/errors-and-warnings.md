@@ -66,6 +66,7 @@ The variants, in declaration order:
 | `OperationBlocked` | `operation: String`, `reason: String` |
 | `InvalidPath` | `path: String`, `reason: String` |
 | `Cancelled` | `operation: &'static str` |
+| `MissingVolume` | `archive: PathBuf`, `volume: Option<PathBuf>`, `reason: String` |
 
 Where a `Display` text below interpolates a format, it does so with `{:?}` — the `Debug`
 name of the `ArchiveFormat` variant (`Zip`, `Rar5`, `SevenZip`, `TarGzip`, `TarXz`, …), not
@@ -412,6 +413,41 @@ The label names the cancellation surface that fired, not the public method the c
 invoked. See
 [How to report progress and cancel an operation](../../../how-to/user/en/report-progress-and-cancel.md).
 
+### `MissingVolume`
+
+```text
+Volume set of '{archive}' cannot be completed: missing volume `{volume}`. {reason}
+```
+
+when `volume` is `Some`, and
+
+```text
+Volume set of '{archive}' cannot be completed: {reason}
+```
+
+when it is `None`.
+
+Raised when a multi-volume archive needs a volume it cannot have, by the two backends that
+read volume sets. The RAR backend (`src/ffi/wrapper.rs`) raises it when UnRAR asks for the
+next volume and it cannot be opened — during a listing walk, an integrity test, or an
+extraction that installs an extract context (`extract_all`, capped memory and stream
+extraction; the single-entry routes that install none report a volume removed after the
+listing as `Io`) — and when a listing walk finds UnRAR unable to open the next volume without
+asking, which happens when a directory stands at its name. The 7z backend (`src/ffi/sevenz_wrapper.rs`) raises it when a
+numbered `.001` set runs out before the end its start header declares, when the start
+header itself continues past the volumes present, and when the next volume number is claimed
+by more than one file; and, for a start header that declares no usable end, when the name
+report finds a gap.
+
+`archive` is the file the handle was opened on. `volume` is the volume that was needed when
+one path names it — the name UnRAR asked for, or the path the next 7z volume would have — and
+`None` when UnRAR's request carried no readable name, when UnRAR failed without asking, and
+when two files claim the next 7z volume number (`reason` names them). See
+`v2::ReadArchive::consumed_volumes` for how this relates to the volumes a listing reports.
+
+A part of a bound 7z chain that disappears after the listing is not this variant: that is the
+set changing under an open handle, refused as `OperationBlocked` like a replaced part.
+
 ## Convenience constructors
 
 All are associated functions on `ArchiveError`. Every string parameter takes
@@ -432,6 +468,7 @@ All are associated functions on `ArchiveError`. Every string parameter takes
 | `read_only_backend` | `(operation: impl Into<String>)` | `ReadOnlyBackend` |
 | `not_implemented` | `(operation: impl Into<String>, reason: impl Into<String>)` | `NotImplemented` |
 | `operation_blocked` | `(operation: impl Into<String>, reason: impl Into<String>)` | `OperationBlocked` |
+| `missing_volume` | `(archive: impl Into<PathBuf>, volume: Option<PathBuf>, reason: impl Into<String>)` | `MissingVolume` |
 
 There is no constructor for `Cancelled`; it is built as a struct literal.
 
