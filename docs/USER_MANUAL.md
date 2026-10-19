@@ -3,7 +3,7 @@ type: User Manual
 title: "unified-archive User Manual"
 description: "This manual is the practical guide for using unified-archive v0.4.0."
 tags: [reference]
-timestamp: 2026-05-03T00:00:00Z
+timestamp: 2026-10-19T00:00:00Z
 status: active
 ---
 
@@ -24,7 +24,21 @@ For exact type and method signatures, use the [API Reference](./API_REFERENCE.md
 
 `unified-archive` is a Rust library that gives you one API across multiple archive formats.
 
-The main entry point is [`Archive`](./API_REFERENCE.md#archive). You open an archive once, then use the same methods to:
+Use the [typed handles](./API_REFERENCE.md#typed-handle-api-v2-api-on-by-default)
+in `unified_archive::v2`, enabled by the default `v2-api` feature:
+
+| Handle | Workflows |
+|---|---|
+| `ReadArchive` | Open, inspect, extract, validate and read encrypted or self-extracting archives |
+| `WriteArchive` | Create an archive, add entries and finish it |
+| `ModifyArchive` | Queue changes to an existing ZIP or 7z archive and commit them |
+
+Most legacy `Archive` methods are deprecated. Five remain available only on
+that facade: `open_sfx_with_limits`, `open_at_offset_with_limits`,
+`open_with_sfx_progress_and_limits`, `payload_access` and
+`commit_changes_with_warnings`. Use it when one of those methods is needed.
+
+The library supports these tasks:
 
 - inspect metadata and entry lists
 - extract files or full archives
@@ -71,15 +85,21 @@ sudo dnf install libarchive-devel pkgconf-pkg-config gcc-c++
 Additional notes:
 
 - `libarchive` is required for the **default** feature set on macOS and Linux. It sits behind the `libarchive` Cargo feature: a build that omits it (for example `default-features = false, features = ["read", "zip-read"]`) needs no system libarchive and no `pkg-config` probe. Note that `modify` implies `libarchive` (AD-0071), so any build that modifies archives needs it.
-- `pkg-config` is needed so `build.rs` can locate and link `libarchive`. A C++ compiler is needed
-  because the bundled UnRAR SDK (default `rar-support` feature) is built as part of the crate: `build.rs` compiles its sources through the `cc` crate, so no `make` is involved.
-- Windows support exists in the codebase, but `v0.4.0` is not release-verified on Windows yet.
+- On macOS, `build.rs` first looks for `lib/libarchive.dylib` under
+  `/opt/homebrew/opt/libarchive`, then `/usr/local/opt/libarchive`.
+  A matching Homebrew keg takes precedence over `PKG_CONFIG_PATH`.
+  It uses `pkg-config` only when neither candidate contains the library;
+  other Unix builds use `pkg-config` for discovery.
+- A C++ compiler is needed for the bundled UnRAR SDK (`rar-support`, enabled
+  by default). `build.rs` compiles it through the `cc` crate.
+- The examples below use `v2-api`; include that feature when opting out of defaults.
+- Linux and Windows have no recorded platform verification run; their setup instructions do not establish tested support. See [verification records](./verification/README.md).
 
 ## 3. Supported Workflows
 
 ### Read / inspect / extract
 
-Supported through the main `Archive` facade:
+Supported through `ReadArchive`:
 
 - RAR / RAR5
 - ZIP
@@ -92,7 +112,7 @@ Supported through the main `Archive` facade:
 - standalone GZIP / BZIP2 / XZ / ZST / LZ4 / LZMA
 - ISO
 
-### Create archives with `Archive::create`
+### Create archives with `WriteArchive::create`
 
 Supported:
 
@@ -106,10 +126,10 @@ Supported:
   **write** filter; stock Homebrew and vcpkg builds normally carry all three. A missing filter fails
   at writer construction rather than silently degrading to an uncompressed TAR.
 
-Not supported through `Archive::create` (read/extract only):
+Not supported through `WriteArchive::create` (read/extract only):
 
 - standalone `.gz` / `.bz2` / `.xz` / `.zst` / `.lz4` / `.lzma`
-- ISO (libarchive ISO support is read-only)
+- ISO (the crate does not offer ISO creation; its exclusion has no recorded rationale — see [the capability matrix](./CAPABILITY_MATRIX.md#reasons-not-established))
 - RAR / RAR5 (creation is out of scope; see `external::RarCreator`)
 
 ### Modify existing archives
@@ -128,7 +148,7 @@ Not supported:
 
 ### Read encrypted archives
 
-Supported through `Archive::open_encrypted`:
+Supported through `ReadArchive::open_encrypted`:
 
 - RAR / RAR5
 - ZIP
@@ -136,9 +156,9 @@ Supported through `Archive::open_encrypted`:
 
 ### Create encrypted archives
 
-Not supported by `Archive::create` in `v0.4.0`.
+Not supported by `WriteArchive::create` in `v0.4.0`.
 
-If you pass `CompressionOptions.password` to `Archive::create`, the call is rejected with `ArchiveError::OperationBlocked`.
+A creation password set through the deprecated `CompressionOptions::password(...)` setter is rejected with `ArchiveError::OperationBlocked`.
 
 ### Optional RAR creation
 
@@ -148,7 +168,7 @@ There is an **optional** Windows-only integration behind the `external-rar-creat
 - type: `external::RarCreator`
 - requirement: licensed WinRAR / `rar.exe`
 
-This is **not** part of the main `Archive::create` flow and should be treated as a separate, platform-specific escape hatch.
+This is **not** part of the main `WriteArchive::create` flow and should be treated as a separate, platform-specific escape hatch.
 
 #### Locating `rar.exe`
 
@@ -175,10 +195,11 @@ provided for convenience; it is not a confidential channel.
 ## 4. First Useful Program
 
 ```rust
-use unified_archive::{Archive, ArchiveError};
+use unified_archive::v2::ReadArchive;
+use unified_archive::ArchiveError;
 
 fn main() -> Result<(), ArchiveError> {
-    let archive = Archive::open("example.zip")?;
+    let archive = ReadArchive::open("example.zip")?;
 
     println!("Format: {:?}", archive.format());
     println!("Entries:");
@@ -201,9 +222,9 @@ fn main() -> Result<(), ArchiveError> {
 ### 5.1 Inspect an archive
 
 ```rust
-use unified_archive::Archive;
+use unified_archive::v2::ReadArchive;
 
-let archive = Archive::open("backup.7z")?;
+let archive = ReadArchive::open("backup.7z")?;
 let entries = archive.list_files()?;
 
 for entry in entries {
@@ -226,9 +247,10 @@ Useful inspection methods:
 ### 5.2 Extract everything
 
 ```rust
-use unified_archive::{Archive, ExtractionOptions};
+use unified_archive::v2::ReadArchive;
+use unified_archive::ExtractionOptions;
 
-let archive = Archive::open("backup.tar.gz")?;
+let archive = ReadArchive::open("backup.tar.gz")?;
 
 let options = ExtractionOptions::new("./output")
     .with_preserve_permissions(true)
@@ -237,7 +259,7 @@ let options = ExtractionOptions::new("./output")
 // extract_all returns ResultWithWarnings<()> — the call succeeded even if
 // warnings (e.g., skipped symlinks or hard-links) are present.
 let result = archive.extract_all(options)?;
-for warning in &result.warnings {
+for warning in result.warnings() {
     eprintln!("warning: {warning}");
 }
 ```
@@ -245,9 +267,10 @@ for warning in &result.warnings {
 ### 5.3 Extract one file
 
 ```rust
-use unified_archive::{Archive, ExtractionOptions};
+use unified_archive::v2::ReadArchive;
+use unified_archive::ExtractionOptions;
 
-let archive = Archive::open("assets.zip")?;
+let archive = ReadArchive::open("assets.zip")?;
 
 archive.extract_file(
     "images/logo.png",
@@ -258,9 +281,9 @@ archive.extract_file(
 ### 5.4 Extract to memory
 
 ```rust
-use unified_archive::Archive;
+use unified_archive::v2::ReadArchive;
 
-let archive = Archive::open("config.rar")?;
+let archive = ReadArchive::open("config.rar")?;
 let bytes = archive.extract_to_memory("config.json")?;
 let text = String::from_utf8(bytes)?;
 ```
@@ -270,10 +293,11 @@ This is convenient for configs, manifests, and other small files.
 ### 5.5 Stream a large file
 
 ```rust
+use unified_archive::v2::ReadArchive;
 use std::io::Read;
-use unified_archive::{Archive, StreamBound};
+use unified_archive::StreamBound;
 
-let archive = Archive::open("media.tar")?;
+let archive = ReadArchive::open("media.tar")?;
 let mut stream = archive.extract_to_stream("large-video.bin", StreamBound::DeclaredSize)?;
 
 let mut buffer = [0u8; 8192];
@@ -290,14 +314,25 @@ Important caveat:
 
 - bounded-memory streaming currently applies to **libarchive-backed** formats only, which means the TAR family, ISO, and the standalone compressed formats (`.gz`, `.bz2`, `.xz`, `.zst`, `.lz4`, `.lzma`)
 - ZIP, 7z, and RAR still expose the same `Read` interface, but they buffer the full entry before handing it to `StreamingExtractor`
-- propagate read errors instead of treating them as end-of-stream: under a hard cap (`StreamBound::DeclaredSize` or `StreamBound::Cap(n)`) an archive that emits more bytes than its header declared surfaces an `io::ErrorKind::InvalidData` read error rather than a silent EOF, and under `StreamBound::DeclaredSize` one that ends *early* surfaces an `io::ErrorKind::UnexpectedEof` error rather than a short read; a `while let Ok(n) = stream.read(..)` loop would swallow either and hand you truncated data
+- `StreamBound::DeclaredSize` checks decoded length against a known listing
+  size. If no size is declared, it applies only the effective extraction
+  ceiling; a short EOF cannot be judged against an absent declaration.
+- `StreamBound::Cap(n)` applies a byte ceiling at `n`; it does not promise
+  agreement with the header's size. Under `Cap` or `Unbounded`, a
+  truncated libarchive entry can end at a clean short EOF.
+- Handle failures from both `extract_to_stream(...)?` and `read(...)?`.
+  With `DeclaredSize`, ZIP/7z/RAR can report length mismatches from the
+  extract call as `ArchiveError::Corruption`. The incremental libarchive
+  reader reports under-production as `UnexpectedEof` and over-production
+  as `InvalidData` during reads. Avoid loops that discard read errors. A
+  caller that stops reading early has not checked the whole payload.
 
 ### 5.6 Open an encrypted archive
 
 ```rust
-use unified_archive::Archive;
+use unified_archive::v2::ReadArchive;
 
-let archive = Archive::open_encrypted("secret.zip", "password123")?;
+let archive = ReadArchive::open_encrypted("secret.zip", "password123")?;
 let entries = archive.list_files()?;
 println!("{} entries", entries.len());
 ```
@@ -306,15 +341,16 @@ Notes:
 
 - `is_encrypted()` lets you detect password-protected archives
 - RAR archives created with encrypted headers (`-hp`) cannot be listed without the password
-- this library reads encrypted archives but does not create them through `Archive::create`
+- this library reads encrypted archives but does not create them through `WriteArchive::create`
 
 ### 5.7 Create a new archive
 
 ```rust
-use unified_archive::{Archive, CompressionOptions, WritableFormat};
+use unified_archive::v2::WriteArchive;
+use unified_archive::{CompressionOptions, WritableFormat};
 
 let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-let mut archive = Archive::create("release.zip", options)?;
+let mut archive = WriteArchive::create("release.zip", options)?;
 
 archive.add_file_from_data("README.txt", b"hello")?;
 archive.add_file_from_path("Cargo.toml")?;
@@ -330,9 +366,9 @@ Good to know:
 ### 5.8 Modify an existing ZIP or 7z archive
 
 ```rust
-use unified_archive::Archive;
+use unified_archive::v2::ModifyArchive;
 
-let mut archive = Archive::modify("release.zip")?;
+let mut archive = ModifyArchive::open("release.zip")?;
 archive.add_entry("notes.txt", b"new file")?;
 archive.remove_entry("old.txt")?;
 archive.commit_changes()?;
@@ -341,10 +377,11 @@ archive.commit_changes()?;
 If you need backup or metadata-preservation behavior:
 
 ```rust
-use unified_archive::{Archive, ModificationOptions};
+use unified_archive::v2::ModifyArchive;
+use unified_archive::ModificationOptions;
 
 let opts = ModificationOptions::default().with_backup("bak");
-let mut archive = Archive::modify_with_options("release.zip", opts)?;
+let mut archive = ModifyArchive::open_with_options("release.zip", opts)?;
 archive.replace_entry("notes.txt", b"updated")?;
 archive.commit_changes()?;
 ```
@@ -352,7 +389,7 @@ archive.commit_changes()?;
 Important caveat:
 
 - modification is **rewrite-based**, not in-place
-- With metadata preservation enabled (the default), `modify_with_options()`
+- With metadata preservation enabled (the default), `ModifyArchive::open_with_options()`
   preserves modified, accessed, and created timestamps plus Unix permissions on
   retained regular files where the source listing and writer support them.
   Retained directories keep modification time and Unix permissions; directory
@@ -361,7 +398,7 @@ Important caveat:
   are preserved when metadata preservation is enabled. See the
   [preservation inventory](../Limitations.md#2-modification-is-rewrite-based-and-limited-to-zip--7z)
   for timestamp and platform limits
-- modification of an encrypted archive is refused: `Archive::modify` probes the
+- modification of an encrypted archive is refused: `ModifyArchive::open` probes the
   source and returns `OperationBlocked` labelled `modify` with the reason
   "Encrypted archives cannot be modified (password-aware modification not yet
   supported)"
@@ -373,16 +410,16 @@ Important caveat:
 ### 5.9 Detect and open a self-extracting archive
 
 ```rust
-use unified_archive::Archive;
+use unified_archive::v2::ReadArchive;
 
-let detection = Archive::detect_sfx("installer.exe")?;
+let detection = ReadArchive::detect_sfx("installer.exe")?;
 if let Some((format, offset, stub)) = detection.payload_coordinates() {
     println!("Stub type: {:?}", stub);
     println!("Payload format: {:?}", format);
     println!("Offset: {}", offset);
 }
 
-let embedded = Archive::open_sfx("installer.exe")?;
+let embedded = ReadArchive::open_sfx("installer.exe")?;
 println!("Embedded entries: {}", embedded.entry_count()?);
 ```
 
@@ -407,11 +444,13 @@ Two behaviours to know:
 
 - **The entry's `crc32` is `None`.** Each volume carries a checksum over its own fragment, not over
   the file, so there is no per-file checksum to report. `validate_integrity()` still walks content.
-- **A set with a missing volume fails at *listing*,** not part-way through a write, with
-  `ArchiveError::MissingVolume` naming the volume UnRAR asked for, and `parse_volume_set` as the
-  way to find any other gap. You will not get a truncated output file.
-  `v2::ReadArchive::consumed_volumes()` then reports which volume files the archive read — a
-  leftover volume from an older, longer run is not among them.
+- **A missing volume can fail during listing or a later payload operation.**
+  `ArchiveError::MissingVolume` names the requested volume when one path is
+  available; its `volume` can be `None`. Use `parse_volume_set` for
+  name-level gap detection. After successful listing,
+  `ReadArchive::consumed_volumes()` reports the volumes that listing read;
+  a leftover volume from an older, longer run is excluded. A successful
+  listing does not guarantee that a later payload read can obtain every volume.
 
 ZIP split volumes (`.z01`, `.z02`, …) are name-level detection only — `detect_multipart` enumerates
 sibling file names and never opens a volume, and no read route spans segments. A split ZIP is not a
@@ -439,15 +478,19 @@ Use `.tar.gz`, `.tar.bz2`, and `.tar.xz` if you need compressed archive creation
 
 ### Encrypted creation
 
-`Archive::create` does not produce encrypted archives in `v0.4.0`.
+`WriteArchive::create` does not produce encrypted archives in `v0.4.0`.
 
 That applies even to ZIP.
 
 ### Platform coverage
 
-- macOS: tested
-- Linux: tested
-- Windows: present in codebase, not release-verified
+- macOS: verification runs are recorded for the fingerprints named in
+  [`docs/verification/`](./verification/README.md).
+- Linux: unverified; no recorded run.
+- Windows: unverified; no recorded run.
+
+A recorded pass applies to its commit, dirty-tree state, toolchain and host;
+it does not certify every later revision.
 
 ### Temporary files
 
@@ -497,7 +540,7 @@ Check:
 
 ### Password errors
 
-Use `Archive::open_encrypted(...)` for encrypted archives instead of `Archive::open(...)`.
+Use `ReadArchive::open_encrypted(...)` for encrypted archives.
 
 ### Streaming uses more memory than expected
 
@@ -505,7 +548,7 @@ That usually means you are on a buffered backend such as ZIP, 7z, or RAR. For tr
 
 ### Creation with `password` fails
 
-That is expected in `v0.4.0`. The main facade does not create encrypted archives.
+That is expected in `v0.4.0`. The public creation API does not create encrypted archives.
 
 ## 10. Where To Go Next
 

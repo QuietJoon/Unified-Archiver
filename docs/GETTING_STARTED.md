@@ -3,7 +3,7 @@ type: Getting Started
 title: "Getting Started with unified-archive"
 description: "This guide will walk you through installing and using unified-archive for the first time."
 tags: [reference, ADR-0062]
-timestamp: 2026-06-10T00:00:00Z
+timestamp: 2026-10-19T00:00:00Z
 status: active
 ---
 
@@ -42,22 +42,27 @@ sudo apt-get install libarchive-dev pkg-config g++
 sudo dnf install libarchive-devel pkgconf-pkg-config gcc-c++
 ```
 
-> libarchive is discovered at build time via `pkg-config`. The library is **not** bundled with
-> unified-archive on macOS or Linux -- you must install it through your system package manager.
+> Install libarchive separately on macOS/Linux. On macOS, `build.rs`
+> checks for `lib/libarchive.dylib` first under `/opt/homebrew/opt/libarchive`,
+> then under `/usr/local/opt/libarchive`. A matching Homebrew library takes
+> precedence over `PKG_CONFIG_PATH`; `pkg-config` is the fallback. Other
+> Unix builds use `pkg-config` for discovery.
 >
-> **Additional build prerequisites:** `pkg-config` and a C++ compiler (e.g. `g++` or
-> `clang++`) are required: `build.rs` compiles the bundled UnRAR SDK sources through the
-> `cc` crate.
+> A C++ compiler (for example `g++` or `clang++`) builds the bundled
+> UnRAR SDK through the `cc` crate when `rar-support` is enabled.
 
 These prerequisites apply to the **default** feature set. `libarchive` and `pkg-config` are
 needed only with the `libarchive` feature; the C++ compiler only with `rar-support`. A ZIP-only
 build — `default-features = false, features = ["read", "zip-read"]`, adding `create` **and**
 `zip-write` to create ZIPs (`zip-write` selects the writer backend; `create` compiles the
-`Archive::create` API in front of it) — needs neither, and is the crate's minimal supported configuration (AD-0058 `read-minimal`).
+public creation methods) — needs neither, and is the crate's minimal supported configuration (AD-0058 `read-minimal`).
+Add `v2-api` to a custom feature selection to use the typed handles in this guide.
 An empty feature set is *not* a valid build: `src/lib.rs` refuses it with a `compile_error!`.
 
-**Windows:**
-macOS and Linux are tested; Windows support is present but not release-verified.
+**Platform verification:** macOS has recorded runs for specific revisions.
+Linux and Windows are unverified: neither has a recorded run. Installation
+instructions do not establish test coverage; see
+[verification records](./verification/README.md).
 
 ### Add to Your Project
 
@@ -102,7 +107,8 @@ If you see the success message, you're ready to go!
 > ```rust
 > // Excerpt — wrap in fn main() -> Result<(), Box<dyn std::error::Error>> { … }
 > // to compile as a standalone program.
-> let _archive = Archive::open("some_test.zip").expect("backend integration works");
+> use unified_archive::v2::ReadArchive;
+> let _archive = ReadArchive::open("some_test.zip").expect("backend integration works");
 > ```
 
 ---
@@ -135,7 +141,8 @@ unified-archive = "0.4.0"
 Edit `src/main.rs`:
 
 ```rust
-use unified_archive::{Archive, ArchiveError};
+use unified_archive::v2::ReadArchive;
+use unified_archive::ArchiveError;
 use std::env;
 
 fn main() -> Result<(), ArchiveError> {
@@ -150,7 +157,7 @@ fn main() -> Result<(), ArchiveError> {
 
     // Open the archive (format is auto-detected)
     println!("Opening: {}", archive_path);
-    let archive = Archive::open(archive_path)?;
+    let archive = ReadArchive::open(archive_path)?;
 
     // Show archive format
     println!("Format: {:?}\n", archive.format());
@@ -214,17 +221,19 @@ Total files: 1
 
 ## Common Use Cases
 
-Every extraction below starts from `ExtractionOptions::new(destination)` and
+The examples use `v2::ReadArchive`, enabled by the default `v2-api` feature.
+Extraction options start from `ExtractionOptions::new(destination)` and
 chains one setter per option. Struct-literal construction — including the
 `..Default::default()` form — is no longer available outside the library.
 
 ### Use Case 1: Extract All Files
 
 ```rust
-use unified_archive::{Archive, ExtractionOptions};
+use unified_archive::v2::ReadArchive;
+use unified_archive::ExtractionOptions;
 
 fn extract_archive(archive_path: &str, output_dir: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let archive = Archive::open(archive_path)?;
+    let archive = ReadArchive::open(archive_path)?;
 
     let options = ExtractionOptions::new(output_dir)
         .with_preserve_permissions(true)
@@ -232,7 +241,7 @@ fn extract_archive(archive_path: &str, output_dir: &str) -> Result<(), Box<dyn s
 
     println!("Extracting to {}...", output_dir);
     let result = archive.extract_all(options)?;
-    for warning in &result.warnings {
+    for warning in result.warnings() {
         eprintln!("warning: {warning}");
     }
     println!("Done!");
@@ -247,10 +256,11 @@ fn extract_archive(archive_path: &str, output_dir: &str) -> Result<(), Box<dyn s
 ### Use Case 2: Extract Specific Files
 
 ```rust
-use unified_archive::{Archive, ExtractionOptions};
+use unified_archive::v2::ReadArchive;
+use unified_archive::ExtractionOptions;
 
 fn extract_readme(archive_path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let archive = Archive::open(archive_path)?;
+    let archive = ReadArchive::open(archive_path)?;
 
     // Extract a single file
     let options = ExtractionOptions::new("./");
@@ -264,10 +274,11 @@ fn extract_readme(archive_path: &str) -> Result<(), Box<dyn std::error::Error>> 
 ### Use Case 3: Extract Files by Pattern
 
 ```rust
-use unified_archive::{Archive, ExtractionOptions};
+use unified_archive::v2::ReadArchive;
+use unified_archive::ExtractionOptions;
 
 fn extract_images(archive_path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let archive = Archive::open(archive_path)?;
+    let archive = ReadArchive::open(archive_path)?;
 
     let options = ExtractionOptions::new("./images");
 
@@ -289,10 +300,10 @@ fn extract_images(archive_path: &str) -> Result<(), Box<dyn std::error::Error>> 
 ### Use Case 4: Read File Without Extraction
 
 ```rust
-use unified_archive::Archive;
+use unified_archive::v2::ReadArchive;
 
 fn read_config(archive_path: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let archive = Archive::open(archive_path)?;
+    let archive = ReadArchive::open(archive_path)?;
 
     // Extract directly to memory
     let data = archive.extract_to_memory("config.json")?;
@@ -311,7 +322,7 @@ fn read_config(archive_path: &str) -> Result<String, Box<dyn std::error::Error>>
 ### Use Case 5: Process Large Files Efficiently
 
 ```rust
-use unified_archive::Archive;
+use unified_archive::v2::ReadArchive;
 use std::io::Read;
 use std::fs::File;
 use std::io::Write;
@@ -319,19 +330,19 @@ use std::io::Write;
 fn extract_large_file(archive_path: &str, file_path: &str, output: &str)
     -> Result<(), Box<dyn std::error::Error>>
 {
-    let archive = Archive::open(archive_path)?;
+    let archive = ReadArchive::open(archive_path)?;
 
     // Read incrementally through the streaming API.
     // Note: bounded-memory streaming applies to libarchive-backed formats only;
     // other backends (ZIP, SevenZ, UnRAR) buffer full entries first.
     //
-    // `StreamBound::DeclaredSize` is the safe default for untrusted input:
-    // it holds the reader to the entry's declared listing size, reporting
-    // over-production as `io::ErrorKind::InvalidData` (AD 0062 A.2 /
-    // DCR-006) and an early end-of-stream as `io::ErrorKind::UnexpectedEof`
-    // (R0001-0011). `StreamBound::Cap(n)` is a ceiling-only resource
-    // budget; `StreamBound::Unbounded` opts out of both and is for trusted
-    // input only. All three keep the same progress accessors.
+    // DeclaredSize checks a known listing size exactly. ZIP/7z/RAR can
+    // report a mismatch here as ArchiveError::Corruption; libarchive
+    // reports it while reading as UnexpectedEof (short) or InvalidData (long).
+    // Without a declared size, only the extraction ceiling applies.
+    // Cap(n) is a byte budget, not a declaration-integrity check.
+    // Unbounded adds no caller cap; ExtractionLimits still apply.
+    // Propagate errors from both this extract call and the read loop.
     use unified_archive::StreamBound;
     let mut stream = archive.extract_to_stream(file_path, StreamBound::DeclaredSize)?;
     let mut output_file = File::create(output)?;
@@ -361,24 +372,24 @@ fn extract_large_file(archive_path: &str, file_path: &str, output: &str)
 ### Use Case 6: Check Archive Integrity
 
 ```rust
-use unified_archive::Archive;
+use unified_archive::v2::ReadArchive;
 
 fn verify_archive(archive_path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let archive = Archive::open(archive_path)?;
+    let archive = ReadArchive::open(archive_path)?;
 
     // Note: Validation mode differs by backend and format. Not all backends
     // perform CRC32 verification; some use hash-based or decompression-based checks.
     println!("Validating archive integrity...");
     let report = archive.validate_integrity()?;
 
-    println!("Total entries: {}", report.total_entries);
-    println!("Validated: {}", report.validated);
+    println!("Total entries: {}", report.total_entries());
+    println!("Validated: {}", report.validated());
 
-    if report.failed.is_empty() {
+    if report.is_clean() {
         println!("✅ Archive is intact!");
     } else {
         println!("❌ Failed files:");
-        for file in &report.failed {
+        for file in report.failed() {
             println!("  - {}", file);
         }
     }
@@ -390,13 +401,14 @@ fn verify_archive(archive_path: &str) -> Result<(), Box<dyn std::error::Error>> 
 ### Use Case 7: Password-Protected Archives
 
 ```rust
-use unified_archive::{Archive, ArchiveError, ExtractionOptions};
+use unified_archive::v2::ReadArchive;
+use unified_archive::{ArchiveError, ExtractionOptions};
 
 fn extract_encrypted(archive_path: &str, password: &str)
     -> Result<(), Box<dyn std::error::Error>>
 {
     // Try opening with password
-    match Archive::open_encrypted(archive_path, password) {
+    match ReadArchive::open_encrypted(archive_path, password) {
         Ok(archive) => {
             println!("Archive opened successfully!");
 
@@ -407,7 +419,7 @@ fn extract_encrypted(archive_path: &str, password: &str)
             // Extract to an explicit destination
             let options = ExtractionOptions::new("./output");
             let result = archive.extract_all(options)?;
-            for warning in &result.warnings {
+            for warning in result.warnings() {
                 eprintln!("warning: {warning}");
             }
             println!("Extraction complete!");
@@ -426,7 +438,8 @@ fn extract_encrypted(archive_path: &str, password: &str)
 ### Use Case 8: Progress Tracking
 
 ```rust
-use unified_archive::{Archive, ExtractionOptions, ProgressCallback};
+use unified_archive::v2::ReadArchive;
+use unified_archive::{ExtractionOptions, ProgressCallback};
 use std::ops::ControlFlow;
 
 struct MyProgress {
@@ -435,8 +448,8 @@ struct MyProgress {
 
 impl ProgressCallback for MyProgress {
     fn on_progress(&mut self, processed: u64, total: Option<u64>) -> ControlFlow<()> {
-        if let Some(total) = total {
-            let percent = (processed * 100) / total;
+        if let Some(total) = total.filter(|&n| n != 0) {
+            let percent = ((u128::from(processed) * 100) / u128::from(total)).min(100) as u64;
 
             if percent != self.last_percent {
                 println!("Progress: {}% ({} / {} bytes)", percent, processed, total);
@@ -454,15 +467,15 @@ impl ProgressCallback for MyProgress {
 fn extract_with_progress(archive_path: &str)
     -> Result<(), Box<dyn std::error::Error>>
 {
-    let archive = Archive::open(archive_path)?;
+    let archive = ReadArchive::open(archive_path)?;
 
-    // `.progress` takes any `impl ProgressCallback` and boxes it for you,
+    // `.with_progress` takes any `impl ProgressCallback` and boxes it for you,
     // so `MyProgress` goes in without `Some` or `Box::new`.
     let options = ExtractionOptions::new("./output")
-        .progress(MyProgress { last_percent: 0 });
+        .with_progress(MyProgress { last_percent: 0 });
 
     let result = archive.extract_all(options)?;
-    for warning in &result.warnings {
+    for warning in result.warnings() {
         eprintln!("warning: {warning}");
     }
 
@@ -527,9 +540,10 @@ cargo run -- test.7z
 Learn how to handle different error types:
 
 ```rust
-use unified_archive::{Archive, ArchiveError};
+use unified_archive::v2::ReadArchive;
+use unified_archive::ArchiveError;
 
-match Archive::open("file.rar") {
+match ReadArchive::open("file.rar") {
     Ok(archive) => {
         // Use archive
         println!("Opened successfully!");
@@ -553,6 +567,8 @@ match Archive::open("file.rar") {
 
 1. **Use Streaming for Large Files**
    ```rust
+   use unified_archive::StreamBound;
+
    // Good for large files (bounded memory for libarchive-backed formats;
    // other backends such as ZIP, SevenZ, and UnRAR still
    // buffer full entries)
@@ -565,7 +581,7 @@ match Archive::open("file.rar") {
 2. **Use Selective Extraction**
    ```rust
    // Single-pass selective extraction (sequential).
-   archive.extract_filtered(|e| e.path.ends_with(".jpg"), options)?;
+   archive.extract_filtered(|e| e.path().ends_with(".jpg"), options)?;
    ```
 
 3. **Reuse File Listings**
