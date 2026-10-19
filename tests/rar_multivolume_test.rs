@@ -38,8 +38,9 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use unified_archive::ffi::wrapper::UnrarArchive;
 use unified_archive::format::multipart::parse_volume_set;
-use unified_archive::{Archive, ArchiveFormat, Support};
+use unified_archive::{Archive, ArchiveError, ArchiveFormat, Support};
 
 const PARTS: [&str; 3] = [
     "test_multivol.part1.rar",
@@ -78,6 +79,114 @@ fn subdir(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
     fs::create_dir_all(&path).expect("create destination");
     path
+}
+
+/// e487def0: the cached listing succeeds before volume 2 disappears. The
+/// same route first succeeds on the complete set, so refusal is not a setup
+/// failure or an unsupported extraction path.
+fn check_single_entry_missing_volume(
+    extract: impl Fn(&UnrarArchive, &Path) -> unified_archive::Result<()>,
+) {
+    let (dir, first) = stage_volumes(&PARTS);
+    let archive = UnrarArchive::open(&first).expect("open complete set");
+    let entries = archive.list_files().expect("cache the complete listing");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path(), "volume_payload.bin");
+    assert!(entries[0].size().unwrap() > 20_480);
+    extract(&archive, &subdir(&dir, "complete")).expect("complete-set control");
+
+    let missing = dir.join(PARTS[1]);
+    fs::remove_file(&missing).expect("remove volume 2 after listing");
+    let dest = subdir(&dir, "missing");
+    let err = extract(&archive, &dest).expect_err("entry spans the removed volume");
+    match err {
+        ArchiveError::MissingVolume {
+            archive, volume, ..
+        } => {
+            assert_eq!(archive, first);
+            assert_eq!(volume, Some(missing));
+        }
+        other => panic!("expected the named missing volume, got {other:?}"),
+    }
+    assert_eq!(fs::read_dir(&dest).unwrap().count(), 0, "no partial output");
+    common::cleanup(&dir);
+}
+
+#[test]
+#[serial_test::file_serial(rar)]
+fn single_file_missing_volume_after_listing() {
+    check_single_entry_missing_volume(|archive, dest| {
+        archive.extract_file("volume_payload.bin", dest).map(|_| ())
+    });
+}
+
+#[test]
+#[serial_test::file_serial(rar)]
+fn single_file_with_options_missing_volume_after_listing() {
+    check_single_entry_missing_volume(|archive, dest| {
+        archive
+            .extract_file_with_options("volume_payload.bin", dest, false, false, false)
+            .map(|_| ())
+    });
+}
+
+#[test]
+#[serial_test::file_serial(rar)]
+fn uncapped_memory_missing_volume_after_listing() {
+    check_single_entry_missing_volume(|archive, _| {
+        archive.extract_to_memory("volume_payload.bin").map(|_| ())
+    });
+}
+
+#[test]
+#[serial_test::file_serial(rar)]
+fn memory_without_limit_missing_volume_after_listing() {
+    check_single_entry_missing_volume(|archive, _| {
+        archive
+            .extract_to_memory_with_limit("volume_payload.bin", None)
+            .map(|_| ())
+    });
+}
+
+#[test]
+#[serial_test::file_serial(rar)]
+fn uncapped_stream_missing_volume_after_listing() {
+    check_single_entry_missing_volume(|archive, _| {
+        archive.extract_to_stream("volume_payload.bin").map(|_| ())
+    });
+}
+
+#[test]
+#[serial_test::file_serial(rar)]
+fn stream_without_limit_missing_volume_after_listing() {
+    check_single_entry_missing_volume(|archive, _| {
+        archive
+            .extract_to_stream_with_limit("volume_payload.bin", None)
+            .map(|_| ())
+    });
+}
+
+#[test]
+#[serial_test::file_serial(rar)]
+fn facade_single_file_missing_volume_after_listing() {
+    let (dir, first) = stage_volumes(&PARTS);
+    let archive = Archive::open(&first).expect("open complete set");
+    archive.list_files().expect("cache complete listing");
+    let missing = dir.join(PARTS[1]);
+    fs::remove_file(&missing).expect("remove volume 2 after listing");
+    let dest = subdir(&dir, "missing");
+    let err = archive
+        .extract_file(
+            "volume_payload.bin",
+            common::default_extraction_options(dest.clone()),
+        )
+        .expect_err("entry spans the removed volume");
+    assert!(
+        matches!(err, ArchiveError::MissingVolume { volume: Some(ref path), .. } if path == &missing),
+        "expected the named missing volume, got {err:?}"
+    );
+    assert_eq!(fs::read_dir(&dest).unwrap().count(), 0, "no partial output");
+    common::cleanup(&dir);
 }
 
 #[cfg(feature = "integrity")]

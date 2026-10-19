@@ -252,10 +252,9 @@ pub enum ArchiveError {
     /// a 7z set's start header first, so a volume missing when the handle is
     /// used is reported there, before anything is extracted. A RAR volume
     /// removed *after* the listing is reported this way by an integrity test
-    /// and by the extraction routes that install an extract context
-    /// (`extract_all`, capped memory and stream extraction); the single-entry
-    /// routes that install none still report that late case as an `Io` error
-    /// (`ERAR_EOPEN`). A part of a 7z chain that disappears after a listing
+    /// and by extraction, including single-file and uncapped memory/stream
+    /// routes: their decode callbacks record the requested volume's name.
+    /// A part of a 7z chain that disappears after a listing
     /// bound it is not this variant either: that is the set changing under an
     /// open handle, refused as `OperationBlocked` like a replaced part.
     MissingVolume {

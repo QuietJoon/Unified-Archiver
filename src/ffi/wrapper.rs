@@ -1322,10 +1322,10 @@ impl UnrarArchive {
     /// Shared single-file extraction core behind
     /// [`Self::extract_file_with_options`] and
     /// [`Self::extract_to_memory_with_limit`]. `op` labels errors for the
-    /// calling operation (R0081-0068); `ctx`, when `Some`, installs the UnRAR
-    /// data callback so a per-entry byte cap (and/or cancellation) can abort
-    /// the decode mid-stream instead of only after the whole entry has been
-    /// written to disk (R0081-0065).
+    /// calling operation (R0081-0068); `ctx`, when `Some`, carries a per-entry
+    /// byte cap (and/or cancellation) that can abort decoding mid-stream
+    /// (R0081-0065). The atomic extraction helper installs a callback context
+    /// even without a cap so missing-volume requests retain their typed error.
     ///
     /// R1: returns the written path **and** the header's declared unpacked
     /// size (`None` when the header carries none), so the staging-to-memory
@@ -1563,7 +1563,7 @@ impl UnrarArchive {
         // callback) instead of only rejecting the finished tempfile after it
         // has been fully written to disk. No progress callback and no
         // archive-wide budget here — just the per-entry cap. `None` keeps the
-        // legacy uncapped inspection-walk behaviour.
+        // decode unbounded; the atomic helper still records volume errors.
         // R5 (ti-581bcda4): `op`, so a cap abort raised while serving
         // `extract_to_stream` is labelled with that operation.
         let mut cap_ctx = max_bytes.map(|cap| {
@@ -3323,7 +3323,7 @@ fn unrar_extract_atomic(
     op: &'static str,
     preserve_permissions: bool,
     preserve_times: bool,
-    mut ctx: Option<&mut UnrarExtractContext<'_>>,
+    ctx: Option<&mut UnrarExtractContext<'_>>,
     handle_context: isize,
 ) -> Result<()> {
     if !overwrite && safe_path.exists() {
@@ -3353,19 +3353,24 @@ fn unrar_extract_atomic(
     // (nothing between here and `persist`/`rename` checks the staged length).
     let dest_name = UnrarDestName::new(&temp_path)?;
 
+    // e487def0: uncapped single-entry routes used the handle callback during
+    // decoding, but only inspected an extract context afterwards. Its missing
+    // volume record was therefore lost behind ERAR_EOPEN. Always use an
+    // extract context here, preserving the caller's caps/progress when present.
+    let mut fallback_ctx = UnrarExtractContext::new(op, None, 0, None);
+    let ctx = ctx.unwrap_or(&mut fallback_ctx);
+
     let result = unsafe {
         let _guard = unrar_lock()?;
         // Install the progress/cancellation callback for the duration of this
         // single `RARProcessFile`. AD 0019: the trampoline runs on this same
         // lock-holding thread, so the raw context pointer is never shared
         // across threads.
-        if let Some(ctx) = ctx.as_deref_mut() {
-            RARSetCallback(
-                handle,
-                Some(unrar_process_callback),
-                ctx as *mut UnrarExtractContext<'_> as isize,
-            );
-        }
+        RARSetCallback(
+            handle,
+            Some(unrar_process_callback),
+            ctx as *mut UnrarExtractContext<'_> as isize,
+        );
         let r = dest_name.process(handle, RAR_EXTRACT);
         // Restore the handle-lifetime callback rather than clearing to
         // `None`. Clearing used to be right when nothing else needed one;
@@ -3381,11 +3386,9 @@ fn unrar_extract_atomic(
 
     if result != ERAR_SUCCESS {
         // If the callback aborted for a known reason, surface that
-        // (cancellation / cap violation) instead of UnRAR's generic
-        // user-break code.
-        if let Some(ctx) = ctx
-            && let Some(err) = ctx.take_abort_error(archive_path)
-        {
+        // (cancellation / cap violation / missing volume) instead of UnRAR's
+        // generic user-break or open-failure code.
+        if let Some(err) = ctx.take_abort_error(archive_path) {
             return Err(err);
         }
         return Err(map_unrar_error(result, archive_path));
