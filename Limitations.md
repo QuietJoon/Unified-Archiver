@@ -1,6 +1,8 @@
 # Known Limitations
 
-This document lists the important caveats for `unified-archive` `v0.4.0`.
+This document lists the important caveats for the current development checkout of `unified-archive`.
+It includes unreleased changes after the `v0.4.0` tag; the unchanged `0.4.0` package version does not
+identify the tag's behavior. For that release's caveats, use `git show v0.4.0:Limitations.md`.
 
 It is intentionally public-facing: the goal is to help users decide whether a workflow is supported, partially supported, or unsupported.
 
@@ -8,7 +10,7 @@ For the task-oriented guide, see [docs/USER_MANUAL.md](./docs/USER_MANUAL.md).
 
 ## 1. Encrypted archive creation is not supported by `Archive::create`
 
-`Archive::create()` rejects `CompressionOptions.password` for every format in `v0.4.0`.
+`Archive::create()` rejects `CompressionOptions.password` for every format in the current checkout.
 
 That means:
 
@@ -78,16 +80,17 @@ Supported end-to-end:
   name; `ReadArchive::consumed_volumes()` reports the volumes UnRAR actually opened, which leaves out a stray volume
   past the set's real end.
   Two properties are worth knowing: the entry's `crc32` is `None`, because each volume carries a checksum over its
-  own fragment rather than over the file; and a set with a volume missing fails at *listing* with
+  own fragment rather than over the file; and a missing volume can fail listing or a later read operation with
   `ArchiveError::MissingVolume`, naming the volume UnRAR asked for when the request carried a readable name, and
   `parse_volume_set` as the way to find any other gap in the set. A multi-volume RAR SFX can follow its volumes only
   when it is read in place (an executable extension); a staged copy reports `Unsupported`.
+- **7z numeric split volumes (`.001`, `.002`, ...)** — supported for reading since 2026-09-05. Open the first part and the set lists and extracts as one archive. Only the volumes the start header's declared end reaches are opened — a stray trailing volume is never read, and `ReadArchive::consumed_volumes()` reports the volumes that were — and a set whose volumes run out before that end is refused as `ArchiveError::MissingVolume`, naming the missing volume. A set whose start header declares no usable end (zeroed, or failing its CRC) is refused rather than joined by name.
 
 Not supported:
 
 - ZIP split volumes (`.z01`, `.z02`, ...) — name-level detection only; `detect_multipart` enumerates sibling file
   names and never opens a volume.
-- 7z numeric split volumes (`.001`, `.002`, ...) — **supported for reading since 2026-09-05.** Open the first part and the set lists and extracts as one archive. Only the volumes the start header's declared end reaches are opened — a stray trailing volume is never read, and `ReadArchive::consumed_volumes()` reports the volumes that were — and a set whose volumes run out before that end is refused as `ArchiveError::MissingVolume`, naming the missing volume. A set whose start header declares no usable end (zeroed, or failing its CRC) is refused rather than joined by name. Creating a split 7z is not supported.
+- Creating split archives, for any format.
 
 ## 4. Streaming is not uniformly bounded-memory
 
@@ -131,12 +134,18 @@ If you need compressed archive creation, use:
 - `.tar.gz`
 - `.tar.bz2`
 - `.tar.xz`
+- `.tar.zst`
+- `.tar.lz4`
+- `.tar.lzma`
 
-## 6. Only macOS is release-verified
+## 6. Recorded platform verification is macOS-only
 
-The codebase includes Linux and Windows support paths, but the only recorded verification run for `v0.4.0` is on
-macOS (`docs/verification/`). Under AD-0070 this project's "CI" is recorded per-platform verification rather than a
-hosted service, and a platform counts as covered only once a run on it has been recorded.
+The codebase includes Linux and Windows support paths. The four platform verification records in
+[`docs/verification/`](./docs/verification/) are macOS runs dated 2026-09-03 against post-tag revisions
+(`32b19be` plus local changes, `7120dee`, `905628d`, and `f89c938`). Those runs do not establish verification
+of the `v0.4.0` tag or every later development checkout. Under AD-0070 this project's "CI" is recorded
+per-platform verification rather than a hosted service, and a platform counts as covered only once a
+run on it has been recorded.
 
 No Linux or Windows record exists, so treat both as unverified. Windows verification is on hold and owner-invoked;
 the Linux cross-check lane is parked pre-v2.
@@ -152,7 +161,7 @@ Current examples:
   learn which path a handle took.
 - UnRAR-backed `extract_to_memory()` stages data through a temporary extraction path
 
-This is expected behavior in `v0.4.0`.
+This describes the current development checkout.
 
 ## 8. Encrypted-header RAR requires the password up front
 
@@ -174,14 +183,21 @@ For most users this is fine, but if you need backend-specific integrity semantic
 
 ## 10. Public API vs optional advanced modules
 
-The stable public workflow centers on:
+The primary public workflow uses the typed mode-specific handles from `unified_archive::v2`:
 
-- `Archive`
+- `ReadArchive`
+- `WriteArchive`
+- `ModifyArchive`
+
+They are gated by `v2-api`, which is on by default since 2026-09-03. Supporting types include:
+
 - `ExtractionOptions`
 - `CompressionOptions`
 - `ModificationOptions`
 - `StreamingExtractor`
-- `ReadArchive` / `WriteArchive` / `ModifyArchive` — the typed mode-split handles, gated by the `v2-api` feature,
-  which is **on by default** since 2026-09-03
+
+The legacy `Archive` facade remains available, but most of its methods are deprecated in favor of
+the typed handles. The three openers accepting custom `ExtractionLimits`, `payload_access()`, and
+`commit_changes_with_warnings()` remain undeprecated because they have no typed-handle equivalent.
 
 The `ffi` module and the optional `external` module expose lower-level or platform-specific integration points. They are useful, but they are not the primary public API for general library use.

@@ -4,6 +4,8 @@
 
 A cross-platform Rust library providing a unified interface for archive inspection, extraction, and creation. Write code once that automatically works for all supported archive formats.
 
+Unless explicitly labelled as a tagged release, this README describes the current development checkout. Post-tag changes are listed under [Unreleased](./CHANGELOG.md); the package version still reads `0.4.0`, but that does not make this checkout equivalent to the `v0.4.0` tag.
+
 ## Why this library exists
 
 **The uniform interface is the product.** You write one piece of code and it works across ZIP, 7z, RAR, the TAR family, ISO and the standalone compressed streams. Everything else here is in service of that.
@@ -28,7 +30,7 @@ This is recorded as [AD 0072](docs/records/AD-0072-the-uniform-interface-is-the-
 ✅ **Integrity Validation** - Built-in CRC32 checksum validation and recovery record detection
 🛡️ **SFX Detection and Opening** - Detect self-extracting archives and open embedded payloads via `open_sfx()` / `open_at_offset()`
 📊 **Archive Metadata** - Detect solid compression, recovery records, and extract recovery percentages
-🧵 **Thread-Safe** - Concurrent operations on different archives from multiple threads
+🧵 **Thread-Safe** - Use a separate archive handle per thread; native UnRAR calls share a process-wide lock
 🌍 **Cross-Platform** - macOS is the only platform with a recorded verification run (see `docs/verification/`); Linux and Windows code paths exist but have no recorded run yet
 🦀 **Idiomatic Rust API** - One Rust-facing API over multiple native and Rust backends
 
@@ -61,40 +63,47 @@ sudo dnf install libarchive-devel pkgconf-pkg-config gcc-c++
 brew install libarchive pkg-config
 ```
 
-> `pkg-config` and a C++ compiler are required *for the default feature set*: `build.rs`
-> compiles the bundled UnRAR SDK sources through the `cc` crate when `rar-support` is on, and
-> locates libarchive with `pkg-config` when `libarchive` is on. The `read-minimal` profile
+> The default feature set needs a C++ compiler for the bundled UnRAR SDK, built through the
+> `cc` crate when `rar-support` is on, and a system libarchive when `libarchive` is on.
+> `build.rs` tries Homebrew paths on macOS before its optional `pkg-config` probe. The `read-minimal` profile
 > (`--no-default-features --features read,zip-read`) needs neither — ZIP is the one format with
 > no C dependency.
 
 **Windows:**
-Not yet auto-configured. The blocker is libarchive discovery: `build.rs`'s
-Windows branch emits only a build warning and no link directives, and the libarchive probe sits
-behind the default-on `libarchive` Cargo feature, so libarchive must either be supplied by hand or
-switched off by building without that feature. Until vcpkg-based
-discovery lands (tracked as OI-0065-001), either:
+Unverified, with two known issues in the libarchive-enabled build. `build.rs`'s Windows branch
+emits a warning without link directives, so libarchive must be supplied by hand until
+vcpkg-based discovery lands (OI-0065-001). Possible ways to supply it are:
 
 - install libarchive under `vcpkg` and set its lib directory via
   `RUSTFLAGS="-L native=<path>"`; or
 - vendor libarchive yourself and provide a precompiled `.lib`.
 
-Keep `rar-support` enabled: the bundled UnRAR sources compile on Windows through
-the `cc` crate, so a bare `--no-default-features` is not the answer — with no `--features` it does not build at all
-(`lib.rs` raises a `compile_error!` when no backend feature is selected). To build without a system
-libarchive, select features explicitly and leave `libarchive` out — e.g.
-`--no-default-features --features read,integrity,create,zip-read,zip-write,zip-crypto,sevenzip,rar-support,sfx`,
-which keeps working RAR read support and ZIP/7z reading and ZIP creation. Note what such a build
-gives up: `modify` implies `libarchive` (AD-0071), and `v2-api` implies `modify`, so the
-`unified_archive::v2` typed handles (`ReadArchive` / `WriteArchive` / `ModifyArchive`) —
-default-on since 2026-09-03 — cannot be kept in a libarchive-free build. The default feature set is `["rar-support", "v2-api", "sevenzip", "zip-crypto", "libarchive", "sfx", "read", "integrity", "create", "modify", "zip-read", "zip-write"]` — twelve features since the AD-0058 Stage 1 split. The `full` aggregate selects that same set (everything the crate can do from its own code); `external-rar-create`, which shells out to WinRAR, is opt-in and in neither. RAR *creation* on Windows continues to work
-through the optional `external::RarCreator` (WinRAR CLI) — though see the platform note below: the Windows build does not currently compile, so that lane is not reachable today either.
+Supplying the library does not resolve the second issue: the Windows writer code refers to
+`libc::_open_osfhandle` / `libc::_close`, which the pinned `libc` API does not expose under those
+names. The default feature build therefore has a known source-level compile failure too.
+
+A libarchive-free feature selection avoids those code paths, for example
+`--no-default-features --features read,integrity,create,zip-read,zip-write,zip-crypto,sevenzip,rar-support,sfx`.
+This selects RAR and ZIP/7z reading plus ZIP creation; its Windows execution remains unverified.
+`build.rs` uses `cc` for the bundled UnRAR sources when `rar-support` is enabled. A bare
+`--no-default-features` is invalid because at least one backend must be selected.
+
+`modify` implies `libarchive` (AD-0071), and `v2-api` implies `modify`, so the default-on typed
+handles cannot currently be kept in a libarchive-free build. The default feature set is
+`["rar-support", "v2-api", "sevenzip", "zip-crypto", "libarchive", "sfx", "read", "integrity", "create", "modify", "zip-read", "zip-write"]`.
+The `full` aggregate selects that same set. The optional `external-rar-create` feature selects
+the Windows-only `external::RarCreator` WinRAR CLI bridge and is in neither aggregate.
+That helper can be selected without libarchive, for example with
+`--no-default-features --features read,zip-read,create,zip-write,external-rar-create`.
+Its Windows build and runtime are unverified; the known libarchive compile failure does not
+establish a failure in this separate configuration. Windows verification remains on hold.
 
 ## Documentation
 
 - [User Manual](./docs/USER_MANUAL.md) - End-user guide for installation, workflows, and caveats
 - [Getting Started](./docs/GETTING_STARTED.md) - First project and common tasks
 - [API Reference](./docs/API_REFERENCE.md) - Public API surface and behavior notes
-- [Limitations](./Limitations.md) - Current v0.4.0 caveats and unsupported cases
+- [Limitations](./Limitations.md) - Current development caveats and unsupported cases
 - [Changelog](./CHANGELOG.md) - Release history and release notes
 
 ## Usage
@@ -250,13 +259,17 @@ See the [User Manual](./docs/USER_MANUAL.md) and [Getting Started guide](./docs/
 Additional notes:
 
 - **Compressed-tar codecs:** creating `TAR.ZST` / `TAR.LZ4` / `TAR.LZMA` uses libarchive's zstd / lz4 / lzma **write** filters, which the linked libarchive must have been built with. When a filter is missing, creation fails immediately at writer construction with `ArchiveError::CodecUnavailable { codec, format, install_instructions }`, which names the missing codec and carries per-platform install instructions — the library never silently falls back to an external compressor binary. Reading those formats has no such requirement beyond the matching read filter.
-- **Multi-part extraction:** RAR/RAR5 split sets extract end-to-end. Open the first volume and a split file appears as one logical entry that every read route can reach; UnRAR follows the continuation volumes itself. Its `crc32` is `None`, because each volume carries a checksum over its own fragment rather than over the file. A set with a volume missing fails at listing with `ArchiveError::MissingVolume`, naming the volume UnRAR asked for; `v2::ReadArchive::consumed_volumes()` reports which volume files a listing actually read. ZIP split volumes (`.z01`, `.z02`, …) are name-level detection only — `detect_multipart` enumerates sibling names and never opens a volume. 7z numeric split volumes (`.001`, `.002`, …) read as one archive: open the first part and the set lists and extracts as the archive it is. A 7z split set is a plain byte split — no part carries a header or a volume number — so the members are simply read as their concatenation. A set whose volumes run out before the end its start header declares is refused with `ArchiveError::MissingVolume` naming the missing volume, raised before the archive is parsed, because a byte split has nothing marking a boundary and a missing middle volume would otherwise decode as corruption rather than as an absence; a stray volume past that end is never opened. Creating split sets is not supported for any format.
+- **Multi-part extraction:** RAR/RAR5 split sets extract end-to-end. Open the first volume and a split file appears as one logical entry that every read route can reach; UnRAR follows the continuation volumes itself. Its `crc32` is `None`, because each volume carries a checksum over its own fragment rather than over the file. A missing volume can fail listing or a later read operation with `ArchiveError::MissingVolume`; the requested volume name is included when available. `v2::ReadArchive::consumed_volumes()` reports which volume files a listing actually read. ZIP split volumes (`.z01`, `.z02`, …) are name-level detection only — `detect_multipart` enumerates sibling names and never opens a volume. 7z numeric split volumes (`.001`, `.002`, …) read as one archive: open the first part and the set lists and extracts as the archive it is. A 7z split set is a plain byte split — no part carries a header or a volume number — so the members are simply read as their concatenation. A set whose volumes run out before the end its start header declares is refused with `ArchiveError::MissingVolume` naming the missing volume, raised before the archive is parsed, because a byte split has nothing marking a boundary and a missing middle volume would otherwise decode as corruption rather than as an absence; a stray volume past that end is never opened. Creating split sets is not supported for any format.
 - **SFX workflows:** `detect_sfx()`, `open_sfx()`, `open_at_offset()`, and `extract_stub()` are available for embedded archive inspection.
 - **Streaming memory bounds:** Bounded-memory streaming currently applies to libarchive-backed formats (TAR family and ISO). ZIP, 7z, and RAR backends expose the same `Read` API but buffer entries first.
 
 ## Release Status
 
 **Version 0.4.0 — current tagged version (git tag `v0.4.0`; never published to a public registry)**
+
+The tag points to `2c7f3496499e413777b8ef9cfa6d4bb84b6ba23e` (2026-08-20).
+It predates default-on typed handles, numeric 7z split-volume reading, and in-place SFX opening.
+Its default feature list was `["rar-support"]`; the current feature layout above is development behavior.
 
 Highlights at this tag:
 
@@ -268,13 +281,15 @@ Highlights at this tag:
 - ✅ SFX detection, stub extraction, and embedded archive opening
 - ✅ Encrypted archive reading for RAR, RAR5, ZIP, and 7z
 - ✅ Integrity validation, CRC32 exposure where available, and safety checks for extraction
-- ⚠️ See [Limitations](./Limitations.md) for split-volume, encrypted-creation, streaming, and platform caveats
+
+Read the tag's own caveats with `git show v0.4.0:Limitations.md`.
+The linked [Limitations](./Limitations.md) describes the current development checkout.
 
 ## Limitations
 
-See [Limitations.md](./Limitations.md) for the full catalog. Key caveats in v0.4.0:
+See [Limitations.md](./Limitations.md) for the full catalog. Key caveats in the current development checkout:
 
-- **Modification is rewrite-based and limited to ZIP/7z.** `commit_changes()` recreates the archive instead of editing in place. `modify_with_options()` with metadata preservation enabled keeps modified, accessed, and created timestamps plus Unix permissions on retained regular files where the source listing and writer support them; retained directories keep modification time and Unix permissions. ZIP rewrites preserve the archive comment, and preserve retained Stored/Deflated methods when metadata preservation is enabled. See the preservation inventory in `Limitations.md` for timestamp and platform limits. Encrypted archives are refused up front by `Archive::modify`, the rewrite drops symlink, hardlink, and other special entries, and ZIP64 edge coverage remains a caveat.
+- **Modification is rewrite-based and limited to ZIP/7z.** `commit_changes()` recreates the archive instead of editing in place. `modify_with_options()` with metadata preservation enabled keeps modified, accessed, and created timestamps plus Unix permissions on retained regular files where the source listing and writer support them; retained directories keep modification time and Unix permissions. Directory access/creation times are not replayed, and ZIP mode preservation is Unix-only. ZIP rewrites preserve the archive comment, and preserve retained Stored/Deflated methods when metadata preservation is enabled. See the preservation inventory in `Limitations.md` for timestamp and platform limits. Encrypted archives are refused up front by `Archive::modify`, the rewrite drops symlink, hardlink, and other special entries, and ZIP64 edge coverage remains a caveat.
 - **Streaming bounded-memory is libarchive-only.** `extract_to_stream()` reads TAR/ISO in chunks; ZIP, 7z, and RAR backends present the same `Read` API but buffer the entry in memory first.
 - **Split archives: reading only, and not every format.** RAR/RAR5 and 7z sets read end-to-end; ZIP split volumes are name-level detection only. Creating a split archive is not supported for any format.
 - **Encrypted creation is paused, and the facade refuses it meanwhile.** `Archive::create()` returns `OperationBlocked` when `CompressionOptions.password` is set. This is a hold rather than a settled rejection: MADR-0027 originally banned it, was amended to allow it behind an explicit default-off opt-in, and that opt-in was then paused by the owner on 2026-09-01. The `zip` crate can write AES entries, so nothing upstream prevents it. Optional Windows-only RAR creation lives in `external::RarCreator`, not the `Archive` facade.
@@ -285,9 +300,9 @@ See [Limitations.md](./Limitations.md) for the full catalog. Key caveats in v0.4
 ## Architecture
 
 **Backend Engines:**
-- **zip crate** - All ZIP read and extract (encrypted and unencrypted) plus unencrypted ZIP creation; encrypted ZIP creation is rejected up front (MADR-0027)
-- **SevenZ** - 7z read/extract
-- **libarchive** - TAR-family formats (including TAR.ZST/TAR.LZ4/TAR.LZMA), standalone `.gz`/`.bz2`/`.xz`/`.zst`/`.lz4`/`.lzma`, ISO, and creatable non-ZIP formats (7z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ, TAR.ZST, TAR.LZ4, TAR.LZMA)
+- **zip crate** - Ordinary ZIP read/extract (encrypted and unencrypted) plus unencrypted ZIP creation. Modification also uses it for the encryption probe and ZIP-specific metadata. Encrypted ZIP creation is refused while the opt-in remains on hold (MADR-0027).
+- **SevenZ** - Ordinary 7z read/extract, including numeric split volumes
+- **libarchive** - TAR-family formats (including TAR.ZST/TAR.LZ4/TAR.LZMA), standalone `.gz`/`.bz2`/`.xz`/`.zst`/`.lz4`/`.lzma`, ISO, and creatable non-ZIP formats (7z and the TAR family). ZIP/7z modification uses libarchive for source listing and payload replay (AD-0071).
 - **UnRAR** - RAR/RAR5
 - **In-crate SFX scanner** - Header-field stub classification (PE/ELF/Mach-O) plus payload signature scanning, in `src/sfx/`; no binary-parsing crate is linked
 - **Optional `external::RarCreator`** - Windows-only WinRAR CLI bridge for out-of-process RAR creation
@@ -334,4 +349,4 @@ Inspired by [7zip-JBinding](https://github.com/borisbrodski/sevenzipjbinding) - 
 - **CRC32**: SIMD-accelerated with crc32fast
 - **Memory**: <100MB for 10GB+ archives for libarchive-backed formats (TAR family). ZIP, 7z, and RAR backends currently buffer entries during streaming extraction.
 - **SFX Detection**: <100ms for first 1MB scan
-- **Thread Safety**: Concurrent operations on different files with zero contention
+- **Thread Safety**: Archive handles are `Send`, not `Sync`; use one per thread. Native UnRAR calls share a process-wide lock and can contend even when operating on different files. This locks individual native calls, not an entire archive operation.
