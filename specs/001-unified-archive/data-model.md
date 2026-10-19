@@ -318,8 +318,8 @@ pub struct CompressionOptions {
     // Password for encryption
     pub password: Option<String>,
 
-    // Split archive into parts (size in bytes)
-    pub split_size: Option<u64>,
+    // Reserved split size; no public setter, and validation rejects Some(_).
+    pub(crate) split_size: Option<u64>,
 
     // Progress callback — wired to creation backends (OI-025-003 resolved, AD 0021).
     // Invoked per-entry during add_file_from_data/add_file_from_path; total is None
@@ -355,7 +355,7 @@ impl Default for CompressionOptions {
 **Invariants**:
 - format must support compression if level != Store
 
-> **Deferred (DEF-002):** `split_size` field exists in the struct but is currently ignored by all creation backends. The intended future invariant is `split_size >= 64KB` when `Some`. Validation of `split_size` against format multipart support is also deferred.
+> **Deferred (DEF-002), corrected 2026-10-19:** split creation is unsupported. `split_size` is crate-private with a public read-only accessor and no setter; public constructors leave it `None`. `validate_for_format` rejects any internally constructed `Some(_)` with `OperationBlocked` before a writer is reached. A future split-size range or per-format contract is not implemented.
 
 **Validation Rules**:
 - format supports encryption if password is Some

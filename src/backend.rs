@@ -382,7 +382,9 @@ pub(crate) trait ReadBackend {
     ///
     /// Only libarchive-backed formats stream without first buffering
     /// the entry; ZIP, 7z, and RAR currently materialize and wrap
-    /// the buffer in a `Cursor` (tracked by DEF-004 and OI-0057-007).
+    /// the buffer in a `Cursor`. DEF-004 closed on 2026-09-05 with
+    /// [`Self::stream_payload_to_sink_by_listing_id`] (AD-0035 amendment);
+    /// buffering remains the documented cost of this pull-shaped API.
     fn extract_to_stream(&self, file_path: &str) -> Result<StreamingExtractor>;
 
     /// Streaming variant of [`Self::extract_to_memory_with_limit`].

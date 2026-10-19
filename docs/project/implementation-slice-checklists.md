@@ -59,7 +59,9 @@ status: active
 - [x] Tests: integration tests, streaming_test, progress_callback_test, performance_test
 
 **Status:** Complete
-**Deferred:** True streaming (DEF-004), true in-memory extraction for UnRAR/libarchive
+**Streaming closure:** ~~True streaming (DEF-004) deferred~~ — **Closed 2026-09-05 (AD-0035 amendment, `1f1cdd7`)**: every backend delivers payloads through `stream_payload_to_sink_by_listing_id` without a whole-entry buffer or tempfile. `extract_to_stream` still buffers into a `Cursor` on ZIP, 7z and RAR; that pull API cost remains documented.
+
+**Other recorded deferral:** true in-memory extraction for UnRAR/libarchive (separate from DEF-004's sink criterion).
 
 ---
 

@@ -27,7 +27,8 @@ status: active
 - SFX detection (PE, ELF, Mach-O, ScriptInterpreter per AD 0016) with 3-stage pipeline
 
 ### Out-of-Scope
-- ISO creation, true in-place `open_at_offset` *for the staging backends*, split creation, true streaming, *write/modify* backend trait abstraction, interactive prompts, Windows/Linux production support. (SecStr migration completed 2026-04-17 per OI-0057-003; `open_at_offset` itself closed 2026-04-18 per DEF-001.)
+- ISO creation, true in-place `open_at_offset` *for the staging backends*, split creation, incremental pull readers for ZIP/7z/RAR, *write/modify* backend trait abstraction, interactive prompts, Windows/Linux production support. (SecStr migration completed 2026-04-17 per OI-0057-003; `open_at_offset` itself closed 2026-04-18 per DEF-001.)
+  - **Streaming narrowed 2026-10-19:** DEF-004 closed 2026-09-05 (AD-0035 amendment, `1f1cdd7`) with `stream_payload_to_sink_by_listing_id` on every backend. `extract_to_stream` still buffers into a `Cursor` on ZIP, 7z and RAR; this remaining pull API cost is not an open DEF-004 item.
   - **Narrowed 2026-10-09.** Two of these exclusions had partly shipped and the line above still read them as flat. *In-place `open_at_offset`:* ZIP landed 2026-08-21 (ticket `1ddc37ec`), RAR and 7z landed 2026-09-01 (ticket `5858e17b`) — a payload behind an SFX stub is opened where it lies, with no tempfile copy and no AD 0040 ceiling. libarchive-backed payloads still stage, and DCR-015's 2026-09-05 amendment rules that the answer rather than a pending item. *Backend trait abstraction:* `src/backend.rs` ships the crate-internal `ReadBackend` trait with four implementations (v0.2.0, R0070-0001 / R0070-0002); `WriteBackend` and `ModifyBackend` traits remain deferred per AD 0053, and `src/creation.rs`'s `WriteBackend` is a local enum, not that trait. Both exclusions survive in the narrowed form; neither survives as first written.
 
 ## Mandatory Scenarios

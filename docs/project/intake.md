@@ -56,7 +56,7 @@ status: active
 
 ## Explicit Non-Goals
 - ISO format creation (read-only via libarchive)
-- True streaming extraction (native backends — ZIP, SevenZ, UnRAR — buffer full entries before constructing StreamingExtractor; true streaming limited to libarchive-backed formats)
+- Incremental pull readers for ZIP, SevenZ and UnRAR: `extract_to_stream` still buffers entries before constructing `StreamingExtractor`. **Narrowed 2026-10-19:** DEF-004 closed 2026-09-05 (AD-0035 amendment, `1f1cdd7`) with the separate `stream_payload_to_sink_by_listing_id` route, which delivers payloads to a caller-supplied sink on every backend without a full-entry buffer or tempfile.
 - Split archive creation (DEF-002): `CompressionOptions::split_size` is a reserved, crate-private field with a public read-only accessor and no setter. Public constructors leave it `None`; validation rejects any internally constructed `Some(_)` with `OperationBlocked`.
 - In-place `open_at_offset` *for the staging backends* — ~~the shipped `Archive::open_at_offset()` copies the payload tail to a tempfile (capped at 16 GiB per AD 0040) before backend dispatch; a backend-native offset-aware opening path is still a future item (IG-005-01).~~ **Superseded 2026-09-01 (DCR-015):** ZIP, RAR and 7z payloads open where they lie, with no copy and no AD 0040 ceiling. The tempfile path and its ceiling now reach only libarchive-backed payloads, which stage by decision per DCR-015's 2026-09-05 amendment rather than for want of an implementation.
 - ~~SecStr migration for all password fields~~ — **Resolved 2026-04-17** (OI-0057-003): `ExtractionOptions.password` and `CompressionOptions.password` are `Option<SecStr>` with zeroize-on-drop.

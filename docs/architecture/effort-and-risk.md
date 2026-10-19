@@ -77,7 +77,7 @@ Dependency-ordered implementation slices with risk notes. Retrospective — all 
 
 | Item | Impact | Suggested Resolution |
 |---|---|---|
-| Streaming APIs memory-backed for most backends | Memory diverges from true streaming expectations | Implement handle-backed streaming readers |
+| `extract_to_stream` buffers entries on ZIP, 7z and RAR | Pull API memory use scales with the permitted entry size | Documented cost: DEF-004 closed 2026-09-05 (AD-0035 amendment, `1f1cdd7`) with `stream_payload_to_sink_by_listing_id` on every backend; the caller-supplied sink route requires no whole-entry buffer or tempfile. Owned incremental pull readers are not its exit criterion. |
 | UnRAR handle lifecycle causes reopen-heavy flows | Additional I/O overhead | Introduce internal handle manager/pool |
 | libarchive-backed `open_at_offset` stages a tempfile copy | Copy cost scales with payload size, within the staging ceiling; ZIP, RAR and 7z already have in-place routes | Accepted staging behavior (DCR-015 amendment 2026-09-05); no pending libarchive offset-opening work |
 | Modify-mode comment/xattr propagation | Comments and extended attributes still not carried through modify-mode commits on non-ZIP backends | Extend `commit_changes()` metadata pass to comments/xattrs |

@@ -13,43 +13,46 @@ status: active
 
 ## In-Scope Scenarios
 
+Scenario identifiers link each bullet to the corresponding row in the
+[scenario matrix](scenario-matrix.md); their order and scope are unchanged.
+
 ### User Story 1 — Archive Inspection (P1, MVP)
-- List archive contents with metadata via unified API (ZIP, RAR/RAR5, 7z, TAR variants, ISO)
-- Inspect password-protected archive metadata without password. Caveat: header-encrypted archives (e.g., RAR5 with header encryption) may require a password even for metadata listing; this is a format-level limitation, not a library gap.
-- Validate archive integrity via CRC32
-- Inspect multi-part archives (RAR multi-volume; ZIP/7z multi-part detection only). **Updated 2026-09-05 (OI-0080-004):** 7z numeric volume sets are also *read* end to end as one concatenated archive; routing them through the volume-set parser is still the open question R0080-0093.
-- Filter large archive listings by path patterns or attributes
+- `SCN-INS-01` — List archive contents with metadata via unified API (ZIP, RAR/RAR5, 7z, TAR variants, ISO)
+- `SCN-INS-02` — Inspect password-protected archive metadata without password. Caveat: header-encrypted archives (e.g., RAR5 with header encryption) may require a password even for metadata listing; this is a format-level limitation, not a library gap.
+- `SCN-INS-03` — Validate archive integrity via CRC32
+- `SCN-INS-04` — Inspect multi-part archives (RAR multi-volume; ZIP/7z multi-part detection only). **Updated 2026-09-05 (OI-0080-004):** 7z numeric volume sets are also *read* end to end as one concatenated archive; routing them through the volume-set parser is still the open question R0080-0093.
+- `SCN-INS-05` — Filter large archive listings by path patterns or attributes
 
 ### User Story 2 — Archive Extraction (P2, MVP)
-- Extract all files via unified API across all formats
-- Extract password-protected archives (RAR, RAR5, ZIP, 7z)
-- Extract multi-layer compressed archives (TAR.GZ, TAR.BZ2, TAR.XZ)
-- Handle corrupted archives with clear errors
-- Monitor extraction progress via callbacks
+- `SCN-EXT-01` — Extract all files via unified API across all formats
+- `SCN-EXT-02` — Extract password-protected archives (RAR, RAR5, ZIP, 7z)
+- `SCN-EXT-03` — Extract multi-layer compressed archives (TAR.GZ, TAR.BZ2, TAR.XZ)
+- `SCN-EXT-04` — Handle corrupted archives with clear errors
+- `SCN-EXT-05` — Monitor extraction progress via callbacks
 
 ### User Story 3 — Archive Creation (P3)
-- Create archives in multiple formats (ZIP, 7z, TAR variants)
-- Create with configurable compression levels (Store through Ultra)
-- ~~Create password-protected archives (ZIP)~~ — **Rejected per MADR-0027:** `Archive::create` with a password returns `OperationBlocked` for every format; encrypted *reading* remains supported via `open_encrypted()`.
-- Create from large datasets. Implementation note: bounded-memory streaming is backend-dependent — ZIP (zip crate) and TAR (libarchive) support streaming writes; 7z creation via libarchive may buffer internally. Bounded-memory behavior for ZIP/TAR creation has not been independently verified via benchmarks.
+- `SCN-CRE-01` — Create archives in multiple formats (ZIP, 7z, TAR variants)
+- `SCN-CRE-02` — Create with configurable compression levels (Store through Ultra)
+- `SCN-CRE-03` — ~~Create password-protected archives (ZIP)~~ — **Rejected per MADR-0027:** `Archive::create` with a password returns `OperationBlocked` for every format; encrypted *reading* remains supported via `open_encrypted()`.
+- `SCN-CRE-04` — Create from large datasets. Implementation note: bounded-memory streaming is backend-dependent — ZIP (zip crate) and TAR (libarchive) support streaming writes; 7z creation via libarchive may buffer internally. Bounded-memory behavior for ZIP/TAR creation has not been independently verified via benchmarks.
   - **Resolved:** creation progress callbacks invoked per-entry with `total=None` (OI-025-003, AD 0021)
-- Create with compression level control for pre-compressed content
+- `SCN-CRE-05` — Create with compression level control for pre-compressed content
 
 ### User Story 4 — Archive Modification (P4)
-- Add files to existing archives (ZIP, 7z)
-- Remove entries from archives
-- Replace files in archives
-- Modify archives via copy-on-write full rewrite (minimal-temp optimization deferred to future release)
+- `SCN-MOD-01` — Add files to existing archives (ZIP, 7z)
+- `SCN-MOD-02` — Remove entries from archives
+- `SCN-MOD-03` — Replace files in archives
+- `SCN-MOD-04` — Modify archives via copy-on-write full rewrite (minimal-temp optimization deferred to future release)
 
 ### User Story 5 — SFX Detection (P5)
-- Detect Windows PE SFX (ZIP, RAR, 7z)
-- Detect WinRAR SFX executables
-- Detect 7-Zip SFX executables
-- Detect Linux ELF SFX
-- Detect ScriptInterpreter SFX (shebang-based self-extractors)
-- Reject standard archives (not SFX) correctly
-- Reject non-archive executables correctly
-- Reject SFX with unknown/custom stubs at Stage 1 — a `StubType::Unknown` header returns `not_sfx()` before the signature scan (R0070-0076, AD-0060), superseding the earlier heuristic-scan resolution under OI-027-001
+- `SCN-SFX-01` — Detect Windows PE SFX (ZIP, RAR, 7z)
+- `SCN-SFX-02` — Detect WinRAR SFX executables
+- `SCN-SFX-03` — Detect 7-Zip SFX executables
+- `SCN-SFX-04` — Detect Linux ELF SFX
+- `SCN-SFX-05` — Detect ScriptInterpreter SFX (shebang-based self-extractors)
+- `SCN-SFX-06` — Reject standard archives (not SFX) correctly
+- `SCN-SFX-07` — Reject non-archive executables correctly
+- `SCN-SFX-08` — Reject SFX with unknown/custom stubs at Stage 1 — a `StubType::Unknown` header returns `not_sfx()` before the signature scan (R0070-0076, AD-0060), superseding the earlier heuristic-scan resolution under OI-027-001
 
 ## Out-of-Scope (Explicit Non-Goals)
 
@@ -59,7 +62,7 @@ status: active
 | In-place `open_at_offset` for every backend | **Mostly shipped.** ZIP landed 2026-08-21 (ticket `1ddc37ec`); RAR and 7z landed 2026-09-01 (ticket `5858e17b`). For all three, a payload behind an SFX stub is opened where it lies — no tempfile copy, and the AD 0040 ceiling does not apply. Each arrives differently: ZIP and RAR relocate themselves (the `zip` crate resolves prepended data from the end-of-central-directory record; UnRAR's own `IsArchive` scans for the first marker), while 7z is reached through `crate::payload_window::PayloadWindow`, a `Read + Seek` view that makes the payload offset look like byte 0. **libarchive (TAR family, ISO, raw streams) still stages**, and that is a decision rather than an omission: its formats carry no strong magic at the payload offset — plain tar's `ustar` sits at +257, gzip's is two bytes — so a gate cheap enough to run would admit garbage, and committing to an open that then failed format bidding would need a fall-back-after-failed-open path `try_open_in_place` deliberately does not have. Tracked as ticket `05e2dea4`, which carries the design; the constituency it costs is makeself `.run` installers, which are stub + tar.gz and routinely multi-GB. `Archive::payload_access()` reports which path a handle took. |
 | ~~SecStr migration for all password fields~~ | **Resolved 2026-04-17** (OI-0057-003): `ExtractionOptions.password` and `CompressionOptions.password` are `Option<SecStr>` with zeroize-on-drop; decoded only at the FFI boundary. |
 | Split archive creation | `split_size` exists but is **rejected, not ignored** — `Some(_)` returns `OperationBlocked` for every format (DEF-002); multi-part creation remains deferred (originally targeted v0.2.0; the v0.2.0 release shipped without it — R0071-0020). |
-| True streaming extraction | Native backends (ZipReader, SevenZ, UnRAR) buffer full entries; true streaming limited to libarchive. Current non-libarchive path: extract-to-memory + Cursor wrapper. ZipReader is the sole ZIP backend (DCR-009) and provides buffered decryption for encrypted ZIP. |
+| Incremental pull readers for ZIP, 7z and RAR | `extract_to_stream` still buffers entries into a `Cursor` on these backends, including encrypted ZIP. **Narrowed 2026-10-19:** DEF-004 closed 2026-09-05 (AD-0035 amendment, `1f1cdd7`) with `stream_payload_to_sink_by_listing_id` on every backend; that separate caller-supplied sink route needs no whole-entry buffer or tempfile. |
 | ~~Backend trait abstraction~~ | **Landed in v0.2.0**: `src/backend.rs` provides `ReadBackend` plus mode-aware `dispatch_read_archive` / `dispatch_read_backend` helpers (R0070-0001 / R0070-0002, R0071-0020). Further `WriteBackend` / `ModifyBackend` traits remain deferred — see AD 0053. |
 | Interactive password prompts | Password must be provided programmatically before extraction |
 | Full cross-platform production support | See platform status below |

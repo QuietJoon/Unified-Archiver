@@ -82,3 +82,18 @@ The encrypted-creation question overall is now governed by **MADR-0027**, whose 
 amendment reversed the permanent rejection to a **deferred explicit opt-in**, tracked as
 OI-0081-006 (OPEN in `docs/project/open-issues.md`). Whether and how that opt-in ships — and which
 formats keep rejecting — is OI-0081-006's owner decision; nothing in this record governs it.
+
+## Amendment (2026-10-19, naming note after the record renumber)
+
+The four "AD 0007" citations in this record's original body use the numbering
+from before 2026-07-23. Their target is
+[MADR-0007, ZIP AES-256 creation encryption](MADR-0007-r051-zip-aes256-creation-encryption.md)
+(old gate-0007), which contains the ZIP-only creation-encryption acceptance.
+They do not refer to [AD-0007, Dual ZIP Backend Strategy](AD-0007-dual-zip-backend-strategy.md),
+the read-backend record that has that identifier after the renumber. MADR-0022's
+naming note describes the same historical alias.
+
+This note resolves the citation target only. The original body remains historical,
+this record remains superseded by MADR-0024, and MADR-0027 as amended 2026-07-20
+continues to govern the deferred encrypted-creation question. Creation passwords
+remain rejected by the current implementation.

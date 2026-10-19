@@ -620,9 +620,10 @@ deliveries pair:
 | truncation under the declaration | `ArchiveError::Corruption` | `io::ErrorKind::UnexpectedEof` |
 | over-production past the declaration | `ArchiveError::Corruption` | `io::ErrorKind::InvalidData` |
 
-Which site fires is not promised to stay fixed: when DEF-004 lands genuine
-incremental readers for the staging backends, those violations move from
-call time to read time and the contract above still holds.
+Which site fires is not promised to stay fixed: a future incremental pull reader
+could move those violations from call time to read time and the contract above
+would still hold. DEF-004 closed on 2026-09-05 with a separate caller-supplied sink
+route (AD-0035 amendment); it does not promise owned incremental pull readers.
 
 Under `Cap(n)` and `Unbounded`, **only the budget row is uniform.**
 Declaration integrity is not what those bounds ask for, and what you get

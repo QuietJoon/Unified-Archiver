@@ -58,14 +58,14 @@ Additional local commands:
   - `open_at_offset` — SFX offset-based opening
   - `split_size` — Multi-part archive creation
   - SecStr password migration
-  - True streaming extraction
+  - True streaming extraction — **DEF-004 closed 2026-09-05** (AD-0035 amendment, `1f1cdd7`): every backend streams payloads to a caller-supplied sink via `stream_payload_to_sink_by_listing_id`; ZIP/7z/RAR still buffer for the separate `extract_to_stream` pull API.
   - ZIP modification reliability
   - Creation progress callbacks (OI-025-003) — RESOLVED: per-entry progress invoked with `total=None` (AD 0021)
   - Unknown-stub SFX scanning (OI-027-001) — RESOLVED, then **superseded 2026-08-16 (R0070-0076):** unknown stubs are rejected at Stage 1 rather than proceeding to the signature scan. See SCN-SFX-08 in `docs/architecture/scenario-matrix.md`.
   - `ModificationOptions` (AD 0020) — all fields honored: `create_backup`/`backup_suffix`, `preserve_metadata` (modified, accessed, and created timestamps plus Unix permissions on retained regular-file entries — OI-0065-002 resolved; retained directories keep modification time and Unix permissions when preservation is enabled, subject to source/writer support; directory access/creation times are not replayed), `compression` override
 - **Why DEFERRED (not STUB):** These items are explicitly out of MVP scope. The library is functional without them. Distinction between exposed and internal deferrals:
   - **Exposed implementation with caveats** (shipped behavior is real but constrained): `open_at_offset` — tempfile-backed implementation (closed 2026-04-18); payloads up to the ceiling in AD 0040 are materialized to a temp copy before opening. `open_sfx()` delegates through it.
-  - **Hidden internal deferrals** (no user-visible surface): true streaming for non-libarchive backends, SecStr password migration, split archive creation.
+  - **Corrected 2026-10-19:** DEF-004 is closed as above; `extract_to_stream` buffering on ZIP/7z/RAR is a documented pull API cost. Split creation (DEF-002) remains deferred, but its option is visible through the public read-only `CompressionOptions::split_size()` accessor: the field is crate-private, has no setter, and any internally constructed `Some(_)` is rejected with `OperationBlocked`. The separate SecStr migration entry is recorded in the stub manifest as DEF-003.
 
 ## Risks and Mitigations
 

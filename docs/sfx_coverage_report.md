@@ -50,14 +50,22 @@ cargo llvm-cov report
 
 ## Gap closure relative to the 2025-11-13 draft
 
-The draft's action items are all discharged:
+The 2026-08-05 measurement recorded the draft's action items as discharged; the
+coverage qualification below corrects one claimed error path without rerunning
+that historical measurement:
 
 - **Install a coverage tool** — `cargo-llvm-cov` installed to `CARGO_HOME/bin`; measurement
   wired as above.
 - **Error-path tests** — landed across the intervening review cycles (corrupted-signature,
-  bounds, and I/O failure paths are covered; e.g. the bzip2 empty-stream/EOS probe R0080-0085,
-  gzip reserved-flag screening R0079-0031) and topped up on 2026-08-05:
+  bounds, and I/O failure paths are covered; e.g. the bzip2 empty-stream/EOS probe
+  R0080-0085) and topped up on 2026-08-05:
   `test_detect_sfx_xz_reserved_flag_rejected` exercises the Stage-3 xz probe's reject path.
+  **Coverage correction 2026-10-19:** R0079-0031 covers preference for strong magic
+  over the two-byte gzip signature, not gzip reserved-flag rejection. The gzip
+  probe checks `(archive_data[3] & 0xE0) == 0`, but
+  `r0068_0083_executable_with_incidental_gzip_magic_is_not_sfx` uses an unrecognised
+  stub and returns at Stage 1, before that probe. It is not evidence of reserved-flag
+  branch coverage; no test with those flags behind a recognised stub was found.
 - **Edge-case tests** — 1 MB scan-boundary, signature-at-offset-0 demotion, and
   multi-signature preference are covered (`test_detect_sfx_prefers_strong_magic_over_embedded_gzip`
   and friends); `test_detect_sfx_xz_payload` (2026-08-05) covers the previously-unexercised xz

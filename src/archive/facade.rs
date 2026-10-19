@@ -1255,8 +1255,10 @@ impl Archive {
     /// implements [`Read`](std::io::Read). Only libarchive-backed formats (TAR,
     /// TAR.GZ, TAR.BZ2, TAR.XZ) truly stream — ZipReader, SevenZ,
     /// and UnRAR backends currently materialize the entry into memory before
-    /// wrapping it in a [`Cursor`](std::io::Cursor) (tracked by DEF-004 and
-    /// OI-0057-007). For bounded memory use on those backends, check entry size
+    /// wrapping it in a [`Cursor`](std::io::Cursor). This is the pull API's
+    /// documented cost; DEF-004 closed on 2026-09-05 with the separate
+    /// caller-supplied sink route (AD-0035 amendment). For bounded memory use
+    /// on those backends, check entry size
     /// via [`find_entry`](Self::find_entry) before extraction.
     ///
     /// # Limits and DOS surface

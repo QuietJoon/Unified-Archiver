@@ -69,9 +69,10 @@ use std::io::{self, Read};
 /// damaged" — match the extract call's `Result` **and** `e.kind()` inside
 /// the read loop — and never has to know which backend it is on, only
 /// which of the two arrival points fired. Which one fires is not promised
-/// to stay fixed: when DEF-004 lands genuine incremental readers for the
-/// staging backends, those violations move from call time to read time
-/// without the contract changing.
+/// to stay fixed: a future incremental pull reader could move those
+/// violations from call time to read time without changing the contract.
+/// DEF-004 closed on 2026-09-05 with a separate caller-supplied sink route
+/// (AD-0035 amendment); it does not promise owned incremental pull readers.
 ///
 /// ## Under [`Cap`](Self::Cap) and [`Unbounded`](Self::Unbounded)
 ///
