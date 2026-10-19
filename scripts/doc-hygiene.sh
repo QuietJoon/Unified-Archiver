@@ -7,7 +7,7 @@
 #
 #   R1  The live registers hold live work. An entry in docs/project/open-issues.md
 #       that is fully discharged — RESOLVED/CLOSED/WONTFIX/DUPLICATE, every
-#       ### Verification box ticked, no pending prose — belongs in
+#       verification box ticked, an explicit Outstanding: none — belongs in
 #       docs/project/open-issues-archive.md. docs/backlog.md must not regrow a
 #       retained "closed" section; /reopen's contract has no such thing.
 #
@@ -83,6 +83,7 @@ while IFS= read -r f; do
 done < <(find docs/records -maxdepth 1 -name '*.md' ! -name '*.ko.md' | sort)
 
 echo "== R1: live registers hold live work =="
+python3 -B scripts/test_doc_hygiene.py
 if grep -q '^## Closed since the previous run' docs/backlog.md 2>/dev/null; then
     fail "docs/backlog.md has regrown a 'Closed since the previous run' section."
     note "/reopen's contract specifies upsert and remove only; this section is not in it."
@@ -92,30 +93,16 @@ if grep -q '^## Closed since the previous run' docs/backlog.md 2>/dev/null; then
 fi
 
 if [[ -f docs/project/open-issues.md ]]; then
-    stranded="$(python3 - <<'PY'
-import re
-L = open('docs/project/open-issues.md').read().split('\n')
-idx = [i for i, l in enumerate(L) if l.startswith('## OI-')] + [len(L)]
-PEND = re.compile(r'\b(pending|TBD|to be decided|decide later|open question|not yet|still needs|remains open|follow-up)\b', re.I)
-out = []
-for a, b in zip(idx, idx[1:]):
-    blk = '\n'.join(L[a:b])
-    m = re.search(r'^\s*-?\s*\*\*Status:?\*\*:?\s*([A-Z]+)', blk, re.M)
-    s = m.group(1).upper() if m else '?'
-    if not s.startswith(('RESOLVED', 'CLOSED', 'WONTFIX', 'DUPLICATE')):
-        continue
-    if re.search(r'^\s*-\s*\[ \]', blk, re.M) or PEND.search(blk):
-        continue
-    out.append(L[a][3:].split()[0].rstrip(':'))
-print(' '.join(out))
-PY
-)"
-    if [[ -n "${stranded}" ]]; then
-        fail "docs/project/open-issues.md holds fully discharged entries: ${stranded}"
-        note "Each has a terminal status, every verification box ticked, and no pending prose."
-        note "Remedy: move them verbatim to docs/project/open-issues-archive.md and add them"
-        note "to the '## Archived entries' index. Do not condense them — the per-box HTML"
-        note "evidence comments are the only record of what was read to tick each box."
+    # Zero R1 exemptions as of 2026-10-19. Ambiguous terminal entries must declare
+    # their remaining work; historical prose is not a grandfathering mechanism.
+    # A checker read/usage error propagates as exit 2 through set -e.
+    r1_findings="$(python3 -B scripts/doc_hygiene_r1.py docs/project/open-issues.md)"
+    if [[ -n "${r1_findings}" ]]; then
+        while IFS= read -r finding; do
+            fail "${finding}"
+        done <<<"${r1_findings}"
+        note "See docs/records/README.md, 'Open-issue completion declarations (R1)'."
+        note "Preserve per-box evidence comments when moving a discharged entry."
     fi
 fi
 

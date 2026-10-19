@@ -19,6 +19,13 @@ body records no pending or deferred work. The status line alone is not enough, a
 theoretical caveat — at the 2026-09-13 pass, 16 of the 33 entries labelled `RESOLVED` still carried
 an unticked box or pending prose, and they stayed. Read the boxes, not the label.
 
+**R1 completion declaration, 2026-10-19.** A terminal entry with no unchecked boxes must
+declare `- **Outstanding:** none` or `- **Outstanding:** work: <remaining obligation>` in
+its header, before the first subheading. The former requires archival; the latter keeps
+the entry live. An absent declaration requires a residual-work review, not automatic
+archival. HTML comments and fenced examples cannot supply declarations or unchecked boxes.
+See [the R1 authoring rules](../records/README.md#open-issue-completion-declarations-r1).
+
 > **Changed 2026-09-13.** This file previously said "Entries stay in this file after they are
 > resolved, so file membership is not an open/closed signal". That sentence was agent-written, not
 > owner policy, and it made `/reopen`'s removal condition — "the document source no longer lists the

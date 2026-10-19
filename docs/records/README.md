@@ -58,6 +58,41 @@ where the two conflict:
 - Resolved open issues are **not** records — they live in
   [`../project/open-issues-resolved.md`](../project/open-issues-resolved.md).
 
+### Open-issue completion declarations (R1)
+
+The 2026-10-19 R1 update removes keyword-based completion inference from
+`scripts/doc-hygiene.sh`. Historical evidence, negation and another issue's state
+must not decide whether an entry stays in the live register.
+
+For an entry in `docs/project/open-issues.md` whose Status is `RESOLVED`, `CLOSED`,
+`WONTFIX` or `DUPLICATE`:
+
+- An unchecked box already records live work; no extra declaration is required.
+- With no unchecked boxes, put exactly one declaration in the entry's header,
+  beside Status and before its first subheading: `- **Outstanding:** none` or
+  `- **Outstanding:** work: <concrete remaining obligation or ticket pointer>`.
+- `none` means the author has checked all residual work, including obligations in
+  prose. The entry is discharged and must move verbatim to
+  `docs/project/open-issues-archive.md`, with its archive-index link updated.
+- `work:` keeps an entry live even if its existing verification boxes all tick.
+  It must name a nonempty obligation. Missing, duplicate or malformed declarations
+  fail the gate; `none` also fails when an unchecked box contradicts it.
+
+HTML evidence comments and fenced examples do not supply current declarations,
+unchecked boxes or entry boundaries. Fields under historical Update sections do
+not replace the current header. The gate checks structure; authors remain
+responsible for checking that the declaration accounts for every obligation.
+This keeps the existing status/checkbox signals and requires a declaration only
+where they cannot distinguish completion from residual work. Merely narrowing
+the old keyword scan would still misread negation and references to other issues.
+
+The R1 baseline is zero exempt entries. Its introduction required no exemptions:
+the four terminal entries then in the live register each had an unchecked box.
+The R2 shrink-only record pins are unchanged. Run the structural regressions with
+`python3 -B scripts/test_doc_hygiene.py` and the actual gate with
+`bash scripts/doc-hygiene.sh`. The gate also runs those regressions before checking
+the live register, so the new checker and its tests stay connected to the release lane.
+
 ### The two `status` fields
 
 Two `status` fields exist in this store and they answer different questions. Audit tooling that
