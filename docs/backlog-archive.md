@@ -4,8 +4,8 @@ title: "Backlog — Archive"
 description: "Discharged backlog entries moved verbatim out of docs/backlog.md, kept for audit and historical context."
 tags: [project-control]
 generated:
-  by: claude-code/claude-opus-5-5
-  at: 2026-10-18T19:20:41Z
+  by: codex/gpt-6
+  at: 2026-10-19T04:53:15Z
 status: deprecated
 ---
 
@@ -4008,3 +4008,125 @@ Ruled and shipped, no longer decisions:
 
 All nine are described in `CHANGELOG.md`'s `[Unreleased]` section, which is the migration-facing
 account of what changed and in which direction.
+
+
+# Resolved 2026-10-19 — record index summaries
+
+Ticket `a275d846-685b-4923-8752-e97dea4a7fff` resolved in `52e601c`; the entry below is preserved verbatim after its Type 2 to Type 1 reassessment.
+
+## Bring four docs/index.md record summaries up to date where the records' own descriptions lag their amendments
+
+- **Type:** 1
+- **Verified:** yes, in part — reopen 2026-10-18 reproduced only part of the claim at HEAD 4cadcef, and this entry describes that part alone; the rest is in the verdict comment on the ticket
+- **Sources:** ticgit:a275d846-685b-4923-8752-e97dea4a7fff
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+docs/index.md is the repository-wide documentation index, and each line in it carries a short summary that is supposed to copy the target document's frontmatter 'description:' field. Four of those summaries still describe a decision record as it stood before its own later amendments. AD-0049 is summarised as 'Closed' although the catalogue lists it as active. AD-0053 is summarised as 'Design baseline.' although most of its sub-phases have shipped. AD-0064 is summarised as being implemented in a plan that has been removed from the repository. MADR-0027 is summarised as 'Implemented.' with no mention that its permanent rejection was reversed into a deferred opt-in. For three of the four, the usual fix of copying the record's description does not work, because the description is itself older than the record's latest amendment.
+
+### Background
+
+The finding comes from the 2026-09-14 run of the reconcile-docs command, which compared every docs/index.md summary with its target's frontmatter description and filed thirteen that disagreed. docs/index.md follows OKF (the project's documentation-metadata format), in which an index line's summary normally copies the target's 'description:' field. Records under docs/records/ are content-immutable. They change by appending dated '## Amendment' sections, and docs/records/index.yaml is the catalogue whose 'status:' field gives each decision's lifecycle (active, superseded, archived). On 2026-09-20 commit 06424d3 refreshed eight of the thirteen lines, and the docs/design-notes/index.md sibling now agrees with docs/index.md. A ninth, DCR-009, turned out to be a truncation of the current description rather than stale text. The same commit refused to mirror AD-0049, AD-0053 and AD-0064, and recorded the reason in its message and in a comment on this ticket. Each of those records was amended again after its description was last written, so copying the description would put outdated text into the index. AD-0049's description says to revisit 'when the OI-0065-001 Windows CI job lands', but its 2026-09-03 amendment says that job 'will never land', because architecture decision AD-0070 adopts no hosted CI. AD-0053's description says D2 landed 'additively behind v2-api', but its 2026-09-10 amendment says the reshape itself has landed. AD-0064's description stops before its 2026-09-06 owner ruling on the write side. MADR-0027 was held back that day by a run-level block on anything touching project scope, which docs/log.md later judged over-broad. Its description ('Implemented; amended 2026-07-20 — reversed to deferred opt-in.') still matches the record, whose 2026-09-02 amendment is a pause, not a second reversal. The root cause named in 06424d3 is structural. docs/records/README.md keeps a record's description in step only when a successor record supersedes it, so an amendment inside the record itself creates no sync duty. As a result, the descriptions drift, and so does everything that mirrors them. AD-0053 is over the store's 400-line cap (512 lines, four amendments) and pinned in scripts/doc-hygiene.sh, so it cannot take a further amendment. A precedent exists: the 2026-10-16 record AD-0076 corrected DCR-012 through a new focused record and deliberately left DCR-012's outdated description in place. While these four lines stand, a reader browsing the index sees the wrong lifecycle for four decisions, including one ('Closed') that contradicts the catalogue. Re-evaluated 2026-10-19 as type 1: the selected route maintains explicit index summaries from the governing amendments, with dated markers identifying the deliberate departure from stale frontmatter. Done means each of the four lines states the record's current position, by whichever route was chosen.
+
+### Options
+
+**Selected 2026-10-19:** Option B, with dated amendment markers on all four current summaries and a corrected hand-maintenance description in the citation waiver. This fixes the local drift without changing immutable record bodies or introducing a new supersession schema. The comparison below records the alternatives considered.
+
+Option A — refresh the lagging descriptions, then mirror (proposed by reopen). Rewrite the frontmatter 'description:' of AD-0049 and AD-0064 to summarise their latest amendments, then copy them into docs/index.md, as was done for AD-0064 on 2026-09-03 when an amendment and a description refresh landed together. Effort is small and the change is reversible. The blast radius is the two record files' frontmatter plus the index. No new record is needed if a frontmatter refresh is accepted as outside the content-immutability rule; the README is silent on non-supersession refreshes. AD-0053 is the hard case. It is pinned over the cap, and the AD-0076 precedent left a pinned record's stale description alone and wrote a focused successor record instead. So under this option AD-0053 needs either an explicit decision that a frontmatter refresh is not an amendment, or a new focused record. Option B — hand-write the glosses (source: the 2026-09-08 commit c419c69, which wrote status glosses by hand for DCR-012 to DCR-015 and others). Write each of the three index lines to state the record's latest amendment, and leave the record descriptions untouched. Effort is smallest and no file under docs/records/ is touched. The cost is that index and description then disagree on purpose, and the next mirror pass will flag them again unless the departure is marked. Option C — fix the cause (source: 06424d3's message, 'A structured supersession relation is a design change and belongs in a DCR'). Add a design change record defining how a record's own amendments propagate to its description, or a structured superseded-by field, then mirror. This has the largest effort and blast radius (every record and the reconcile tooling) and needs a new record. It is the only option that stops recurrence. In every option the MADR-0027 line is mirrored directly, because its description is accurate. The DCR-009 truncation needs nothing. The waiver in tests/record_citations_test.rs that calls docs/index.md 'regenerated rather than hand-edited' can be reworded alongside. The selected route does not require changing pinned frontmatter.
+
+### Evidence
+
+- docs/index.md: '* [AD: Reject R0065-0017 — Windows rename locked-file retry test](records/AD-0049-reject-r0065-windows-rename-retry-test.md) - Closed'
+- docs/index.md: AD-0053 entry ends '- Design baseline.'; AD-0064 entry ends '- Implementation in deferred-OI-closure plan Phase 1.'; MADR-0027 entry ('AD: This Library Does Not Produce Encrypted Archives') ends '- Implemented.'
+- docs/records/AD-0049-reject-r0065-windows-rename-retry-test.md description: 'still active — revisit when the OI-0065-001 Windows CI job lands (amended 2026-08-04, §B)'; its '## Amendment (2026-09-03, AD-0070 — the trigger is a recorded Windows run, not a CI job)' says that trigger 'names something that will never land'
+- docs/records/AD-0053-r0068-group-d-architectural-pass-design-baseline.md description: 'D2 additively behind v2-api'; '## Amendment (2026-09-10, … D2's reshape landed, and it needed a second half D2 did not name)'; 512 lines, 4 amendments, pinned in scripts/doc-hygiene.sh
+- docs/records/AD-0064-r0075-non-utf8-path-policy-option-a.md: description ends at the 2026-09-03 ruling; '## Amendment (2026-09-06, owner ruling — the write side rejects, and the two add paths now agree)'
+- docs/records/MADR-0027-reject-encrypted-archive-creation.md description: 'Implemented; amended 2026-07-20 — reversed to deferred opt-in.'; 2026-09-02 amendment: 'This is a pause, not a second reversal.'
+- docs/records/index.yaml: AD-0049, AD-0053, AD-0064, MADR-0027 all status: active
+- commit 06424d3 (2026-09-20) mirrored 8 of the 13 lines and withheld AD-0049, AD-0053, AD-0064; commit 588d64e (2026-09-13) removed the deferred-OI-closure plan
+- commit f36a41b (2026-10-16): AD-0076 corrects DCR-012 by a focused record and leaves DCR-012's description as is
+- tests/record_citations_test.rs HISTORICAL_DOCUMENTS waiver for docs/index.md: 'it is regenerated rather than hand-edited'
+- ticket a275d846 and its 2026-09-20 comment
+
+
+
+# Resolved 2026-10-19 — RAR integrity recovery
+
+Tickets `6830d822-5e56-4bcd-acd8-ae5a78f5790d` and `5c74fd19-6ad7-4e89-8b4c-0014a81be591` resolved in `07e38cf`; the entries below are preserved verbatim.
+
+## RAR integrity check aborts at the first damaged file instead of reporting it and testing the rest
+
+- **Type:** 1
+- **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
+- **Sources:** ticgit:6830d822-5e56-4bcd-acd8-ae5a78f5790d
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Archive::validate_integrity, and the RAR backend's test_integrity underneath it, is meant to return a report that names every damaged file and confirms the others. For RAR archives it never does: as soon as one file fails its checksum, the walk tries to step past it, that step fails, and the whole call returns an OperationBlocked error listing only the damaged files found so far. The cause sits in the vendored UnRAR library, which keeps one process-wide error code that only opening an archive resets, so every later call repeats the failure; and the step the crate uses to move on would also skip the file after the damaged one.
+
+### Background
+
+This item came from a source trace of how the crate's RAR wrapper uses the vendored UnRAR 7.13 library, written up on 2026-10-16 as docs/architecture/insight/unrar-file-bridge.md (finding F1) and filed as TicGit ticket 6830d822; TicGit is the repository's local ticket tracker. The first reader worked from source only; a second reader reproduced it on 2026-10-18 with a probe program built against commit 4cadcef and archives made with the RARLAB rar 7.23 command-line tool. UnRAR is RARLAB's C++ decompression library, compiled by this crate from src/ffi/native/unrar/ and called through a foreign function interface (FFI): Rust declarations of UnRAR's C entry points in src/ffi/unrar.rs, wrapped by the UnrarArchive type in src/ffi/wrapper.rs. UnRAR reports failures through one global object, ErrHandler, whose exit code only ever gets worse: ErrorHandler::SetErrorCode raises it and never lowers it, and the only reset a library caller can reach is 'ErrHandler.Clean()' at the start of RAROpenArchiveEx, the open call. RARReadHeaderEx (read the next file header) and RARProcessFile (test, extract or skip the current file) both end with 'return Data->Cmd.DllError!=0 ? Data->Cmd.DllError : RarErrorToDll(ErrHandler.GetErrorCode());', so after one checksum failure they keep returning ERAR_BAD_DATA (code 12), and the per-handle DllError field the failure sets is cleared only by the next RARProcessFile. The crate's test_integrity records a file as damaged when RAR_TEST returns ERAR_BAD_DATA, then calls RARProcessFile with RAR_SKIP to move on (a recovery added for review finding R0075-0060), and returns OperationBlocked if that skip fails (review finding R0080-0020). The probe showed the skip always fails after a checksum failure: on a three-file archive whose second file had one damaged byte, test_integrity and validate_integrity both returned OperationBlocked naming only b.txt, for stored and compressed data alike, while the unrar t command reported one bad file and two good ones. It also showed the skip is mispositioned even when it succeeds: after testing a file UnRAR has already read the next file's header, so RAR_SKIP jumps over that next file; on a healthy archive, testing a.txt and then skipping landed on c.txt. AD-0073, the architecture decision record (ADR) that defines integrity-scan outcomes, says per-file corruption is recorded and the walk continues, so RAR breaks the crate-wide contract; the integrity tests use only healthy RAR fixtures, which is why the suite never noticed. AD-0019, the record behind the process-wide UNRAR_LOCK mutex, describes the global state it protects as 'file-pointer registries and codec scratch buffers' and calls each FFI call 'self-contained'; the vendored tree has no such registry (File::RemoveCreated is declared in file.hpp and defined nowhere), and the sticky error code is exactly the cross-call state that record says does not exist. Two neighbouring tickets share the root cause but not the fix: b614375a covers other threads swapping error codes between the per-call lock acquisitions, and 5c74fd19 covers this same recovery skip double-counting a damaged file that spans volumes; this item reproduces on a single thread, so an operation-wide lock would not change it. It is classed as ready work (type 1) because the done-state is a testable report and a route exists that changes only wrapper.rs; the AD-0019 amendment is an owner's call that does not gate the code. Done looks like a committed damaged-payload fixture on which validate_integrity returns Ok, naming exactly the damaged file and testing every other file once.
+
+### Options
+
+Route A (proposed by reopen): reopen instead of skipping. After RAR_TEST reports damage, record the file, drop the handle, take a new one with fresh_handle (which revalidates the file identity and calls RAROpenArchiveEx, the one call that resets ErrHandler, and starts with DllError at 0), walk it forward by listing position to the file after the damaged one, folding continuation headers the way extract_file_core already does, and resume testing. On a non-solid archive RAR_SKIP only seeks, so the cost is one open and a header walk per damaged file. On a solid archive RAR_SKIP decodes everything before its target, so the cost grows with the number of damaged files, and whether later files in a damaged solid stream can be trusted is open; AD-0073's IntegrityScanAborted error is the existing class for 'the scan cannot trust the rest', and the ticket scopes the fix to non-solid archives. Route B (proposed by reopen): patch the vendored dll.cpp so RARReadHeaderEx and ProcessFile reset ErrHandler, and RARReadHeaderEx resets DllError, before working. That removes the stickiness for every caller, but the misplaced RAR_SKIP still has to go; the vendored tree carries no local code changes today, every UnRAR upgrade would have to re-apply the patch, and the hermetic-build record AD-0039 would have to say the tree is patched. Neither route fixes the cross-thread case, which stays with ticket b614375a. For either, build the fixture first (non-solid RAR5, three or more files, one flipped data byte in file 2, generated with rar as scripts/generate-rar-fixtures.sh does for the other RAR fixtures), add the failing test, then change the walk; RAR tests keep their file_serial(rar) attribute. Separately (source: ticket acceptance criteria), the owner decides whether AD-0019 takes a dated amendment naming the real global state (ErrHandler, the Rijndael and RAR3 decode tables built on first use, and the further process-wide effects that ticket 9b933d97 describes; details are in that ticket) and stating that the lock serialises calls but does not isolate error state; ticket 9b933d97 asks for its decisions to be recorded in the same place, so one amendment could serve both.
+
+### Evidence
+
+- src/ffi/native/unrar/errhnd.cpp ErrorHandler::SetErrorCode: 'case RARX_CRC: if (ExitCode!=RARX_BADPWD) ExitCode=Code;'; ErrorHandler::Throw calls SetErrorCode(Code) before 'throw Code'
+- src/ffi/native/unrar/dll.cpp: 'ErrHandler.Clean();' appears only in RAROpenArchiveEx; 'Data->Cmd.DllError=0;' only in RAROpenArchiveEx and ProcessFile
+- src/ffi/native/unrar/dll.cpp RARReadHeaderEx and ProcessFile: 'return Data->Cmd.DllError!=0 ? Data->Cmd.DllError : RarErrorToDll(ErrHandler.GetErrorCode());'
+- src/ffi/native/unrar/extract.cpp, checksum failure: 'ErrHandler.SetErrorCode(RARX_CRC);' and 'Cmd->DllError=ERAR_BAD_DATA;'
+- src/ffi/wrapper.rs UnrarArchive::test_integrity: recovery 'RARProcessFile(fresh.handle, RAR_SKIP, ...)' and the message 'RAR integrity walk could not advance past a damaged entry'
+- Second-reader probe 2026-10-18 at commit 4cadcef: damaged three-file RAR5 (stored and compressed) gave OperationBlocked from both test_integrity and validate_integrity, 'damaged files found so far: [b.txt]'
+- Second-reader raw FFI probe 2026-10-18: healthy archive, RAR_TEST a.txt then RAR_SKIP, next header c.txt; damaged archive, RAR_TEST b.txt 12, RAR_SKIP 12, next read end of archive; a healthy handle opened earlier returned 12 until another archive was opened
+- docs/records/AD-0019-unrar-process-wide-mutex.md: 'process-global mutable state (file-pointer registries and codec scratch buffers)'; 'each FFI call is self-contained'
+- src/ffi/native/unrar/file.hpp: 'static bool RemoveCreated();' declared and defined nowhere
+- docs/records/AD-0073-integrity-scan-aborted-is-a-third-class.md: 'Per-entry corruption is recorded, and the walk continues.'
+- docs/architecture/insight/unrar-file-bridge.md, finding F1 (commit e63a0f8, 2026-10-16)
+- ticket b614375a (cross-thread error-code swapping), ticket 5c74fd19 (double count of a damaged split entry), ticket 9b933d97 (other process-wide UnRAR effects; details in that ticket)
+
+
+## Make the RAR integrity walk skip split-file continuation headers, so a damaged file spanning volumes is reported once
+
+- **Type:** 1
+- **Verified:** yes — 2026-09-13, from the ticket
+- **Sources:** ticgit:5c74fd19-6ad7-4e89-8b4c-0014a81be591
+- **First seen:** 2026-09-13
+- **Last seen:** 2026-10-19
+
+### Description
+
+`UnrarArchive::test_integrity` in `src/ffi/wrapper.rs` is the walk behind `validate_integrity()` for RAR. Unlike `walk_entries`, `extract_all_with_options`, `extract_file_core` and `stream_payload_to_sink_by_listing_id` in the same file, it does not skip continuation headers (`RHDF_SPLITBEFORE`, the flag on the part of a split file that begins in a later volume). On a healthy archive this does no harm. The UnRAR source suggests that after a damaged split file, the walk's recovery skip can stop on the next volume's continuation header. The walk would then test that header as if it were a new file and could report the same path again. No fixture exists that can show the behaviour, and landing the three-line fix needs one.
+
+### Background
+
+In a RAR (Roshal archive) multi-volume set a file can span volumes, and every later part starts with a header flagged `RHDF_SPLITBEFORE`. Ticket 3b4d1574 (resolved) fixed multi-volume extraction by folding those headers into their predecessor, first in `walk_entries` (the listing) and then in the extraction walks, so positional indexes match the coalesced listing. Each of those walks reads headers with `read_header_with_flags()` and acts on `flags & RHDF_SPLITBEFORE != 0`: the listing folds the header into the entry it collected last (`let Some(prev) = entries.last_mut()`), and the three extraction and streaming walks skip it when `entry_idx > 0`. `test_integrity` reads headers with `read_header()`, which discards the flags, and has no such guard. That ticket never named it, because on the happy path `RARProcessFile(RAR_TEST)` goes through UnRAR's `ExtractCurrentFile`, which merges the volumes itself, so no continuation header is ever seen. The damaged path differs. On `ERAR_BAD_DATA` or `ERAR_BAD_ARCHIVE` the walk records the file and issues an explicit `RAR_SKIP` (the recovery skip added for review finding R0075-0060). In the vendored `src/ffi/native/unrar/dll.cpp`, `ProcessFile`'s skip branch for a non-solid archive calls `MergeArchive(Data->Arc,NULL,false,'L')` and can return positioned on the next volume's header. `validate_integrity` in `src/inspection.rs` sets `validated` to the regular-file count minus `failed.len()`, and returns a `Corruption` error when `failed.len()` exceeds the file count (the over-saturation guard from review finding R0070-0063). So a duplicate would show up either as a repeated path with too few files counted as validated, or as that error in place of a report. The ticket deliberately left the walk alone, because the project has refused fixes with no test behind them before. `tests/fixtures` holds only valid multi-volume sets (`test_multivol.part1.rar` to `part3`, `test_multivol_tail.*`, and the `test_multivol_boundary` pair added on 2026-10-18) and no damaged RAR. `scripts/generate-rar-fixtures.sh` builds valid archives with the RARLAB `rar` tool, so a damaged fixture means hand-editing bytes in a committed binary and pinning how the library classifies the result. A later source trace, section F1 of `docs/architecture/insight/unrar-file-bridge.md`, and ticket 6830d822 predict something else. They say UnRAR's process-global error code stays set after a CRC (cyclic redundancy check) failure, so the next header read on any handle reports failure too, and the walk would more likely end in an error before anything could be counted twice. Both predictions come from reading source, not from running code. The same damaged fixture serves both tickets, and its first run will show which behaviour is real. It is Type 1 because the fix copies a guard the other walks already carry and nothing external blocks it. Done means a committed damaged multi-volume fixture, a regression test that shows the damaged file listed once with `validated + failed.len()` equal to the regular-file count, and the fold in `test_integrity`.
+
+### Options
+
+Method, in order (source: ticket 5c74fd19's acceptance criteria; step 2 proposed by reopen):
+1. Build the fixture: a non-solid multi-volume RAR whose split file has a corrupted payload byte, so `RAR_TEST` returns `ERAR_BAD_DATA` while the headers still parse. Commit it next to the existing `test_multivol*` sets, and record how it was made, because the generator script only makes valid archives.
+2. Run `validate_integrity()` on it before any code change and record what happens: a double count (this ticket's model) or an error caused by the sticky error code (ticket 6830d822's model).
+3. Switch `test_integrity` to `read_header_with_flags()` and add the same `flags & RHDF_SPLITBEFORE != 0 && entry_idx > 0` skip the extraction and streaming walks use.
+4. Pin the result: the damaged file appears once in `failed`, and `validated + failed.len()` equals the regular-file count.
+
+There are two genuine routes. One lands this ticket alone (source: ticket 5c74fd19). The other (proposed by reopen) does it together with ticket 6830d822 against the same fixture; if step 2 shows the sticky-code abort, the double count cannot be observed until 6830d822's behaviour is handled. Landing the fold without the fixture is ruled out by the ticket's own acceptance criteria.
+
+### Evidence
+
+- src/ffi/wrapper.rs `test_integrity`: `while let Some(entry) = fresh.read_header()? {` with no `RHDF_SPLITBEFORE` check
+- src/ffi/wrapper.rs `test_integrity`: `ERAR_BAD_DATA | ERAR_BAD_ARCHIVE => { failed_files.push(entry.path.clone()); }` followed by `RARProcessFile(fresh.handle, RAR_SKIP, ...)`
+- src/ffi/wrapper.rs `extract_all_with_options`, `extract_file_core`, `stream_payload_to_sink_by_listing_id`: `if flags & RHDF_SPLITBEFORE != 0 && entry_idx > 0 {`
+- src/ffi/wrapper.rs `walk_entries`: `if flags & RHDF_SPLITBEFORE != 0 && let Some(prev) = entries.last_mut()`
+- src/ffi/native/unrar/dll.cpp `ProcessFile`: `Operation==RAR_SKIP && !Data->Arc.Solid)` ... `if (MergeArchive(Data->Arc,NULL,false,'L'))`
+- src/inspection.rs `validate_integrity`: `let validated = file_count - failed.len();` and the over-saturation `Corruption` guard
+- tests/fixtures: test_multivol.part1.rar..part3.rar, test_multivol_tail.part1.rar..part3.rar, test_multivol_boundary.part1.rar..part2.rar (added 2026-10-18); all valid, no damaged RAR fixture
+- docs/architecture/insight/unrar-file-bridge.md section F1 (advisory, not executed)
+- ticket 6830d822 (sticky UnRAR error code in test_integrity, state new)
+- ticket 3b4d1574 (multi-volume fold, state resolved)
