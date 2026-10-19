@@ -616,13 +616,29 @@ fn korean_mirrors_are_never_read() {
             "translation artifact reached the page walker: {r}"
         );
     }
-    // And the mirrors really are there to be skipped, so this is not vacuous.
-    assert!(
-        repo_root().join("manual/reference/user/ko").exists()
-            || repo_root()
-                .join("manual/reference/user/en/errors-and-warnings.ko.md")
-                .exists(),
-        "no Korean mirror found at all; the exclusion may be passing vacuously"
+    // Translations are generated and Git-ignored, so a clean checkout need not
+    // contain any. Build the negative controls ourselves, with English pages
+    // that must still be returned so an empty walk cannot pass this test.
+    let fixture = tempfile::tempdir().unwrap();
+    // An ancestor outside the bundle must not affect language filtering.
+    let root = fixture.path().join("ko/manual");
+    let english = ["reference/user/en/page.md", "reference/user/koala/page.md"];
+    let mirrors = [
+        "reference/user/en/page.ko.md",
+        "reference/user/en/page.ko.extra.md",
+        "reference/user/ko/page.md",
+        "reference/user/ko/nested/page.md",
+    ];
+    for relative in english.iter().chain(mirrors.iter()) {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"fixture page\n").unwrap();
+        assert!(path.is_file(), "missing fixture: {}", path.display());
+    }
+    assert_eq!(
+        manual_pages::walk_manual_at(&root),
+        english.map(|relative| root.join(relative)),
+        "the walker must retain English controls and exclude every Korean mirror"
     );
 }
 

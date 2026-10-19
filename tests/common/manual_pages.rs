@@ -131,7 +131,15 @@ fn is_korean(path: &Path) -> bool {
 /// Every English markdown file in the bundle. Korean mirrors are rejected by
 /// path before any read.
 pub fn walk_manual() -> Vec<PathBuf> {
-    fn go(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Some(root) = bundle_root() else {
+        return Vec::new();
+    };
+    walk_manual_at(&root)
+}
+
+/// Walk a supplied bundle root with the same translation exclusions.
+pub fn walk_manual_at(root: &Path) -> Vec<PathBuf> {
+    fn go(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -143,20 +151,17 @@ pub fn walk_manual() -> Vec<PathBuf> {
                 if p.file_name().and_then(|n| n.to_str()) == Some("ko") {
                     continue;
                 }
-                go(&p, out);
+                go(root, &p, out);
             } else if p.is_file()
                 && p.extension().and_then(|x| x.to_str()) == Some("md")
-                && !is_korean(&p)
+                && !is_korean(p.strip_prefix(root).expect("entry is inside the bundle"))
             {
                 out.push(p);
             }
         }
     }
-    let Some(root) = bundle_root() else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    go(&root, &mut out);
+    go(root, root, &mut out);
     out
 }
 
