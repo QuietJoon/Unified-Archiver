@@ -15,7 +15,7 @@
 //!   both need the rlib `cargo build` produces, which a plain `cargo test`
 //!   does not refresh (see the stale-rlib note below), so in the default run
 //!   they would fail for anyone who had not just run `cargo build`.
-//! * The other four are **not** ignored and run on every `cargo test`:
+//! * The four snippet-collection checks are **not** ignored and run on every `cargo test`:
 //!   [`collection_is_not_vacuous`], [`fragment_blocks_are_not_compiled`],
 //!   [`control_fixture_shape_is_intact`] and
 //!   [`fragment_allowlist_is_not_stale`]. They parse the bundle and the
@@ -23,6 +23,7 @@
 //!   when the collection collapses, when a fence escapes both the compiled set
 //!   and the allowlist, when the allowlist grows far enough to swallow the
 //!   lane, or when the positive control's fixture is gutted.
+//!   The shared scratch-configuration helper's tests also run by default.
 //!
 //! What the default run deliberately cannot tell you is whether the snippets
 //! actually compile. Only the `--ignored` run answers that.
