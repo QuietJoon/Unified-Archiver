@@ -159,3 +159,23 @@ still cite the id as a tracker — `index.yaml` lists it under both AD-0019 and 
 names "OI-0026-004 (RAR)" among the canonical trackers whose existence made cross-document caveat
 deduplication unnecessary. Both are sound as pointers to this record and to AD-0019, and AD-0031's
 ruling does not turn on there being a register row; neither is edited.
+
+## Amendment (2026-10-19, ticgit `4ad2c177` / `e9fe0f07` — migrated record and index paths)
+
+Two adjacent Impacted artifacts rows above retain incomplete paths from the 2026-07-23
+consolidation. Read `docs/records/0019-…/0020-…/0021-…` as these three records, already named
+unambiguously in this DCR's Classification section:
+
+- [`AD-0019-unrar-process-wide-mutex.md`](AD-0019-unrar-process-wide-mutex.md)
+- [`AD-0020-additive-modification-options-extension.md`](AD-0020-additive-modification-options-extension.md)
+- [`AD-0021-per-entry-creation-progress.md`](AD-0021-per-entry-creation-progress.md)
+
+`redirects.yaml` maps their former `docs/architecture/decisions/0019-…`, `0020-…` and
+`0021-…` filenames to these `AD-` records. The similarly numbered `MADR-` records came from
+`docs/decisions/` and are different decisions.
+
+The next row's `docs/records/README.md` means the per-record catalogue, which now lives in
+[`index.yaml`](index.yaml) (authoritative machine-readable entries) and [`index.md`](index.md)
+(human-readable entries). Both contain AD-0019, AD-0020 and AD-0021; `README.md` explains the
+store's conventions and points to those indexes. These are path corrections, not unfinished
+re-sync work. The original table and earlier amendments remain unchanged.

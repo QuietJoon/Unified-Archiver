@@ -14,6 +14,11 @@ Retained for audit trail. Do not add new entries here — this is a closed 2026-
 condensed one-line-per-entry form, and mixing full-length bodies into it would give the file two
 incompatible shapes.
 
+**Legacy OI spelling:** zero-pad the first numeric component of a three-digit citation to four
+digits: for example, `OI-025-003` means `OI-0025-003`, and `OI-027-001` means `OI-0027-001`.
+This spelling rule does not imply that an entry survives here: `OI-026-004` / `OI-0026-004`
+is missing from the registers, as recorded in DCR-001's 2026-10-09 amendment.
+
 Discharged entries leaving [`open-issues.md`](open-issues.md) from 2026-09-13 onward go verbatim to
 [`open-issues-archive.md`](open-issues-archive.md) instead, which keeps their full bodies and
 per-box evidence comments.
