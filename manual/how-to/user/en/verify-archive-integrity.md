@@ -75,7 +75,7 @@ Two things to settle before you act on a result:
 - **`Err` and a non-empty `failed` are different answers.** A non-empty `failed`
   means those entries are damaged. An `Err` means the check could not be
   completed and there is no per-entry verdict: an I/O failure on the archive file
-  itself, a missing or wrong RAR password, or a backend reporting more failures
+  itself, a missing or wrong password (including missing ZIP credentials), or a backend reporting more failures
   than there are file entries (which returns `ArchiveError::Corruption` rather
   than saturating the subtraction).
 - **What a `failed` entry proves depends on the format.** ZIP compares each
@@ -200,7 +200,7 @@ use unified_archive::Archive;
 let a = Archive::open("backup.zip")?;
 let b = Archive::open("backup.7z")?;
 if a.calculate_manifest_digest()? == b.calculate_manifest_digest()? {
-    println!("same file contents");
+    println!("matching content fingerprints (CRC32 collisions remain possible)");
 }
 ```
 
@@ -247,8 +247,8 @@ Points to handle in your code:
   `Password`. Digests you recorded for AES ZIPs before that change were folds
   over the placeholder `0` and will not match either.
 
-  An AES ZIP is also the one case where a CRC-carrying format pays payload
-  cost: those entries are decrypted and read in full, by random-access seek into
+  CRC-less 7z entries and RAR entries without an exposed CRC32 also require
+  payload reads. AE-2 ZIP entries are decrypted and read in full, by random-access seek into
   the central directory rather than by a sequential walk. Duplicate paths are
   handled — an AES ZIP holding two names that normalise to one path (`sub/a.txt`
   and `sub\a.txt`) hashes each occurrence's own payload, because the read is
@@ -256,7 +256,12 @@ Points to handle in your code:
 
 If you also want the total uncompressed size, call
 `calculate_content_multiset_digest_and_size`, which returns
-`(String, u64)` from a single walk instead of two.
+`(String, SizedContentTotal)` from a single walk instead of two. Use
+`total.exact() -> Option<u64>` when every file must have a declared size;
+`None` means the listing left at least one size unknown. `sized_bytes()` gives
+the subtotal for entries with declared sizes, `is_complete()` says whether it
+covers all file entries, and `unsized_entries()` counts those omitted from the
+subtotal. These are metadata totals, not measured decoded lengths.
 `calculate_manifest_digest` and `calculate_manifest_summary` are thin shims over
 it; the "manifest" name is historical and misleading, since no manifest data
 participates.
@@ -277,9 +282,11 @@ println!("archive CRC: {:08X}", archive.calculate_archive_crc()?);
 Entries whose listing carries no CRC32 contribute nothing to the sum, so a ZIP
 and a TAR.GZ holding identical files do not agree. Comparing two archives with
 this value is only meaningful when every entry of both exposes a stored CRC32 —
-true for ZIP, 7z, and RAR, with AE-2 AES ZIP entries as the exception: their
-stored `0` is a placeholder, the listing reports no CRC32 for them, and an
-AES ZIP therefore sums only whatever plaintext entries it holds.
+something to check per entry rather than infer from the format. AE-2 AES ZIP
+uses a placeholder `0` that the listing reports as no CRC32. 7z CRCs are optional,
+and RAR exposes CRC32 only when the header's hash kind is CRC32; another hash
+kind does not become a CRC32. A mixed archive sums only entries whose listings
+actually expose one.
 
 A returned `0` is ambiguous three ways and the call cannot distinguish them: the
 archive is empty; no entry exposed a CRC32 so nothing was summed; or the sum

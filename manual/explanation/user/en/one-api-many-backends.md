@@ -160,7 +160,9 @@ writing to editing, and the facade is explicit about it rather than uniform abou
 Reading is the widest surface: every format the crate knows can be listed and extracted.
 Creation is narrower, and `ArchiveFormat::can_create` is the authority — notably, the standalone
 single-file compressors are read-only by an explicit scope decision, and ISO is read-only
-because libarchive's ISO support is. Modification is narrower still: ZIP and 7z only.
+because this crate does not bind an ISO writer. Libarchive has an ISO writer;
+the reason this crate omitted it is not recorded. Modification is narrower
+still: ZIP and 7z only.
 Encryption is read-only in the strong sense — encrypted RAR, RAR5, ZIP and 7z can be opened
 with a password, but supplying a password at creation time is refused outright. That ruling is
 recorded as MADR-0027. Pre-consolidation documents — `docs/API_REFERENCE.md` and the generated
@@ -170,7 +172,8 @@ resolves to no record at all; the source tree was brought onto the current id on
 opt-in", and until that opt-in ships the rejection stands. Streaming is not uniform
 either: only libarchive-backed formats hand you a reader that pulls from the archive as you
 read, while ZIP, 7z and RAR decode the selected entry first and hand you a cursor over the
-result. Multi-volume sets read end to end for RAR and RAR5 and not for split ZIP or 7z.
+result. Multi-volume sets read end to end for RAR, RAR5 and numeric 7z splits.
+ZIP split sets have filename grouping only; entry data is not read across segments.
 
 The streaming difference is the one most likely to surprise you at scale, and it is the subject
 of [Streaming and memory behaviour](../../../explanation/developer/en/streaming-and-memory.md).

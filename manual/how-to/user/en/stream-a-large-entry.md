@@ -109,17 +109,25 @@ three.
   the effective entry limit the backend still receives. Use it for trusted
   input, or wrap the result in your own budget (see the next section).
 
-Under either cap, over-production is an error and never a silent stop. Once the
+The point where an error appears depends on the backend. ZIP, 7z and RAR decode
+before returning a reader, so a mismatch with the declared size — under or over —
+can fail `extract_to_stream` itself with `ArchiveError::Corruption`. Their
+materialisation budgets can also refuse oversized payloads before a reader exists.
+
+For a returned reader, over-production under either cap is an error and never a silent stop. Once the
 cap is reached the reader probes one more byte: a genuine end of data yields
 `Ok(0)`, while another available byte yields `io::Error` of kind
 `io::ErrorKind::InvalidData` whose message names the cap ("stream emitted more
 than the N byte cap"). Under `DeclaredSize` with a known declared size,
 truncation is reported by a different kind — `io::ErrorKind::UnexpectedEof`,
 message "entry truncated: stream ended after N of the declared M bytes" — so you
-can tell a truncated source (retry, re-download) from a hostile one (reject).
+can distinguish under-production from over-production. Neither error kind by
+itself establishes whether the cause was malicious.
 That verdict is sticky: retrying the read repeats the error instead of falling
 through to `Ok(0)`. Read both as statements about the archive, not about your
-buffer size.
+buffer size. Consume the reader through EOF to obtain this verdict: stopping
+after the declared byte count without the final read can miss the extra-byte
+probe. `Cap(n)` is only a budget and does not assert that exactly `n` bytes exist.
 
 ## Track size and progress
 

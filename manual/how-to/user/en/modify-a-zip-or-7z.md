@@ -112,11 +112,12 @@ across](#what-the-commit-does-not-carry-across).
 ## Queue the changes
 
 Every one of these calls only records an intent. They validate the archive-internal path
-immediately and return `InvalidPath` for an empty name, a name containing NUL, a leading
-`./`, a `..` segment anywhere, or an absolute or drive-prefixed path (backslashes are
-normalised to forward slashes before that check, so `..\..\evil` is rejected on Unix too).
-The check reads the name as `std::path::Components`, which normalizes away every `.` except
-a leading one, so `a/./b` passes and is stored as written.
+immediately and return `InvalidPath` for an empty name, NUL, empty segments, any
+`.` or `..` segment, or an absolute path. Under the default portable policy,
+drive prefixes, colons, trailing dots/spaces and Windows reserved device names
+are also refused. Backslashes are normalised before splitting the segments, so
+`..\..\evil` is rejected on Unix too. Interior dots such as `a/./b` are rejected;
+the check does not rely on `std::path::Components`.
 
 Additions:
 

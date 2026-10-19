@@ -61,7 +61,7 @@ let limits = ExtractionLimits::builder()
     .max_compression_ratio(CompressionRatio::whole(200)?)
     // Ceiling on an SFX payload staged to a temporary file.
     .max_sfx_payload_size(Cap::Limited(1024 * 1024 * 1024))
-    // Opt in to strict path rejection (see the caveat below).
+    // Reject unsafe entry names before extraction.
     .reject_unsafe_paths(true)
     .build();
 ```
@@ -79,16 +79,17 @@ Notes on the individual setters:
   builds an arbitrary rational. Both return `Result` and reject a zero numerator
   or denominator with `ArchiveError::OperationBlocked`, so the `?` above is
   required.
-- `reject_unsafe_paths(true)` records your intent but **does not change
-  behaviour yet**. The flag has a typed home on `ExtractionLimits` and defaults
-  to `false`; the strict-reject code path is still deferred, so unsafe path
-  components are repaired rather than rejected either way. Setting it is
-  harmless and future-proof, not protection you can rely on today.
-- `max_sfx_payload_size` is likewise recorded but not yet consumed. Its default
-  is 16 GiB, and every SFX staging path — `Archive::open_sfx`,
-  `Archive::open_with_sfx_progress`, `Archive::open_at_offset`, and
-  `Archive::open_encrypted` on an SFX — reads that built-in constant directly,
-  because none of those entry points takes a limits argument.
+- `reject_unsafe_paths(true)` refuses unsafe components during the shared
+  extraction preflight with `OperationBlocked` labelled `"extract"`, before
+  destination creation or payload decoding. The default `false` repairs those
+  components instead.
+- `max_sfx_payload_size` constrains staging when passed at open time to
+  `Archive::open_sfx_with_limits`, `Archive::open_with_sfx_progress_and_limits`,
+  or `Archive::open_at_offset_with_limits`. Putting it only in later extraction
+  options cannot constrain the earlier copy. Bare openers and encrypted-SFX
+  fallback use 16 GiB; in-place ZIP, RAR and 7z opens do not use the staging cap.
+  These three custom-limit openers are currently legacy-facade methods without
+  typed `ReadArchive` equivalents.
 
 Every ceiling has an explicit opt-out. `Cap::Unlimited` removes one ceiling
 (`.max_total_size(Cap::Unlimited)`), and
@@ -187,7 +188,7 @@ here — not as an error.
 ```rust
 use unified_archive::error::ArchiveWarning;
 
-for warning in &result.warnings {
+for warning in result.warnings() {
     match warning {
         ArchiveWarning::SkippedSymlink { path, target } => {
             eprintln!("symlink not created: {path} -> {target:?}");
@@ -228,10 +229,10 @@ let options = ExtractionOptions::new(destination)
 match archive.extract_all(options) {
     Ok(result) => { /* ... inspect result.warnings() ... */ }
 
-    // Limit breached, or a namespace/overwrite conflict in the preflight.
+    // Resource/path policy, or a namespace/overwrite conflict.
     Err(ArchiveError::OperationBlocked { operation, reason }) => {
-        if operation == Operation::ExtractAll.to_string() {
-            eprintln!("extract_all refused: {reason}");
+        if operation == Operation::Extract.to_string() {
+            eprintln!("extraction policy refused: {reason}");
         } else {
             eprintln!("refused during {operation}: {reason}");
         }
@@ -257,11 +258,13 @@ match archive.extract_all(options) {
 }
 ```
 
-The `operation` field is a `String` carrying the entry point's stable label.
-Compare it against `Operation::ExtractAll.to_string()` and friends, as the first
-arm does, rather than against a hand-written literal; `Operation` is also
-`#[non_exhaustive]`. `ArchiveError` is `#[non_exhaustive]` too, so the wildcard
-arm is mandatory.
+The `operation` field is a `String` identifying the failing stage. Shared
+resource and strict-path checks use `Operation::Extract` (`"extract"`), even
+when invoked by `extract_all`; the listing budget uses `"list_files"`.
+Overwrite checks can retain the entry point's label, such as `"extract_all"`.
+Use the corresponding `Operation` value where available, and preserve other
+labels in diagnostics. `Operation` and `ArchiveError` are `#[non_exhaustive]`,
+so keep a fallback arm.
 
 Which limit fired is in `reason`, as prose: too many entries, a file over
 `max_file_size`, a cumulative total over `max_total_size`, or a compression ratio

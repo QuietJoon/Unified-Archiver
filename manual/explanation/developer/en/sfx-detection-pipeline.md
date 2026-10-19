@@ -195,12 +195,23 @@ accept is a coverage gap — a payload whose signature sits past 1 MiB is report
 as not an SFX, silently, because a detector that reads further to be sure would
 give up the property that makes it cheap enough to run on everything.
 
-The genuinely expensive step is not detection but staging, and AD 0040 bounds
-that separately: opening a payload copies the tail to a temporary file, and the
-copy is capped at 16 GiB before the tempfile is created. AD 0040 is explicit that
-this is a blast-radius bound and not an integrity check — a 15 GiB payload that
-is corrupt is still copied in full before a backend rejects it. Detection bounds
-the prefix; staging bounds the suffix; neither number constrains the other.
+Staging can be expensive, but opening does not always stage. ZIP, RAR and 7z
+first try an in-place route gated by an executable filename and a signature at
+the chosen offset. ZIP also requires agreement with its central-directory archive
+offset; RAR rejects an earlier competing signature or an offset beyond the SDK's
+scan reach; 7z uses a window whose byte zero is the chosen offset. A declined
+constructor falls back to staging. Libarchive-backed payloads and inputs without
+the executable extension also stage. `payload_access()` reports the actual route.
+
+AD 0040 bounds that copy separately, at 16 GiB by default and before the tempfile
+is created. The legacy `Archive` methods `open_sfx_with_limits`,
+`open_with_sfx_progress_and_limits` and `open_at_offset_with_limits` accept a
+custom `max_sfx_payload_size`; bare openers and encrypted-SFX fallback use the
+default. The typed API currently lacks those three custom-limit forms. This cap
+does not restrict an in-place open. A corrupt 15 GiB payload routed to staging
+can still be copied in full before its backend rejects it: the ceiling limits
+copy cost, not integrity. Detection bounds the prefix; staging bounds the copied
+suffix; neither number constrains the other.
 
 ## The stub taxonomy, and why `Unknown` is in it
 

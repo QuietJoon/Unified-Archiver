@@ -171,9 +171,13 @@ Two boundaries matter. First, resolved entries are project tracking, not decisio
 `docs/project/open-issues-resolved.md` holds an older batch of them as an audit trail that takes
 no new entries, and the store README states plainly that resolved open issues are not records. If
 you want the ruling, look in `docs/records/`; if you want the work history, look in the ledger.
-Note that entries are no longer relocated on resolution — the active file retains them, so many of
-its entries carry a status line reading `RESOLVED`. Trust the status line rather than which file
-an entry sits in. Second, straightforward
+Newly discharged entries move verbatim to `docs/project/open-issues-archive.md`,
+with an archive-index link left in the live register. A terminal status alone
+does not discharge an entry: unchecked verification or remaining prose obligations
+keep it live. Under the current R1 rules, a terminal entry with no unchecked boxes
+must declare `Outstanding: none` or `Outstanding: work: <remaining obligation>`
+in its header. `none` requires archival; `work:` keeps the named obligation live.
+The exact field syntax is documented in the records README. Second, straightforward
 test-hygiene fixes are removed outright without an archive entry — the ledger is not a changelog.
 
 ## How this differs from the TicGit backlog

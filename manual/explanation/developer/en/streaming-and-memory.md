@@ -69,10 +69,11 @@ reader rather than giving one away.
   solid blocks, which is fundamentally at odds with yielding a reader back to
   the caller. AD 0035 recorded the investigation against 0.19.4, the two
   rejected workarounds, and the deferral.
-- **RAR.** The UnRAR SDK's model is extraction to disk. The wrapper stages the
-  entry into a `tempfile::TempDir`, reads the staged file back into a `Vec<u8>`,
-  and wraps that. There is no point in the SDK's flow where an in-memory pull
-  is available.
+- **RAR.** The current pull-reader wrapper stages the entry into a
+  `tempfile::TempDir`, reads it back into a `Vec<u8>`, and wraps that. This is a
+  wrapper choice, not an SDK requirement: UnRAR supplies decoded blocks through
+  `UCM_PROCESSDATA`, and the separate sink route already consumes those blocks
+  under `RAR_TEST` without writing a file.
 
 So the uniform type is a deliberate API choice — one call, one reader, whatever
 the container — and the non-uniform memory profile is inherited from what the
@@ -85,14 +86,18 @@ IG-004-01 filed this in January 2025 (Review 0004) and the disposition was
 REJECT with reasons that still read as reasonable: true streaming needed a
 refactor across every FFI backend, memory was already bounded by single-entry
 size rather than archive size, and the constraint was documented. The general
-gap is tracked as DEF-004 in `docs/project/stub-manifest.md`, which since the
-removal of the piz ZIP backend names the three buffered backends that remain, and
-AD 0035 closed the 7z half as deferred pending upstream support, with explicit
-revisit triggers.
+gap was tracked as DEF-004 in `docs/project/stub-manifest.md`. It closed on
+2026-09-05 after the AD 0035 amendment changed the criterion to payload delivery
+into a caller-supplied sink without a temporary file. All four backends now
+implement `stream_payload_to_sink_by_listing_id`: ZIP, 7z and libarchive read in
+64 KiB chunks, and UnRAR forwards its decoder callback. The content-multiset
+digest uses this route. The v2 member-fingerprint scan also processes payloads
+incrementally in one backend traversal.
 
-What has actually changed since is not the buffering. It is that the bounded
-part of the contract became enforceable and honest, which is the subject of the
-next section.
+That closure does not make the public pull-reader API incremental on ZIP, 7z or
+RAR. Its buffered behavior remains documented; an owned 7z entry reader still
+depends on upstream support. The distinction is between two API shapes with
+different costs, not an unimplemented sink route.
 
 ## Why over-production is an error rather than a truncation
 
@@ -175,31 +180,36 @@ Read this as the cost model, family by family.
   into a `Vec<u8>`, so the peak is one entry on disk plus one in memory. The
   staging tree is owned by `tempfile::TempDir` and removed on drop, on success
   and error alike.
-- **Self-extracting archives**: opening one copies the payload — everything from
-  the detected offset to end of file — into a tempfile in 64 KiB chunks so a
-  backend that expects offset-zero input can open it. The `Archive` holds that
-  temp path for its lifetime, and the compression-ratio denominator uses the
-  staged payload size rather than the executable's. The cost is disk rather than
-  memory, bounded by the SFX payload ceiling (16 GiB by default) and — when the
-  open came through SFX detection rather than a caller-supplied offset — by an
-  identity check that refuses a source replaced between detection and staging.
+- **Self-extracting archives**: eligible ZIP, RAR and 7z payloads open in place
+  after executable-name and backend-specific offset checks. Other inputs,
+  including libarchive-backed payloads, stage the tail to a tempfile in 64 KiB
+  chunks. `payload_access()` reports which route was used. The handle owns any
+  staged file, and ratio checks use payload size rather than executable size.
+  The copy is capped at 16 GiB by default; the legacy facade's
+  `open_sfx_with_limits`, `open_with_sfx_progress_and_limits` and
+  `open_at_offset_with_limits` accept a custom staging cap. Bare openers and
+  encrypted-SFX fallback use the default, and the typed API has no equivalents
+  to those three custom-limit forms. The cap does not restrict an in-place open.
+  Detection-based staging also checks for source replacement before copying.
+  An in-place handle keeps reading the original source, so it does not gain the
+  staged copy's isolation from later source rewrites.
 - **Modification commits**: the rewrite streams retained entries through the
   writer, but an entry whose source cannot declare a size is drained into a
   tempfile in 64 KiB chunks and capped at the default `max_file_size`, so a
-  streaming-only source cannot fill the disk during a commit. A 7z source
-  buffers each retained entry — the consequence AD 0035 accepted.
+  streaming-only source cannot fill the disk during a commit. The current
+  modification reader is libarchive for both ZIP and 7z, so the native 7z
+  pull-reader buffering described above is not the commit's read path.
 
 The pattern across all of these is that input of unknown length is turned into
-bounded work by staging to disk under an explicit ceiling rather than by
-buffering it. The place that buffers by design is the entry payload on the three
-non-libarchive backends, and that is the open item; the place where the ceiling
-is thinnest is the RAR stream path, whose buffer is sized from whatever the
-decoder actually wrote rather than from a caller-configured limit.
+bounded work by enforcing a ceiling during decoding or staging. Public pull
+readers still buffer on the three non-libarchive backends. Their materialisation
+budgets include the caller's stream bound and extraction limits; RAR checks its
+budget during the decoder callback as well as before loading the staged file.
 
-## The trade-off that is still open
+## The remaining pull-reader trade-off
 
-Fixing the native backends is possible and nobody has argued it is not worth
-having. What it costs differs sharply by backend.
+Removing whole-entry buffering from the public pull API is separate from the
+completed sink work. Its cost differs by backend.
 
 ZIP looks tractable: the entry reader borrows a `ZipArchive` that the wrapper
 already owns, so an extractor that takes ownership of the archive for the
@@ -207,7 +217,7 @@ reader's lifetime is a plausible design. The price is giving up the shared
 cached-archive optimisation for the duration of a stream, plus a
 self-referential or handle-moving construction that has to be got right once.
 
-7z is blocked upstream, not internally. AD 0035's rejected options are the
+An owned 7z entry reader remains blocked upstream. AD 0035's rejected options are the
 honest menu: a background thread writing into a pipe (a real concurrency
 surface, with deadlock on early reader drop, error propagation across the thread
 boundary, and password lifetime to think about, plus a new dependency), or a

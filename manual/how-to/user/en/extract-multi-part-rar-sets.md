@@ -20,9 +20,9 @@ synced_hash: ddb894304a05a2a7e77f7a9ed41fe592cfb2f550d8450f055388f0319a65709f
 
 # How to extract a multi-part RAR set
 
-RAR and RAR5 are the only formats whose split volumes this crate reads end to end. You open
-one volume, and the UnRAR backend walks the rest of the set itself — you never hand it the
-volume list.
+RAR, RAR5 and numeric 7z volume sets can be read end to end. This recipe covers
+RAR: open the first volume, and the UnRAR backend walks the rest of the set
+itself — you never hand it the volume list.
 
 Preconditions: the default `rar-support` Cargo feature is enabled (without it, opening a
 RAR fails with `ArchiveError::Unsupported` naming the feature), and every volume of the set
@@ -96,8 +96,9 @@ match archive.multipart_layout()? {
 `MultipartLayout` has exactly two variants. `Single { path }` carries the archive you
 opened. `Multi { parts }` carries every detected volume in volume order and is never empty.
 The point of the enum is that a caller cannot forget to check the boolean and mistake a
-single-volume archive for a one-volume set. `detect_multipart` remains available and
-undeprecated in 0.3; version 0.4 will deprecate it formally.
+single-volume archive for a one-volume set. In new code, use the typed
+`v2::ReadArchive` handle and its multipart queries; the legacy `Archive`
+facade's inspection methods are deprecated.
 
 ## 4. Which RAR names group as one set
 
@@ -148,14 +149,14 @@ missing volume shows up as a short or non-contiguous list. That check is cheap a
 a message naming the volume you expected.
 
 If you extract anyway, the failure comes from UnRAR trying to open the next volume by name,
-and it arrives at listing — which walks every volume — before anything is written. It
+and it can arrive during listing or only when a later operation needs that volume. It
 surfaces as `ArchiveError::MissingVolume { archive, volume, reason }`: `archive` is **the
-archive you opened**, `volume` is the name UnRAR asked for (`None` when that name could not
-be read, or when UnRAR refused the next volume without asking because a directory stands at
-its name), and `reason` points at `unified_archive::format::multipart::parse_volume_set` with
-`VolumeSetReport::defects()` for any other gap in the set. Match on `MissingVolume`: until
-`b778c2a` (2026-08-21) this arrived as an `ArchiveError::Io`, and until ticgit `f8a4c499` as
-`ArchiveError::Corruption` naming no volume. A volume that disappears *after* the listing can
+archive you opened**, and `volume` is the name recorded by the volume callback,
+or `None` when the SDK supplied no usable name. For a filename-based inventory,
+use `unified_archive::format::multipart::parse_volume_set` and
+`VolumeSetReport::defects()`; that inventory does not validate archive contents.
+Match on `MissingVolume` rather than the historical `Io` or `Corruption` shapes.
+A volume that disappears *after* the listing can
 still fail an extraction part-way; entries already written to the destination stay on disk,
 and there is no rollback.
 
@@ -173,14 +174,14 @@ guaranteed to be a clean error.
   `.zNN` sets by name because the naming heuristic is shared, and `ArchiveFormat::Zip`
   reports its multipart read capability as `Support::Partial` for that reason — but no code
   path reads entry data across ZIP segments. Treat a detected ZIP set as information only.
-- **7z numeric volumes are not supported, and are not even detected.**
-  `ArchiveFormat::SevenZip` reports no multipart capability at all, so `detect_multipart`
-  returns before it scans the directory: if a `.7z.001` volume opens at all, its layout is
-  reported as `Single` however many siblings sit next to it.
-- **Split creation does not exist.** `CompressionOptions` still has a `split_size` field,
+- **7z numeric volumes are supported.** Open the first `.7z.001` part and keep
+  its numbered siblings available. `ArchiveFormat::SevenZip` reports
+  `multipart_read: Support::Full`, and multipart detection can return `Multi`.
+  ZIP's filename-only grouping does not have this reading guarantee.
+- **Split creation does not exist.** `CompressionOptions` has a private, reserved `split_size` field,
   but `Archive::create` runs `CompressionOptions::validate_for_format`, which rejects any
-  `Some(_)` value with `ArchiveError::OperationBlocked` for every format. Leave it `None`;
-  the field is reserved, not functional. The typed builders
+  internally constructed `Some(_)` value with `ArchiveError::OperationBlocked` for every format.
+  Public constructors leave it `None`, and no public setter enables it. The typed builders
   (`ZipCompressionOptions`, `SevenZCompressionOptions`, `LibarchiveCompressionOptions`) do
   not expose it at all, which is the safer way to construct creation options —
   [How to create an archive in a given format](../../../how-to/user/en/create-an-archive.md).

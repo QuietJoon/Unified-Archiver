@@ -43,8 +43,8 @@ let cb: Box<dyn ProgressCallback> = Box::new(|processed: u64, total: Option<u64>
 
 Annotate the binding. `ControlFlow` carries a break type as well as a continue type, and
 `Continue(())` alone does not pin it, so a bare `let cb = Box::new(…)` fails to compile with
-`type annotations needed`. Assigning straight into `options.progress`, as the next section
-does, supplies the same information and needs no annotation.
+`type annotations needed`. Passing the closure directly to `with_progress` supplies
+the expected callback type; use `with_boxed_progress(Some(cb))` for the boxed value above.
 
 Implement the trait by hand when the callback needs state of its own:
 
@@ -59,7 +59,7 @@ struct Bar {
 impl ProgressCallback for Bar {
     fn on_progress(&mut self, processed: u64, total: Option<u64>) -> ControlFlow<()> {
         if let Some(total) = total.filter(|t| *t > 0) {
-            let percent = processed * 100 / total;
+            let percent = ((u128::from(processed) * 100 / u128::from(total)).min(100)) as u64;
             if percent != self.last_percent {
                 eprintln!("{percent}%");
                 self.last_percent = percent;
@@ -103,7 +103,9 @@ let options = ExtractionOptions::new("./out").with_progress(
 let result = archive.extract_all(options)?;
 ```
 
-Assign the field: `ExtractionOptions` has a builder for `password` only.
+Use `ExtractionOptions::new(destination)` and the `with_*` setters. The fields are
+private; `with_progress` accepts a callback value, and `with_boxed_progress`
+accepts `Option<Box<dyn ProgressCallback>>`.
 
 On extraction `total` is `Some(denominator)`: the sum of declared uncompressed
 sizes over the selected entries, computed only when a callback is present. The
@@ -169,12 +171,14 @@ Cancelling means "stop future work", never "undo finished work":
   along the way. There is no rollback.
 - **Creation.** The callback fires after the bytes reach the writer, so a
   `Break` cannot un-write them. The error surfaces from the `add_*` call, the
-  entry in flight is left partial and is not counted in the writer's entry
-  count, and the writer poisons itself: further `add_*` calls return
+  entry in flight may be partial or already fully emitted, and the writer
+  poisons itself: further `add_*` calls return
   `OperationBlocked` naming the poison. `finish` (or `Drop`) still drains the
-  writer to a structurally valid archive containing every entry that completed
-  before the `Break`. If you need all-or-nothing, create into a temporary path
-  and rename it yourself on success.
+  writer and may succeed, including an entry whose add returned `Cancelled`.
+  A successful drain does not erase the earlier failure. Recursive additions that
+  failed after emitting entries also poison the facade handle, which refuses
+  `finish`. If you need all-or-nothing, create into a temporary path and rename it
+  only after every add and finalization succeeds.
 - **SFX staging.** The partial temporary file is removed for you.
 
 ## Attach it to creation
@@ -205,34 +209,32 @@ chosen writer.
 
 Creation reports differently from extraction, by design:
 
-- `total` is always `None`. Creation streams are not pre-sized: the writer reads
-  from a slice or walks a directory as it goes, so there is no denominator to
-  report (AD 0021). A percentage needs a total you estimate yourself.
+- `total` is always `None`. The writer does not publish an archive-wide input
+  total (AD 0021), even when a particular add call has a known size. A percentage
+  needs a total you supply yourself.
 - `processed` is the cumulative count of payload bytes handed to the writer,
   accumulated saturating across the whole archive.
-- Cadence is per entry rather than per byte in the sense AD 0021 settled: you
-  get at least one call per `add_*` call, including a zero-byte call for an
-  empty entry. Large entries do report inside the entry, though — the ZIP writer
-  chunks every payload at 64 KiB and calls back per chunk, and the libarchive
-  writer does the same for entries streamed from a path, while an entry added
-  from a byte slice notifies once with its full length. AD 0021's text still
-  describes the strict once-per-entry form it originally landed with.
+- Payload writes report per 64 KiB chunk on both ZIP and libarchive, for byte
+  slices as well as streamed inputs. Empty entries still notify with zero added
+  bytes. Small entries fit in one callback, so a small-fixture test does not
+  establish once-per-entry cadence for larger inputs. AD 0021 records the earlier
+  once-per-entry form.
 
-Rewrites report through the same channel: `ModificationOptions::compression`
-carries a `CompressionOptions`, and `commit_changes` moves it — callback
+Rewrites report through the same channel: `ModificationOptions::with_compression`
+accepts `CompressionOptions`, and `commit_changes` moves it — callback
 included — into the writer that rebuilds the archive.
 
 ## Throttle with RateLimiter
 
 Because several backends call you per chunk, keep the callback body cheap or
 gate it. `RateLimiter` is the crate's own throttle, reachable as
-`unified_archive::options::RateLimiter` (it is not among the crate-root
-re-exports); the default interval is 16 ms, about sixty updates per second:
+`unified_archive::RateLimiter` (also available through `options`); the default
+interval is 16 ms, about sixty updates per second:
 
 ```rust
 use std::ops::ControlFlow;
 use unified_archive::ProgressCallback;
-use unified_archive::options::RateLimiter;
+use unified_archive::RateLimiter;
 
 let mut limiter = RateLimiter::new();
 let cb: Box<dyn ProgressCallback> = Box::new(move |processed: u64, total: Option<u64>| {
@@ -251,10 +253,12 @@ list: [Options and defaults](../../../reference/user/en/options-and-defaults.md)
 
 ## Observe SFX payload staging
 
-Opening a self-extracting archive copies the embedded payload into a temporary
-file before a normal backend can read it, and that copy is visible work for a
-multi-gigabyte installer. It has its own hook, because it happens before any
-`ExtractionOptions` exists:
+An SFX open first tries an in-place backend route. For an executable-extension
+path, compatible ZIP/RAR/7z payloads can be read from the original file without a
+copy. ZIP offsets must agree; RAR has signature-order and scan-reach gates. When
+those gates decline, or for libarchive-backed payloads and non-executable outer
+names, the payload is staged to a temporary file. Only that copy invokes this hook,
+before any `ExtractionOptions` exists:
 
 ```rust
 use unified_archive::{Archive, SfxStagingProgress};
@@ -268,8 +272,10 @@ cancelling variant is
 `SfxStagingProgress::with_cancel(impl FnMut(u64) -> bool + Send + 'static)`,
 where returning `false` aborts the copy and `Archive::open_with_sfx_progress`
 returns `ArchiveError::Cancelled { operation: "sfx_staging" }`. Either way the
-closure receives the cumulative byte count and is called once per 64 KiB chunk,
-with no internal throttling. Passing `None` as the hook is exactly
+closure receives the cumulative byte count once per 64 KiB staging chunk,
+with no internal throttling. For an in-place open it is never called, including
+with zero bytes, and has no staging operation to cancel. Inspect `payload_access()`
+on the returned handle to distinguish the routes. Passing `None` as the hook is exactly
 `Archive::open_sfx`. More on that path:
 [How to detect and open a self-extracting archive](handle-self-extracting-archives.md).
 

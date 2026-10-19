@@ -72,8 +72,9 @@ CRC values come out of `list_files` with no password at all; the password
 matters only when you ask for entry data.
 
 So treat `is_encrypted` as a hint for your interface, not as a gate. The
-guaranteed test is to attempt the real work with a candidate password and watch
-for `ArchiveError::Password`.
+test is to attempt the real work with a candidate password and handle its result.
+Explicit password failures use `ArchiveError::Password`, but a wrong password
+can also appear as a later decode or CRC failure, especially with ZipCrypto.
 
 ## Open the archive with the password
 
@@ -120,9 +121,10 @@ so the builder is the only way in from outside the crate; `password_ref()`
 reads it back.
 
 When the password is set, the extraction call reopens the archive internally
-through `Archive::open_encrypted`, using the path the handle actually reads
-from — for an SFX handle that is the staged payload, not the outer executable —
-and runs against that fresh handle. Two consequences:
+with the supplied password and runs against that fresh handle. A staged SFX
+reopens its private payload file; an in-place SFX first attempts to preserve its
+payload offset and read in place. If that attempt is declined, the ordinary
+encrypted-open fallback can stage under the default ceiling. Two consequences:
 
 - The reopen happens on every such call. For repeated extractions, open once
   with `open_encrypted` and pass options without a password.
@@ -161,7 +163,7 @@ password containing a NUL byte is rejected with `ArchiveError::Password`
 ## Read a wrong password's failure
 
 Password failures are `ArchiveError::Password { message }`. Where the error
-appears differs by backend, and one case does not use that variant at all:
+appears differs by backend; a later decode failure need not use that variant:
 
 - **RAR and RAR5.** The UnRAR SDK distinguishes the two conditions, so you get
   `Password` carrying "Wrong password" or "Password required" — from the open,

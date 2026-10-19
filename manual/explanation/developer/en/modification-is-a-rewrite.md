@@ -211,7 +211,9 @@ The rewrite composes an existing reader with an existing *writer*. A format can 
 modified only if the crate can create it and can read individual entries out of the source
 faithfully enough to re-emit them. RAR fails the first test — creation through the main facade
 does not exist, and the optional Windows WinRAR bridge is a separate integration, not a
-backend the rewrite can call. ISO fails it too: libarchive's ISO support is read-only.
+backend the rewrite can call. ISO fails it too: this crate does not bind an ISO
+writer. Libarchive itself supports ISO writing; the reason this crate omitted
+that writer is not recorded, so it should not be attributed to an upstream limit.
 Standalone compressed streams (`.gz`, `.bz2`, `.xz`, and friends) have no entry namespace to
 add to or remove from, and their creation is out of scope by decision. The TAR family is the
 interesting case: the crate can both read and write it, so nothing structural blocks a TAR

@@ -56,8 +56,9 @@ case: a symlink that already exists inside the destination, planted by something
 other than the archive.
 
 **Oversized self-extracting payloads.** Opening an SFX archive means finding an
-embedded archive inside an executable and copying that tail out to a temporary
-file so a normal backend can read it from offset zero. Without a ceiling, a
+embedded archive inside an executable. Eligible ZIP, RAR and 7z payloads can be
+opened in place; other cases copy that tail to a temporary file so a backend can
+read it from offset zero. Without a ceiling on that copy, a
 crafted or merely malformed stub could make that copy write tens or hundreds of
 gigabytes to your temporary volume before any backend had a chance to say the
 bytes are not an archive at all.
@@ -133,13 +134,12 @@ generic duplicate-output error rather than as evidence of a hostile name. The
 component-level stripping is also not a general path normaliser: `a/../b` becomes
 `a/b`, not `b`, because each component is judged on its own.
 
-A `reject_unsafe_paths` flag exists on `ExtractionLimits`, defaulting to `false`,
-to opt into strict rejection. Its status should be read precisely: AD 0066's
-amendment records that
-the field is now a first-class validated part of the limits struct, and that the
-*behaviour* remains deferred. The path normaliser does not yet branch on the flag.
-So the flag is a settled interface waiting for an implementation, not a switch you
-can currently rely on. That wiring is tracked as OI-0076-003 item 1.
+`ExtractionLimits::builder().reject_unsafe_paths(true)` opts into strict
+rejection; the default remains `false`. The shared extraction preflight checks
+the names of the selected entries, including directories, before creating the
+destination or decoding payloads. The path normaliser also accepts the strict
+policy. Unsafe components return `ArchiveError::OperationBlocked` with operation
+`"extract"` and a reason naming the offending entry. This switch is implemented.
 
 Layered under the name rewriting is a check that does not depend on the archive's
 honesty at all. Because a name can no longer contain traversal components after
@@ -214,15 +214,15 @@ reason: an `f64` ratio admitted non-finite values that disabled the gate, and lo
 integer precision above 2^53, where an allow/reject decision could flip at the
 boundary.
 
-Two of the typed fields are interfaces ahead of their implementations, and it is
-worth knowing which. `reject_unsafe_paths` is discussed above.
-`max_sfx_payload_size` is the second: AD 0040's amendment moved the ceiling onto
-`ExtractionLimits`, but the shared staging helper in `src/archive.rs` still reads
-the built-in 16 GiB constant, and no SFX entry point — `Archive::open_sfx`,
-`Archive::open_with_sfx_progress`, `Archive::open_at_offset` — accepts an
-`ExtractionLimits` to read it from. Threading a caller-supplied value through is
-named in that record as future work. Lowering the field therefore hardens
-nothing today.
+`max_sfx_payload_size` is enforced when opening through the legacy facade's
+`Archive::open_sfx_with_limits`, `Archive::open_with_sfx_progress_and_limits`, or
+`Archive::open_at_offset_with_limits`. Pass limits at open time: extraction
+options supplied later cannot constrain a copy that has already happened.
+Only the staging ceiling participates in these openers; it does not become the
+handle's extraction policy. The bare openers and encrypted-SFX fallback use the
+16 GiB default. In-place ZIP, RAR and 7z opens make no copy and are unaffected by
+this ceiling. The typed `ReadArchive` API currently has no counterparts to these
+three custom-limit openers.
 
 ## What this model does not protect against
 
@@ -245,11 +245,12 @@ you control, not just behind a limits struct.
 
 **Time-of-check to time-of-use on the destination tree.** The path checks resolve
 against the filesystem as it is at preflight time; the writes happen afterwards.
-The known window is recorded rather than hidden: only the deepest *existing*
-ancestor is canonicalised, so a symlink inserted into a not-yet-existing parent
-path between the check and the directory creation is not caught. That
-parent-creation race, and a matching gap where a symlink check is followed by a
-separate open rather than a no-follow open, are both open items under OI-0076-003.
+All four extraction backends now create parents through
+`create_parent_dirs_verified`, which immediately canonicalises the created
+parent and rechecks containment. This catches escapes visible after creation,
+but another process can still swap a path after that check. The file writers'
+check/open/recheck sequence also narrows the window without providing an atomic
+no-follow open. Native no-follow handling remains an open part of OI-0076-003.
 The practical mitigation is the same one that makes the rest of the model work:
 extract into a directory nothing else is writing to.
 

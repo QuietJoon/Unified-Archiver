@@ -33,6 +33,7 @@ refusals you meet while following it.
 use unified_archive::{
     Archive, ArchiveFormat, CompressionLevel, CompressionOptions,
     LibarchiveCompressionOptions, SevenZCompressionOptions, ZipCompressionOptions, Result,
+    WritableFormat,
 };
 ```
 
@@ -66,20 +67,24 @@ Everything on this page needs the `create` Cargo feature (on by default); withou
 `ArchiveFormat::can_create` is the same predicate `Archive::create` consults *for the format*,
 but it is a plain `matches!` over the enum and knows nothing about your feature selection, so the
 two can disagree in a reduced build: with `libarchive` off, `can_create(Tar)` still answers `true`
-while `Archive::create` returns `Unsupported`. Use `ArchiveFormat::availability()` for the
-build-aware answer. The complete creatable set, and the reason
+while `Archive::create` returns `Unsupported`. `ArchiveFormat::availability()` answers
+whether this build can **open** the format; it is not a creation preflight. ZIP writing
+requires `create,zip-write`, while 7z and TAR writing require `create,libarchive`.
+The create call remains authoritative for enabled backends and installed codecs.
+The complete creatable set, and the reason
 each remaining variant is refused, live in the
 [Format support matrix](../../../reference/user/en/format-support-matrix.md). Two
 substitutions come up in practice: `Rar` and `Rar5` have no facade creation path at all,
 and for a standalone single-file compressor such as `Gzip` or `Xz` you create the
 matching `Tar*` compound instead.
 
-`can_create` is a fixed set, but two members of it depend on the libarchive you link
-against. `TarZst` and `TarLz4` need a libarchive built with the matching write filter;
+`can_create` is a fixed set, but filtered TAR formats depend on the libarchive you link
+against. `TarZst` and `TarLz4`, for example, need the matching write filter;
 without it, libarchive registers the filter as an external-program fallback and reports a
-warning. The writer treats any non-OK return from a format or filter registration as a
-hard `ArchiveError::Format` at construction time rather than silently shelling out to a
-command-line compressor. `TarLzma` needs no separate codec: it goes through the same
+warning. The writer treats a non-OK filter registration as
+`ArchiveError::CodecUnavailable`, including the codec, format and installation guidance.
+Container-format setup failures still return `ArchiveError::Format`. Neither path
+silently falls back to a command-line compressor. `TarLzma` uses the same
 liblzma that `TarXz` already requires. For getting those codecs in place, see
 [How to satisfy the native build dependencies](../../../how-to/operator/en/install-native-dependencies.md).
 
@@ -122,18 +127,18 @@ The rest of this page is the per-topic detail behind those calls.
 Three shapes construct the same `CompressionOptions` value that `Archive::create`
 consumes.
 
-**Struct literal.** All five fields are public and the type is not
-`#[non_exhaustive]` in 0.3, so a literal compiles and is what the bundled examples
-use:
+**Writable-format constructor and setters.** Fields are private and the struct is
+`#[non_exhaustive]`. Select a `WritableFormat` and chain the public setters:
 
 ```rust
 let options = CompressionOptions::for_writable(WritableFormat::SEVEN_ZIP)
     .with_level(CompressionLevel::Ultra);
 ```
 
-**Constructor.** `CompressionOptions::new(format)` gives `Normal` level and `None`
-for password, `split_size`, and progress. `CompressionOptions::default()` is
-`new(ArchiveFormat::Zip)`.
+**Dynamic format.** `CompressionOptions::try_new(format)?` validates an
+`ArchiveFormat` at runtime. The deprecated `new(format)` remains a compatibility
+constructor. Constructors use `Normal` level and no password, split size, or
+progress callback; `CompressionOptions::default()` selects ZIP.
 
 **Per-format builders.** Each pairs with its own `create_*` call and exposes only
 the fields that format honours, so the combinations that `Archive::create` would
@@ -171,7 +176,7 @@ Each returns a write-mode handle that still needs its `add_*` calls and a `finis
   the shared `can_create` gate inside `create`.
 
 Each builder lowers into `CompressionOptions` through `From`, and each `create_*`
-call routes into `Archive::create`, so behaviour is identical to the struct-literal
+call routes into `Archive::create`, so behaviour is identical to the general options
 path. What the type system cannot express — whether a backend can actually write the
 requested format — is still validated at create time.
 
@@ -241,22 +246,25 @@ archive.add_directory_recursive("./assets")?;
   sorted per directory, so identical trees produce identical archive order. Entries
   are parent-rooted: the source directory's own name survives into the archive
   (`add_directory_recursive("foo/bar")` produces `bar/...` entries), matching `tar`,
-  `zip -r`, and `7z a -r`. Non-empty directories are implied by their children, so
-  only leaf directories get their own entry; an empty source directory still yields a
-  single entry naming the root. Both backends produce the same layout.
+  `zip -r`, and `7z a -r`. Every recorded directory gets an entry, including
+  non-leaf directories and the root, carrying its observed modification time and
+  Unix permissions where supported. A directory header already emitted on the
+  same handle is not emitted again. An empty source directory yields its root
+  entry. ZIP and libarchive writers use the same manifest layout.
 
 **Archive-internal names are validated at this boundary** (AD 0044). Names you supply
 to `add_file_from_data`, `add_file_from_path_as` (and therefore `add_file_from_path`),
 and `add_directory` must be relative and clean. Rejected with `InvalidPath`: the empty
-string, anything containing NUL, `..` segments, absolute or drive-prefixed paths, and a
-leading `./` — so `"./file.txt"` is refused, and `"file.txt"` is what you want. The check
-walks `std::path::Components`, which normalizes away every `.` except a leading one, so
-`"dir/./file.txt"` is accepted and stored as written.
+string, NUL, empty segments, any `.` or `..` segment, and absolute or drive-prefixed
+paths. The default portable policy also rejects colons, trailing dots/spaces, and
+Windows device names such as `CON`, `NUL`, `COM1` and `LPT1`. The validator checks
+segments explicitly, so both `"./file.txt"` and `"dir/./file.txt"` are refused.
 Backslashes are folded to forward slashes before the check, so `..\..\evil` is
 rejected on Unix too rather than travelling as one innocent-looking component. The
 extraction side would silently rewrite such names; the write side refuses them so a
-name round-trips unchanged. `add_directory_recursive` derives its names from the
-filesystem, so this check does not apply there.
+name round-trips unchanged. `add_directory_recursive` derives names from the
+filesystem; its manifest checks source safety and namespace conflicts, but does
+not apply this portable-name validator to every derived name.
 
 **Collisions are caught before anything is written.** The facade tracks the names it
 has promised: adding the same path twice, or claiming one path as both a file and a
@@ -291,7 +299,7 @@ unified-archive: silent finalize during Drop for `out.tar.gz` failed: …
 Call Archive::finish() / Archive::close() to surface this error explicitly.
 ```
 
-If the handle is poisoned, `Drop` does not attempt the finalize at all — the backend's
+If the facade handle is poisoned, `Drop` does not attempt the finalize at all — the backend's
 state is undefined — and prints a warning that the output should not be treated as
 durable. Always call `finish()` if the archive matters.
 
@@ -300,13 +308,15 @@ There are two kinds of poisoning, and they end differently.
 A **single** `add_*` that fails inside the backend poisons the *writer*. Further `add_*`
 calls return `OperationBlocked` — "writer is poisoned after a prior entry-write failure;
 call finish() to drain or drop the writer to discard" — and that message is the literal
-choice you have. `finish()` is not blocked: it finalizes the entries that did succeed,
-and a repeated `finish()` after that stays `Ok(())`. The entry-write poison and the
+choice you have. `finish()` can still return `Ok(())` after draining the writer;
+the resulting archive can include the entry whose add returned an error. This is
+not evidence that the requested creation completed. Public `finish()` consumes the
+handle; internal backend finalization is idempotent. The entry-write poison and
 terminal finalization state are deliberately separate, which
 `entry_write_poison_does_not_make_finalization_terminal` in
 `src/ffi/libarchive_wrapper/writer.rs` pins. What the finished archive holds for the
-entry whose write failed is backend business and is not specified here; list the result
-if it matters.
+entry whose write failed depends on how far emission reached. Keep the original add
+error and discard the output if the application requires complete success.
 
 A **recursive or multi-entry** add that fails *after emitting at least one entry* poisons
 the *handle*. Both further `add_*` and `finish()` then refuse — "Archive write handle is
@@ -317,7 +327,7 @@ failure that emitted nothing never poisons, and stays retryable.
 While the handle is open, `archive.entry_count()?` reports how many entries the writer
 has emitted so far — write progress, not the eventual total.
 
-To attach a progress callback to creation, set `CompressionOptions::progress` (or the
+To attach a progress callback to creation, use `CompressionOptions::with_progress` (or the
 builders' `.progress(…)`); the writer takes ownership of it at construction.
 Cancelling from that callback stops future work rather than rolling back what is
 already written. See

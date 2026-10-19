@@ -101,14 +101,23 @@ for entry in archive.list_files()? {
 }
 ```
 
-`Archive::open_sfx` detects, then copies the payload tail into a temporary file
-and opens that through the normal pipeline. The temporary file is deleted when
-the returned `Archive` is dropped. On the returned handle:
+`Archive::open_sfx` detects, then tries to open eligible ZIP, RAR or 7z payloads
+in place. This requires an executable filename extension and the expected
+signature at the selected offset. ZIP must agree with its central-directory
+archive offset; RAR must have no earlier RAR signature and remain within the
+SDK's scan reach; 7z reads through a window beginning at the offset. A declined
+attempt falls back to staging, as do libarchive-backed payloads and non-executable
+filenames. Staging copies the tail into a temporary file owned by the returned
+handle and deleted when it drops. `payload_access()` distinguishes `InPlace`
+from `Staged`. On the returned handle:
 
 - `path()` still reports the outer path you passed in, not the staged copy.
 - `format()` reports the *payload* format, while `extension_format()` inspects
   the outer path's extension and therefore usually returns `None` for a genuine
   SFX. That combination is not an extension/content mismatch.
+
+An in-place handle continues reading the original file. A staged handle reads
+its private copy, so later rewrites of the outer file cannot change that copy.
 
 A non-SFX input gives an `ArchiveError::Format` whose message reads `File is not
 a self-extracting archive: <path>`. For an encrypted payload, call
@@ -123,16 +132,17 @@ skip detection entirely:
 let archive = Archive::open_at_offset("installer.exe", 8192)?;
 ```
 
-`open_at_offset` trusts the number you give it: no stub classification and no
-signature screening run, so the bytes at that offset must genuinely begin an
-archive or the backend open fails. `offset == 0` short-circuits to
+`open_at_offset` skips stub detection and candidate scanning. It still checks
+the in-place gates described above; if they decline, it stages the tail at
+exactly your offset. Those bytes must form a readable archive or a subsequent
+backend operation fails. `offset == 0` short-circuits to
 `Archive::open` and performs no copy at all. An offset at or past the end of the
 file is an `ArchiveError::Format`.
 
 ## Report progress and cancel staging
 
-Staging a multi-gigabyte installer is a visible copy. `Archive::open_with_sfx_progress`
-is `open_sfx` plus a hook over that copy:
+When an installer needs staging, the copy can be substantial.
+`Archive::open_with_sfx_progress` is `open_sfx` plus a hook over that copy:
 
 ```rust
 let progress = SfxStagingProgress::new(|copied| {
@@ -141,8 +151,10 @@ let progress = SfxStagingProgress::new(|copied| {
 let archive = Archive::open_with_sfx_progress("installer.exe", Some(progress))?;
 ```
 
-The callback receives the *cumulative* byte count and fires once per write
-chunk. `SfxStagingProgress::new` takes an observe-only closure. To be able to
+On a staged open the callback receives the *cumulative* byte count and fires
+once per write chunk. An in-place open makes no calls, including no initial
+zero-byte call: there is no staging copy to observe or cancel.
+`SfxStagingProgress::new` takes an observe-only closure. To be able to
 stop the copy, build the hook with `SfxStagingProgress::with_cancel` and return
 `false`:
 
@@ -186,21 +198,25 @@ Two constraints on the call:
   file's identity before and after the read and fails rather than return bytes
   that were never verified.
 
-## Limits these calls will not negotiate
+## Detection and staging limits
 
 - **Scan window — 1 MiB.** Detection looks for payload signatures only in the
   first 1 MiB of the file. An SFX whose payload begins past that offset reports
   `is_sfx() == false`; there is no error and no warning. If you have the offset
   from another source, `open_at_offset` still works — the window bounds
   *detection*, not opening.
-- **Payload staging ceiling — 16 GiB.** `open_sfx` and `open_at_offset` refuse a
+- **Payload staging ceiling — 16 GiB by default.** When staging is needed,
+  bare `open_sfx`, `open_with_sfx_progress` and `open_at_offset` refuse a
   payload larger than 16 GiB with an `ArchiveError::Format` naming both the
   payload size and the maximum, and they refuse it *before* creating the
-  temporary file, so nothing lands in your temp directory. The number is fixed
-  in the crate for these entry points: `ExtractionLimits` carries a
-  `max_sfx_payload_size` knob, but the staging path reads the built-in default
-  rather than your limits, so lowering or raising it there has no effect on
-  `open_sfx`. Staging also fails if the payload's size changes mid-copy, or if
+  temporary file, so nothing lands in your temp directory. For a custom ceiling,
+  pass `ExtractionLimits` with `max_sfx_payload_size` set to
+  `Archive::open_sfx_with_limits`, `Archive::open_with_sfx_progress_and_limits`,
+  or `Archive::open_at_offset_with_limits`. These are legacy-facade methods;
+  the typed `ReadArchive` API currently has no corresponding custom-limit forms.
+  Encrypted-SFX fallback keeps the default. Limits supplied later to extraction
+  cannot constrain an earlier staging copy, and an in-place open is unaffected
+  by the staging cap. Staging also fails if the payload's size changes mid-copy, or if
   the file was replaced between detection and staging.
 - **`Probable` is the strongest verdict you will get.** The embedded archive is
   never parsed during detection, so treat a successful `open_sfx` (or a
