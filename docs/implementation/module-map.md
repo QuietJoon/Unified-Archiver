@@ -24,7 +24,7 @@ Ownership and placement of key structural pieces.
 | library | `src/options.rs` | Operational policy objects | `ExtractionOptions`, `CompressionOptions`, `CompressionLevel`, `ProgressCallback` trait, `RateLimiter` |
 | library | `src/security.rs` | Path sanitization, resource limits | `ExtractionLimits`, `ExtractionLimitsBuilder`, `Cap`, `CompressionRatio` (public); raw policy helpers (`sanitize_entry_path`, `sanitize_entry_path_with_base`, `validate_archive_internal_path`, `verify_crc32`, `check_extraction_safe`) are crate-internal |
 | library | `src/inspection.rs` | Listing, lookup, integrity, multi-part, symlink warnings | `MultipartLayout`, `ValidationReport` |
-| library | `src/extraction.rs` | Extraction orchestration, shared sequential selective extraction, progress | (no owned types — orchestrates backends) |
+| library | `src/extraction.rs` | Extraction orchestration, shared sequential selective extraction, progress | `ValidatedSource<'a>` (`pub(crate)`) |
 | library | `src/creation.rs` | Archive creation flow, write-mode operations | Archive write-mode API (`impl Archive` methods: create, add_file_from_data, add_file_from_path, add_file_from_path_as, add_directory, add_directory_recursive) |
 | library | `src/modification.rs` | Modify-mode API, copy-on-write commit (feature `modify`) | `ModificationTracker`, `ModificationOptions` |
 | library | `src/write_namespace.rs` | Archive-internal file/dir namespace conflict gate shared by both write paths (feature `create` or `modify`) | `NamespaceTracker`, `record_file`, `record_dir`, `normalize_dup_check_path`, `ancestor_paths` |

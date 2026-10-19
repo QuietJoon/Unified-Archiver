@@ -69,8 +69,8 @@ impl StubType {
         // for any real PE/ELF stub, so parsing the truncated prefix
         // failed and every native SFX stub classified as Unknown. The
         // checks below need only prefix bytes. Anything unrecognized
-        // maps to StubType::Unknown so unknown-stub handling can run in
-        // Stage 2.
+        // maps to StubType::Unknown; detect_sfx rejects it before Stage 2
+        // signature scanning (R0070-0076).
         if is_elf(bytes) {
             return StubType::LinuxELF;
         }

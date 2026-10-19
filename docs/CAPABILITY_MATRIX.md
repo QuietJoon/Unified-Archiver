@@ -225,15 +225,20 @@ file** — the shape checksum and integrity work needs.
 **Detectable payloads (7):** ZIP, RAR, RAR5, 7z, GZIP, BZIP2, XZ. A `.tar.gz`
 payload is found through its gzip signature.
 
-**Opened in place (no copy):** ZIP, 7z, RAR / RAR5 — all △, because two further
-gates apply.
+**Opened in place (no copy):** ZIP, 7z, RAR / RAR5 — all △, subject to the
+following gates and password-reopen behavior.
 
 - **Outer path must carry an executable extension** — exactly `exe`, `com`, `scr`,
   `app`, `run`, `sh`, `bash`. A ZIP payload behind `installer.bin` or an
-  extensionless file stages instead. Not cosmetic: a password-bearing extraction
-  reopens the outer file and only the SFX fallback resolves an embedded payload.
-- **An encrypted payload always stages**, even for the three formats that otherwise
-  open in place, and under the built-in 16 GiB ceiling rather than any caller limit.
+  extensionless file stages instead; this gate remains in `try_open_in_place`.
+- **Password-bearing extraction from an in-place handle first reopens at its
+  saved payload offset.** ZIP, 7z and RAR can retain the no-copy path. If that
+  attempt declines, extraction falls back to the pathname opener; its SFX
+  fallback stages under the built-in 16 GiB ceiling rather than a caller limit.
+  An already-staged handle instead reopens its existing payload tempfile.
+- **Direct `Archive::open_encrypted` on an outer SFX path stages its detected
+  payload**, including formats eligible for in-place opening through the other
+  route. This API takes no caller limits and uses the built-in 16 GiB ceiling.
 - **RAR additionally declines** for a payload at offset 1–6, past UnRAR's ~4 MiB
   scan reach, or when an earlier `Rar!` byte run appears in the stub.
 - **All libarchive-backed payloads stage a full copy — ❌ `scope`, decided

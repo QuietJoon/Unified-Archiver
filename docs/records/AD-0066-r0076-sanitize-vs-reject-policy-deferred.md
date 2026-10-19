@@ -251,3 +251,27 @@ stands on its other grounds; this particular mitigation should not be relied on 
 **`reject_unsafe_paths` is enforced.** Any surviving description of the flag as "recorded but not
 consulted" is stale — `src/security.rs` branches on `limits.reject_unsafe_paths` and blocks
 pre-extraction when it is set. The default (`false`) repairs, as this record intends.
+
+## Amendment (2026-10-19, verification witness correction)
+
+The Verification section cites `tests/integration/path_traversal_extract.rs`,
+which is absent, and names `tests/integration/strict_path_rejection.rs` as a
+future test file, which is also absent. The implemented policy is covered
+by unit tests in `src/security.rs`:
+
+- `test_sanitize_path_traversal` repairs `../../etc/passwd` to
+  `etc/passwd` beneath the destination.
+- `test_sanitize_absolute_path` repairs an absolute entry path to a path
+  beneath the destination.
+- `test_reject_unsafe_paths_default_repairs` verifies the default flag is
+  false, accepts unsafe components at preflight, and normalizes them to
+  `etc/passwd`.
+- `test_reject_unsafe_paths_blocks_unsafe_entries` verifies that the enabled
+  flag rejects unsafe entries with `OperationBlocked` for extraction and
+  accepts a safe entry.
+
+These are unit-test witnesses, not the integration files named above. The
+strict-reject behavior is implemented, as the August and September
+amendments already record; absence of the planned filename does not defer
+that behavior again. This amendment records inspected test coverage, not a
+new execution result.

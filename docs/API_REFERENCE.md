@@ -799,11 +799,7 @@ finish silently.
 ```rust
 #[non_exhaustive]
 pub struct CompressionOptions {
-    pub format: ArchiveFormat,
-    pub level: CompressionLevel,
-    pub password: Option<Password>,
-    pub split_size: Option<u64>,
-    pub progress: Option<Box<dyn ProgressCallback>>,
+    /* private fields */
 }
 ```
 
@@ -812,7 +808,28 @@ Construct with `CompressionOptions::for_writable(WritableFormat::ZIP)` for a lit
 construction. `CompressionOptions::new(format)` is `#[deprecated]` since 0.5.0 and slated for
 removal in 0.6.0. Default level is `CompressionLevel::Normal`.
 
-**Field behavior note:** `password` exists on the type because the crate also supports encrypted-read flows and optional external integrations, but `Archive::create()` rejects password-based archive creation in the current main facade with `ArchiveError::OperationBlocked`.
+All five fields are crate-private. Read them through accessors and configure
+creation through constructors and builder methods:
+
+| Method | Behavior |
+|---|---|
+| `format() -> ArchiveFormat` | Target archive format |
+| `level() -> CompressionLevel` | Requested compression level |
+| `split_size() -> Option<u64>` | Reserved split size; public constructors set `None`, and no public setter exists |
+| `password_ref() -> Option<&Password>` | Configured creation password, if any |
+| `has_progress() -> bool` | Whether a progress callback is attached |
+| `with_level(level) -> Self` | Set the compression level |
+| `with_progress(callback) -> Self` | Attach an `impl ProgressCallback + 'static` |
+| `with_boxed_progress(callback) -> Self` | Attach an `Option<Box<dyn ProgressCallback>>`; `None` clears it |
+| `strip_progress(&self) -> Self` | Produce a fresh value without the callback, retaining the original value's callback |
+
+`CompressionOptions` does not implement `Clone`. The `with_*` methods consume
+and return the value. Password-based creation and split-volume creation are
+unsupported: validation rejects any configured password or split size with
+`ArchiveError::OperationBlocked`. The deprecated `password(...)` setter can
+still construct an invalid password-bearing value; typed format builders expose
+neither a password setter nor a split-size setter. These creation settings do
+not configure encrypted reads.
 
 #### `CompressionOptions::format(&self) -> ArchiveFormat`
 

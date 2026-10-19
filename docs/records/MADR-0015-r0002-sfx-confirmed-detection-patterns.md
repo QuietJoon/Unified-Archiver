@@ -96,3 +96,18 @@ Implementation of the confirmed-detection patterns remains **deferred**
 (still blocked on `open_at_offset` for Pattern 1); this amendment only records
 that the API target is now the `Confirmed` enum variant. Feeds the OI-0080-004
 typed-multipart direction (typed results over heuristic floats).
+
+## Amendment (2026-10-19, confirmed-detection prerequisite correction)
+
+The original Pattern 1 and the 2026-07-22 amendment incorrectly name
+`open_at_offset` as a live blocker. **DEF-001 closed on 2026-04-18**;
+`Archive::open_at_offset` is available. Its current implementation opens
+eligible ZIP, RAR and 7z payloads in place and stages other payloads, as
+documented in DCR-015. The offset-opening prerequisite is satisfied.
+
+The confirmed-detection patterns themselves remain **deferred**. The live
+detector still returns only `NotSfx` or `Probable`; it does not route a
+successful backend parse or either other pattern to `Confirmed`. Pattern 1
+therefore needs its confirmation logic implemented, rather than a new
+offset-opening API. This correction does not implement or approve any of
+the deferred patterns.

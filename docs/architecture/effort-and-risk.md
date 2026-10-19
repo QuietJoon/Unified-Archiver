@@ -70,7 +70,7 @@ Dependency-ordered implementation slices with risk notes. Retrospective — all 
 **Status:** Shipped: detection complete; `Archive::open_at_offset()` opens ZIP, RAR and 7z payloads **in place** (DCR-015 — ZIP and RAR relocate themselves, 7z is reached through a `PayloadWindow`). The tempfile slice with the 16 GiB ceiling (AD 0040) is now the fallback, used for libarchive-backed payloads and any input the in-place gates decline. Remaining caveats: limited real-world corpus coverage.
 **Risk notes:**
 - 1MB scan limit is a design trade-off: covers known synthetic SFX stubs but misses custom stubs >1MB. Coverage validated against synthetic fixtures only (no real-world corpus); SFX tests are synthetic-suite-only evidence.
-- `open_at_offset` currently copies the payload tail to a tempfile before handing off to the backend; true in-place offset-aware opening remains the architectural target — IG-005-01
+- `open_at_offset` pays the payload-copy cost only when staging is required: libarchive-backed payloads and inputs declined by the in-place gates. That fallback uses the 16 GiB default ceiling, or caller limits where the entrypoint accepts them. ZIP, RAR and 7z already have in-place routes (DCR-015; IG-005-01 is archived).
 - False positive rate controlled by validation stage after signature match; zero false positives observed in synthetic test suite only. Real-world false-positive rate unknown pending real-sample corpus.
 
 ## Known Technical Debt (from architecture investigation)
@@ -79,7 +79,7 @@ Dependency-ordered implementation slices with risk notes. Retrospective — all 
 |---|---|---|
 | Streaming APIs memory-backed for most backends | Memory diverges from true streaming expectations | Implement handle-backed streaming readers |
 | UnRAR handle lifecycle causes reopen-heavy flows | Additional I/O overhead | Introduce internal handle manager/pool |
-| libarchive-backed `open_at_offset` still stages a tempfile copy | Cost scales with payload size (capped at 16 GiB); ZIP, RAR and 7z already open in place per DCR-015 | Add an offset-aware open for the libarchive backend, the one remaining staging path |
+| libarchive-backed `open_at_offset` stages a tempfile copy | Copy cost scales with payload size, within the staging ceiling; ZIP, RAR and 7z already have in-place routes | Accepted staging behavior (DCR-015 amendment 2026-09-05); no pending libarchive offset-opening work |
 | Modify-mode comment/xattr propagation | Comments and extended attributes still not carried through modify-mode commits on non-ZIP backends | Extend `commit_changes()` metadata pass to comments/xattrs |
 | ~~ZIP modification partially reliable~~ | ~~Some scenarios ignore-gated~~ | **Ruled** (AD 0071, owner ruling 2026-09-02): modify mode reads ZIP through libarchive permanently and the ZIP-native pipeline is not coming, so this is an accepted asymmetry rather than debt. DEF-005's caveats (ZIP64 above 4 GiB, encrypted-ZIP re-encryption, crash-recovery journaling) stand as a caveat list against the pipeline that is staying. |
 | `ZipReader::list_files_for_limits` lacks optimization | Full CRC32 computed unnecessarily | Add metadata-only listing method |
