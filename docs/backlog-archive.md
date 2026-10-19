@@ -5,7 +5,7 @@ description: "Discharged backlog entries moved verbatim out of docs/backlog.md, 
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T08:40:20Z
+  at: 2026-10-19T12:30:09Z
 status: deprecated
 ---
 
@@ -6030,4 +6030,688 @@ A narrower route keeps a keyword scan but limits it to the status and update sec
 - commit 3d535d8 "docs(open-issues): archive the ten entries that were in fact discharged"
 - commit 01369f6 removed "All fields are public" from manual/reference/user/en/options-and-defaults.md; commit 4646f5b archived OI-0076-005
 - ticket d8f6b11a (closed): "Sixteen open-issues entries say RESOLVED while their own evidence says otherwise"
+
+## Implement the requested one-pass per-member CRC32 and measured-size API
+
+- **Type:** 1
+- **Sources:** ticgit:7fd0626a-9cf0-402c-b7e2-e86796a226ca
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Implement the explicitly requested public v2 API returning CRC32 and measured byte counts by stable listing id, in one payload pass without disk staging, respecting caller limits and cancellation and distinguishing member failures from container failures.
+
+### Background
+
+AdvancedDeduplicator needs per-member values when headers omit CRC32. The current private digest resolver shares a traversal on libarchive, but returns only CRC32, uses fixed/exact bounds, aborts on the first error and has no caller cancellation. Other backends fall back to per-entry reads. Exposing that map alone cannot meet the request. The earlier Type 2 classification inferred an approval gate from the fact that an API is public; the original ticket already requests that surface and supplies behavioral constraints.
+
+### Options
+
+- Dedicated metadata resolver/report: selected. Accept listing ids, retain each member's measured result or error, distinguish a failed/aborted traversal from completed coverage, and enforce the requested limits/cancellation. Share internal traversal machinery while preserving the existing digest contract.
+- General public member-reader visitor: similar implementation effort with extra lifetime/order promises, beyond the metadata request.
+- Return the digest's private map: smaller but does not satisfy measured size, caller limits, cancellation or error separation.
+- Keep extract-all or repeated reads: retains the disk-space or repeated-decompression problem the request addresses.
+
+Promoted 2026-10-19 after Jev classified ready (0.95, margin 0.90, auto). Record the additive API contract during implementation; substantial engineering remains. Verify one-pass behavior per backend rather than assuming the existing fallback meets it. Preserve duplicate ids/paths correctly and never count an unvisited member as successful after a container abort.
+
+### Evidence
+
+- Original ticket expressly requests the public id-keyed API and its traversal, resource and error guarantees.
+- `src/inspection.rs::resolve_crc32_single_pass` returns only a CRC map, applies the digest's fixed size policy and falls back on `NotImplemented`.
+- `src/backend.rs::visit_payloads_by_listing_id` has a libarchive override and a default refusal.
+- DCR-011's existing digest exactness remains a separate contract, unaffected by this addition.
+
+## Add regression tests for the small Review 0076 fixes that still have none
+
+- **Type:** 1
+- **Verified:** yes — gated register or approved baseline (docs/project/open-issues.md); re-checked against the tree on 2026-10-18
+- **Sources:** ticgit:788159fe-eafa-459e-9f3e-9235e2e98b2a, docs/project/open-issues.md#OI-0076-008 (Status; Verification boxes)
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+OI-0076-008 bundled 22 small fixes from Review 0076; the code for all of them landed by 2026-07-06, but its first Verification box, "Each sub-item has a regression where applicable", is unticked. A grep of `tests/` and of the in-crate `#[cfg(test)]` modules at HEAD finds no test that would fail if these fixes were reverted: R0076-0015 (`ZipWriter::add_file_from_data_with_metadata` can be cancelled mid-write); R0076-0012, -0064 and -0065 (cancellation in the backend extraction loops, mid-entry copies and creation progress returns the typed `ArchiveError::Cancelled` rather than a format error); R0076-0047 (libarchive's disk-copy refusal carries the caller's operation name); R0076-0018 (a `ZipWriter` dropped after a failed finalize warns, without panicking); R0076-0013 (a failed parent-directory fsync in `AtomicOutputFile::commit` warns instead of being swallowed); and R0076-0070 (the UnRAR progress byte counter saturates). The register names only 0015, 0013 and the failure half of 0018; the other three are found by this pass.
+
+### Background
+
+OI-0076-008 ("Misc small correctness items (residual)") is an open-issues entry (OI) in `docs/project/open-issues.md` holding 22 review findings from Review 0076, numbered R0076-0009 through R0076-0093, each a small independent fix. Its Status reads "RESOLVED (code) 2026-07-06; **verification outstanding** 2026-10-09", and neither of its two Verification boxes is ticked. The first box was reworded on 2026-08-12 to say regressions live in `#[cfg(test)]` modules under `src/`, with a note that five sub-items had no regression anywhere, "R0076-0009/0062, R0076-0015 among them"; the 2026-10-09 re-check (ticket d8f6b11a) found 0009/0062 now covered, 0015 unchanged, 0013 untested and 0018 tested only on its success path. This pass checked each sub-item against the tree for a test that would fail on revert. Covered: 0009 and 0062 by `tests/stream_bound_test.rs` (`cap_below_declared_size_is_refused_by_staging_backends` and siblings), 0046 by `checksum_failure_classifier_matches_known_messages` in `src/ffi/libarchive_wrapper.rs`, 0048 by `test_zip_wrapper_backslash_entry_opens_by_listed_name`, 0069 by the three `filetime_conversion_*` tests in `src/ffi/wrapper/tests.rs`, 0074 and 0075 by `src/archive/sfx_fallback_error_tests.rs`, 0091 by `tests/digest_exactness_test.rs` and the `HardCapReader` tests in `src/streaming.rs`, and 0093 by the tiny-file extension-fallback tests in `src/format.rs`. Not applicable: 0023, 0024, 0025 and 0026 changed `build.rs`, which `cargo test` does not exercise, and three of them are moot today because `build.rs` compiles UnRAR with the `cc` crate, no longer invokes `make` and no longer stages sources; 0063's checked arithmetic guarded the 7z extract-to-memory loop, which the tree no longer has — `SevenZArchive::extract_to_memory_capped` in `src/ffi/sevenz_wrapper.rs` delegates to the shared `ffi::common::read_entry_to_memory_capped`, the same substitution the register's 2026-10-09 update records for 0009/0062. For R0076-0012/0064/0065, the typed `Cancelled` variant is asserted only in `tests/integration/sfx_staging_progress.rs` and the `extract_file` tests in `src/extraction.rs`, neither of which is a path these fixes touched; `tests/creation_progress_test.rs` checks only that the message contains "cancel", and the RAR contract tests check only that extraction stopped or failed. Nothing in `src/` or `tests/` calls `ZipWriter::add_file_from_data_with_metadata` (the one call of a method by that name is on the libarchive writer, in a test), but it stays public through `pub mod ffi`, and `write_data_chunked` is exercised only through `add_file_from_data`. R0076-0047's refusal lives in libarchive's `copy_data` and only fires when decoded bytes exceed the per-entry cap during the disk copy; no test drives `extract_all` or `extract_file` into it and checks the `operation` field. R0076-0013 and the failure half of R0076-0018 need a way to make `sync_parent_dir` or `ZipWriter::finish` fail on demand, which production code does not offer. The second Verification box, a recorded gate run over the backend matrix, rides ticket ca2ac0c8 (open: the feature profile behind the `test-v2-api-only` release-gate lane does not build) and is outside this item. This is type 1: every test here can be written and run on the macOS dev host. Done means each uncovered sub-item has a test that fails when its fix is reverted, or a written "not applicable" reason, and the first box is ticked with a comment naming them.
+
+### Options
+
+Method (proposed by reopen), in order of how cheaply each test can be made to fail on revert:
+
+1. **R0076-0015** — in `src/ffi/zip_writer.rs`'s test module, mirror `tests/creation_progress_test.rs::progress_callback_break_cancels_creation_zip` against `add_file_from_data_with_metadata` with a payload larger than one write chunk, and assert `ArchiveError::Cancelled`.
+2. **R0076-0012/0064/0065** — tighten the existing cancellation tests to `matches!(err, ArchiveError::Cancelled { operation })` with the expected label: `extract_all` on a multi-entry ZIP, 7z, tar (libarchive) and RAR fixture, a mid-entry break on a payload large enough to span chunks, and the creation test.
+3. **R0076-0047** — drive libarchive's disk-copy refusal through both `extract_all` and `extract_file` and assert `OperationBlocked` with the right `operation`; a raw `.gz` stream read through libarchive, extracted under a `max_file_size` smaller than its decoded length, is the fixture shape that reaches it (how the copy-stage cap is derived is documented beside `copy_data` in `src/ffi/libarchive_wrapper/reader.rs`).
+4. **R0076-0070** — a unit test that seeds the UnRAR progress counter near `u64::MAX` and checks it saturates.
+5. **R0076-0013 and R0076-0018's failure path** — two genuine routes: add a test-only way to make `sync_parent_dir` / `ZipWriter::finish` fail and assert the warning path returns `Ok` (for 0013) and does not panic (for 0018); or record them as "not applicable" in the box comment, which the box's own "where applicable" wording allows, on the ground that a fault-injection seam in production code costs more than the regression it buys.
+
+Each new test should be checked by reverting its fix locally, seeing it fail, and restoring. Then tick the first box with a dated comment listing the covered, not-applicable and moot sub-items.
+
+### Evidence
+
+- docs/project/open-issues.md — OI-0076-008 Status: "neither `### Verification` box ticks: R0076-0015 has no regression anywhere"
+- docs/project/open-issues.md — OI-0076-008 box 1 comment (2026-10-09): "Two more are uncovered: R0076-0013's `eprintln!` in `AtomicOutputFile::commit` has no test, and `test_zip_writer_drop_finishes` exercises only the success path of R0076-0018's `Drop`."
+- src/ffi/zip_writer.rs — `pub fn add_file_from_data_with_metadata` ("R0076-0015: chunk-writes through [`write_data_chunked`]"); no test or in-crate caller references it
+- tests/creation_progress_test.rs — `progress_callback_break_cancels_creation_zip` asserts `msg.to_lowercase().contains("cancel")` only
+- tests/contract/progress_contract.rs — `contract_progress_cancellation` asserts `calls < total_entries || result.is_err()` only
+- tests/integration/sfx_staging_progress.rs and src/extraction.rs (`break_before_the_write_cancels_without_writing`) — the only `ArchiveError::Cancelled` assertions in the tree
+- src/ffi/libarchive_wrapper/reader.rs — `copy_data(..., crate::error::ops::EXTRACT_ALL, ...)` and `copy_data(..., crate::error::ops::EXTRACT_FILE, ...)`; refusal text "exceeds the configured per-entry limit" appears in no test
+- src/ffi/common.rs — `AtomicOutputFile::commit`: `if let Err(e) = sync_parent_dir(&final_path) { eprintln!(...) }` (R0076-0013), untested
+- tests/stream_bound_test.rs — `cap_below_declared_size_is_refused_by_staging_backends`, `cap_below_declared_size_is_refused_by_rar` (R0076-0009/0062 covered)
+- build.rs — "now delivered without the previous staging/artifact-purge machinery" (R0076-0024 moot)
+- ticket ca2ac0c8 (open) — release-gate profiles that do not pass, including `test-v2-api-only`; owns the second box
+
+## Architecture walkthroughs cover only 7 of the 27 mandatory scenarios
+
+- **Type:** 1
+- **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
+- **Sources:** ticgit:27a41caa-d98d-4da9-a28a-8f67036baae9
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+`docs/architecture/walkthroughs.md` is meant to give an end-to-end architectural walkthrough for each mandatory scenario, plus a failure-path walkthrough for each scenario with a critical negative path. It has walkthroughs for 7 of the 27 scenario identifiers in the scenario matrix and mentions one more in passing. The other 20 have none, and three critical-negative scenarios have no failure-path walkthrough.
+
+### Background
+
+The repository follows the design-first-architecture method; `docs/project/phase-state.yaml` describes itself as "Machine-readable project state for design-first-architecture skill". That method's phase-1 rules for `walkthroughs.md` say "every mandatory scenario gets a happy-path walkthrough" and "scenarios marked critical also get a negative/failure-path walkthrough". The rule is written in the method's own definition, outside this repository; no document under `docs/` restates it. The scenario matrix (`docs/architecture/scenario-matrix.md`) is headed "Scenario-to-system mapping for all mandatory MVP scenarios" and lists 27 scenario identifiers. Intake and the design baseline list the same 27 as mandatory. `walkthroughs.md` has five happy-path walkthroughs: inspection SCN-INS-01, extraction SCN-EXT-01, creation SCN-CRE-01, modification SCN-MOD-01, and self-extracting-archive (SFX) detection SCN-SFX-01. It also has three failure-path walkthroughs: encrypted archive without password (SCN-EXT-02), corrupted archive (SCN-EXT-04), and a path-traversal walkthrough that carries no scenario identifier. SCN-SFX-08, the unknown-stub case, is described inside the SFX detection walkthrough's first stage but has no walkthrough of its own. The 20 scenarios with no walkthrough are SCN-INS-02 to -05, SCN-EXT-03 and -05, SCN-CRE-02 to -05, SCN-MOD-02 to -04, and SCN-SFX-02 to -08. Five scenarios have "Critical Negative Path" set to Yes in the scenario matrix: SCN-INS-02, SCN-INS-03, SCN-EXT-02, SCN-EXT-04 and SCN-CRE-03. Only the two extraction ones have failure-path walkthroughs. The `reconcile-docs` documentation-coherence command filed this on 2026-09-20, merging 13 per-identifier candidates into one ticket, and an independent reviewer kept it while narrowing it to the absence itself: the document's opening line, "End-to-end architectural walkthroughs for mandatory scenarios", claims no complete coverage, so there is no sentence-level contradiction, only missing required artifacts. The document has had no commit since 2026-09-01. Other open tickets already record stale steps in the existing walkthroughs: ticket f672f8b5 (a removed backend variant name) and four items in ticket 224b1071. While the gap stays open, the encrypted-metadata, integrity-validation, multipart, rejected-encrypted-creation and large-dataset scenarios have no architectural description of how data moves through the modules. Any scenario-coverage check over the design bundle will keep reporting all 20. This is type 1 (ready): the rule is explicit, and the only open choice is how to group the text. Done means every one of the 27 identifiers is named by a walkthrough, and each critical-negative scenario has a failure-path walkthrough.
+
+### Options
+
+Both routes satisfy the rule, and neither must be chosen first. (A) One section per missing scenario (proposed by reopen). Write 20 new happy-path sections plus failure-path sections for SCN-INS-02, SCN-INS-03 and SCN-CRE-03. This is the most explicit route and the most text, and several sections would repeat the same flow. (B) Shared walkthroughs that name several identifiers (proposed by reopen). Where the flow is the same, name the variant scenarios in an existing walkthrough with a short per-identifier note. SCN-SFX-02 to -05 differ from SCN-SFX-01 only in stub and payload type within the same staged detection pipeline; SCN-SFX-06 and -07 are that pipeline's rejection cases (a standard archive that is not an SFX, and an executable with no payload); and SCN-SFX-08, the unknown-stub rejection, is already described in its first stage. SCN-EXT-03 (multi-layer) and SCN-EXT-05 (progress) are variants of extraction. SCN-CRE-02 and -05 (compression level) are variants of creation. SCN-MOD-02 to -04 are variants of the copy-on-write modification flow. SCN-INS-05 (filtered listing) is a variant of inspection. Under (B), new sections are needed only where the flow differs: SCN-INS-02 encrypted metadata, which must state the format-dependent outcome the scenario matrix gives (see ticket 8a85076f); SCN-INS-03 integrity validation; SCN-INS-04 multipart; SCN-CRE-03 rejected encrypted creation; and SCN-CRE-04 large-dataset creation, which must not claim verified bounded memory (see ticket 2ca41c98). Under either route, fix the stale steps filed on ticket f672f8b5 and ticket 224b1071 first or in the same change, so new sections do not copy them. Not open to this item without an owner decision: declaring the document a set of representative walkthroughs. That departs from the method's rule and would need a recorded deviation (source: ticket 27a41caa resolution routes).
+
+### Evidence
+
+- docs/architecture/walkthroughs.md headings: '### 1. Archive Inspection (SCN-INS-01)', '### 2. Archive Extraction (SCN-EXT-01)', '### 3. Archive Creation (SCN-CRE-01)', '### 4. Archive Modification (SCN-MOD-01)', '### 5. SFX Detection (SCN-SFX-01)', '### F1. Encrypted Archive Without Password (SCN-EXT-02, negative)', '### F2. Corrupted Archive (SCN-EXT-04)', '### F3. Path Traversal Attack (Security)'
+- docs/architecture/walkthroughs.md opening line: 'End-to-end architectural walkthroughs for mandatory scenarios.'
+- docs/architecture/scenario-matrix.md: 'Scenario-to-system mapping for all mandatory MVP scenarios.' with 27 SCN rows
+- design-first-architecture skill, phase-details/phase-1-scope-scenarios-architecture.md: 'every mandatory scenario gets a happy-path walkthrough'; 'scenarios marked critical also get a negative/failure-path walkthrough'
+- reconcile-docs command definition: 'A mandatory scenario with no walkthrough, no verification row, or no checklist block is a finding'
+- Last commit to walkthroughs.md: 804c005 (2026-09-01)
+- TicGit tickets 27a41caa (this item; merges candidates K006, K007, K009, K011, K012, K014, K015, K017, K018, K019, K021, K023, K024), f672f8b5 and 224b1071 (stale steps in the same file)
+
+## Bring the capability matrix up to date with the September behaviour changes (10 drifts)
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:59c7cf26-c608-4cab-9798-1e976698d7d1
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+`docs/CAPABILITY_MATRIX.md` calls itself "the canonical per-format, per-platform capability reference", yet ten of its claims were invalidated by work that landed in the days after its 2026-09-08 edit, and nine of them are still there. It says non-split RAR always lists a CRC32 (BLAKE2 RAR5 entries list none) and that a 7z solid block's first member reports the block's packed size (every solid member now reports `None`). It says 7z `created`/`accessed` are always `None` (both are now filled when recorded) and that a 7z modification holds each retained entry in memory (it streams through libarchive). It also gives a stale reason for the SFX (self-extracting archive) executable-extension gate, describes `split_size` as a public field, names documents that no longer carry the false ISO claim, quotes 45 `from_le_bytes` sites (there are 30 at 4cadcef and 31 at 4c0705c), and attributes XZ/LZMA decoding to the wrong library. The tenth claim, that the RAR missing-volume error names the absent volume, was overtaken on 2026-10-18 by commit 4c0705c, which added `ArchiveError::MissingVolume` and reworded that bullet.
+
+### Background
+
+The ticket is one of the per-document tickets from the 2026-10-10 documentation drift sweep, where each finding was produced by one agent and re-derived from the tree by a second that defaulted to refuting it. Of the 10 findings, 9 are CONFIRMED and 1 PARTLY (narrowed), rated 4 medium and 6 low. The matrix was created in commit 727b4eb and, at the review HEAD 4cadcef, had last been edited in c419c69 on 2026-09-08. Most of its drift comes from commits of 2026-09-09 and 2026-09-10: 606e2ab (RAR CRC32 only for CRC32-hashed entries), cdb2154 (7z solid members report no compressed size), de75d01 (7z created/accessed times), db66e9f (option fields demoted to `pub(crate)`) and the in-place SFX (self-extracting archive) password reopen from ticket 32ae28fe. Re-grepping each quoted sentence at 4cadcef finds all 10 present. The next commit, 4c0705c on 2026-10-18 ("feat(volumes)"), added `ArchiveError::MissingVolume { archive, volume, reason }` to `src/error.rs`, with `volume` an `Option<PathBuf>`, and rewrote the matrix's split-volume bullets: the capability-matrix-1 sentence "missing fails at listing with an error naming what is absent." now reads "with `ArchiveError::MissingVolume` naming what is absent.", so that item is overtaken by code rather than open, and the other nine quotes are still present at 4c0705c. Spot checks confirm the tree side of those nine. `src/ffi/sevenz_wrapper.rs` has `let compressed_size = if is_dir || !placement.sole_member {` and `entry_parsed.created = Self::entry_created_time(entry);`. `src/options.rs` declares `pub(crate) split_size: Option<u64>,`. `grep -rho from_le_bytes src` counts 30 at 4cadcef and 31 at 4c0705c, against the matrix's 45. The matrix is the page other documents defer to on what each format can do, and its consumers include people deciding which fields to trust (the `crc32` and `compressed_size` bullets feed digest-fallback and ratio-check decisions) and maintainers weighing open decisions. The clearest case of the second is the SFX gate: open ticket b0818b4c asks whether the executable-extension gate on in-place opens can be lifted, and the matrix still justifies the gate with a reason the code's own rustdoc on `try_open_in_place` calls discharged. It is type 1 because each correction states what the tree does, and the ticket's acceptance criteria define done: no quote remains or contradicts the tree, every replacement is checked against the named symbol, and the doc-hygiene script plus the `manual_conformance`, `manual_snippets` and `record_citations_test` targets pass.
+
+### Options
+
+Method:
+1. Per-entry metadata (capability-matrix-2, -3, -4): rewrite the `crc32`, `compressed_size` and `created`/`accessed` bullets from `src/ffi/wrapper.rs` and `src/ffi/sevenz_wrapper.rs` `parse_entry`, citing the tests that pin each behaviour (`tests/rar_hash_type_test.rs`, `tests/sevenz_solid_skip_alignment_test.rs`, `tests/sevenz_timestamps_test.rs`). Remove the matching sentence in "Known documentation defects".
+2. Behaviour (capability-matrix-5, -6, -7): a 7z modification streams retained entries through libarchive (AD-0071, an architecture decision record). The in-place reopen with a password exists, so the gate's stated reason is gone; describe the gate without settling ticket b0818b4c's question. `split_size` is crate-private with only a read accessor.
+3. capability-matrix-1: commit 4c0705c already reworded the RAR bullet to name `ArchiveError::MissingVolume`. Check that wording against the variant in `src/error.rs` (its `volume` is an `Option<PathBuf>`, so the bullet must not promise a name the error cannot always carry) and record the item as overtaken rather than re-editing it.
+4. Provenance and counts (capability-matrix-8, -9, -10): say the ISO wording was already corrected in the rustdoc, README.md and docs/API_REFERENCE.md; replace 45 with the count at the commit being edited (30 at 4cadcef, 31 at 4c0705c) or drop the count; and attribute XZ/LZMA decoding to the system libarchive/liblzma, since `lzma-rust2` is reached only through `sevenz-rust2` for 7z.
+5. Run `bash scripts/doc-hygiene.sh` and `cargo test --test manual_conformance --test manual_snippets --test record_citations_test -- --test-threads=2` (with `TMPDIR=/Volumes/Temp/claude/Unified-Archiver`), record exit statuses, and re-grep every quote.
+
+If ticket af16a63a lands first, the matrix's warning wording needs no change; its `SkippedUnsupportedEntry` mention concerns the modify path. The full quote list is in ticket 59c7cf26.
+
+### Evidence
+
+- ticket 59c7cf26 (description; 10 findings; no comments)
+- All 10 quoted sentences re-grepped at 4cadcef and present; at 4c0705c (2026-10-18, the next commit, which edited docs/CAPABILITY_MATRIX.md) nine remain and the capability-matrix-1 sentence is gone
+- docs/CAPABILITY_MATRIX.md at 4c0705c: "missing fails at listing with `ArchiveError::MissingVolume` naming what is absent."
+- src/error.rs at 4c0705c: `MissingVolume { archive: PathBuf, volume: Option<PathBuf>, reason: String }`
+- docs/CAPABILITY_MATRIX.md: "**`crc32`** — ZIP, 7z, RAR (non-split) yes."
+- src/ffi/sevenz_wrapper.rs: `let compressed_size = if is_dir || !placement.sole_member {`
+- src/ffi/sevenz_wrapper.rs: `entry_parsed.created = Self::entry_created_time(entry);`
+- src/options.rs: `pub(crate) split_size: Option<u64>,`
+- `grep -rho from_le_bytes src | wc -l` gives 30 at 4cadcef and 31 at 4c0705c; the matrix says 45
+- ticket b0818b4c (open): "Decide whether the SFX-shaped-path gate on in-place opens can be lifted"
+
+## Correct the documents that misstate DEF-002 (split_size is refused, not ignored) and still call DEF-004 open
+
+- **Type:** 1
+- **Verified:** yes — gated register or approved baseline (docs/architecture/effort-and-risk.md, docs/project/implementation-impact-report.md, docs/project/stub-manifest.md); re-checked against the tree on 2026-10-18
+- **Sources:** ticgit:a95d109f-cf3d-4853-bb75-d129833ff0ce, docs/project/implementation-impact-report.md (Known implementation gaps table), docs/project/stub-manifest.md#DEF-002 (Dummy Behavior: Field exists but ignored by all writers), docs/architecture/effort-and-risk.md (split_size public but unused)
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Two stub-manifest deferrals are described wrongly in several project documents. DEF-002, the reserved `split_size` creation option, is called "ignored", "unused" or "public but unused", although the field is crate-private with no setter and the create path refuses any value with `OperationBlocked` — and the manifest's own DEF-002 row is one of the places that says "ignored". DEF-004, streaming an entry's payload out of the ZIP, 7z and RAR backends, has been closed in the manifest since 2026-09-05, yet the impact report, the status page, the slice checklists and others still list it as open or deferred. The work is to bring each place into line with the manifest and the code without dropping the behavioural facts that are still true.
+
+### Background
+
+`docs/project/stub-manifest.md` is the register of deferrals (each row a DEF-nnn, a stub-manifest deferral), and its header defines the Dummy Behavior column as how the gap behaves today, with later changes annotated in place as dated Superseded notes. DEF-002's row still reads "Field exists but ignored by all writers", while `CompressionOptions::validate_for_format` in `src/options.rs` refuses `Some(_)` for every format with "split_size is not supported by any backend yet (DEF-002); leave it None", and since commit db66e9f (2026-09-10) the field is `pub(crate)` with only a read accessor. The "rejected, not ignored" correction is carried by `docs/architecture/rough-schema.md` (whose own frontmatter dates it 2026-08-09; the tree's history was reconstructed on 2026-08-20, so git dates it no more finely than that) and repeated in the Out-of-Scope table of `docs/architecture/mvp-scope.md` and in `docs/architecture/config-surface.md`, but it never reached the manifest; ticket dae55e78 (open) calls this the second time the same wrong claim has been adjudicated, after ticket 9713ff01 was closed on that ground on 2026-08-21. DEF-004's row was flipped to Closed on 2026-10-09 (commit 2dbe088), recording that all four backends now deliver a payload to a caller-supplied sink (`stream_payload_to_sink_by_listing_id`, commit 1f1cdd7) under the exit criterion AD-0035 (an architecture decision record) rewrote in its 2026-09-05 amendment. That row keeps one behavioural fact on purpose: `extract_to_stream` still returns a buffered `Cursor` on the ZIP, 7z and RAR backends, which the manifest calls "the pull-shaped API's cost, not a remaining deferral". So the defect at each DEF-004 locus is the status word — Open, Deferred, "tracked by DEF-004", "when DEF-004 lands" — and not the description of the buffering, which should stay. `docs/project/implementation-impact-report.md` (IIR-001, the single standing implementation impact report) is updated in place under AD-0075, and its DEF-001, DEF-005 and DEF-007 rows already carry dated closure annotations in the shape its DEF-004 row now needs; the DEF-005 row was repaired that way in commit af4caf0 under ticket 243762e3. Several loci are already owned by open tickets: the intake non-goal (dae55e78), the `split_size` rows of `docs/architecture/effort-and-risk.md` (224b1071), `docs/CAPABILITY_MATRIX.md`'s split bullet (59c7cf26) and streaming section (b9ecf6fd), `docs/API_REFERENCE.md`'s `pub split_size` field (9af70b15), the streaming explanation page `manual/explanation/developer/en/streaming-and-memory.md` (2a3ee28d) and design-baseline's "8 DEFERRED entries" checklist count (0c8f1c76). Ticket dae55e78's own narrowing section — the ticket is tagged `unverified`, so no second reader has ruled on it — calls two DEF-002 sentences literally true, design-baseline's "field exists but no writer honors it" and mvp-scope's placeholder row "not currently honored by writers", because the refusal fires before any writer is reached; they are accurate but say nothing of the refusal. While the loci disagree, a reader of the impact report or the status page plans around a DEF-004 deferral that has closed, and a reader of the manifest believes setting `split_size` is harmless. It is type 1 because the authority is settled — the manifest for status, `src/options.rs` for DEF-002's behaviour, AD-0035's amendment for DEF-004's criterion — so every edit is a correction, not a decision. Done means every locus listed under options matches the manifest and the code or is explicitly left to its owning ticket, and `bash scripts/doc-hygiene.sh` and the documentation tests the drift tickets name stay green.
+
+### Options
+
+**Method.** Edit each unowned locus in place with a dated annotation in the style the impact report and status page already use (strike the stale word; add "Closed 2026-09-05 (AD-0035 amendment, `1f1cdd7`)" or "rejected with `OperationBlocked`, not ignored"); leave loci owned by open tickets to those tickets so two repairs do not collide; then re-grep for `DEF-002`, `DEF-004`, `split_size` and "true streaming". Changing the code to match the documents — making `split_size` silently ignored, or reopening DEF-004 — is ruled out: ticket dae55e78 calls that route "the unlikely one", and the manifest and AD-0035's amendment are the side the project chose. (proposed by reopen)
+
+**DEF-002 loci** (code: crate-private field, no setter, refused):
+- `docs/project/stub-manifest.md`, DEF-002 Dummy Behavior: "Field exists but ignored by all writers" — wrong; unowned (ticket dae55e78 lists it as related wording outside its own remedy, and its 2026-09-14 comment says the fix is to propagate the rough-schema correction into this row).
+- `docs/project/implementation-impact-report.md`, Known implementation gaps, DEF-002 Gap: "`CompressionOptions::split_size` not honored" — true but silent on the refusal; Status "Open" matches the manifest. Unowned.
+- `docs/architecture/effort-and-risk.md`: Slice 4 risk note "`split_size` option exists but is not honored by any writer — IG-005-08" and Known Technical Debt row "`split_size` public but unused | API advertises non-functional feature | Implement or narrow API surface" — the table row is wrong on both "public" and "unused". Owned by ticket 224b1071.
+- `docs/project/intake.md`, Explicit Non-Goals: "`split_size` field exists but is unused — IG-005-08". Owned by ticket dae55e78.
+- `docs/CAPABILITY_MATRIX.md`, "Create split" bullet: "exists as a public field but no writer consumes it". Owned by ticket 59c7cf26.
+- `docs/API_REFERENCE.md`: `pub split_size: Option<u64>,`. Owned by ticket 9af70b15.
+- `specs/001-unified-archive/data-model.md`: `pub split_size: Option<u64>,` and "> **Deferred (DEF-002):** `split_size` field exists in the struct but is currently ignored by all creation backends." — unowned; the file's 2026-04-18 drift disclaimer does not cover it.
+- `docs/project/skeleton-plan.md` lists split archive creation among "Hidden internal deferrals (no user-visible surface)", although `CompressionOptions::split_size()` is public — unowned, minor.
+- `docs/project/design-baseline.md` ("field exists but no writer honors it") and mvp-scope's Allowed DEFERRED Placeholders row ("not currently honored by writers") — literally true per ticket dae55e78's own narrowing; sharpening them is optional.
+
+**DEF-004 loci** (manifest: Closed 2026-09-05):
+- `docs/project/implementation-impact-report.md`, DEF-004 row, Status "Open" — unowned.
+- `docs/project/status.md`, "Remaining tracked gaps: DEF-002 (split creation), DEF-004 (true streaming for non-libarchive backends) … tracked as DEFERRED" — unowned.
+- `docs/project/implementation-slice-checklists.md`, Slice 2: "**Deferred:** True streaming (DEF-004)" — unowned.
+- `docs/project/design-baseline.md`, "Why DEFERRED exists": "True streaming -- non-libarchive backends buffer then wrap in Cursor." with no closure note, and "true streaming" in its Out-of-Scope list, which would need the same narrowing its 2026-10-09 note gave two other exclusions — unowned (the checklist count is ticket 0c8f1c76).
+- `docs/project/skeleton-plan.md`, "True streaming extraction" in its DEFERRED list and "true streaming for non-libarchive backends" under hidden deferrals — unowned (ticket 224b1071 covers other lines of this file).
+- `docs/architecture/mvp-scope.md` Out-of-Scope "True streaming extraction" row and `docs/project/intake.md`'s "True streaming extraction" non-goal — the buffering they describe is still true of `extract_to_stream`, but both omit the sink route and the closure. Unowned.
+- `docs/architecture/effort-and-risk.md`, Known Technical Debt: "Streaming APIs memory-backed for most backends | … | Implement handle-backed streaming readers" — the suggested resolution is the criterion AD-0035's amendment retired. Not among ticket 224b1071's findings; unowned.
+- Rustdoc and the API reference: `src/archive/facade.rs` and `src/backend.rs` ("tracked by DEF-004 and OI-0057-007", both now closed — OI-0057-007, an open-issues entry, sits in `docs/project/open-issues-resolved.md`), and `src/streaming.rs` and `docs/API_REFERENCE.md` ("when DEF-004 lands genuine incremental readers for the staging backends"). Unowned; the `src/` edits are comment-only.
+- Already owned elsewhere: `docs/CAPABILITY_MATRIX.md`'s Streaming section (ticket b9ecf6fd) and `manual/explanation/developer/en/streaming-and-memory.md` (ticket 2a3ee28d).
+
+**Left as written:** record bodies under `docs/records/` (content-immutable — MADR-0028, a review-gate decision record, and IG-005-08, a legacy review-disposition record, state their own dates), `docs/index.md`'s IG-005-08 line (it mirrors that archived record's own description), and dated `CHANGELOG.md` history.
+
+### Evidence
+
+- docs/project/stub-manifest.md header: "The `Dummy Behavior` column states how the gap behaves *today*"
+- docs/project/stub-manifest.md DEF-002: "Field exists but ignored by all writers"
+- docs/project/stub-manifest.md DEF-004 Status: "**Closed (2026-09-05, AD-0035 amendment + `1f1cdd7`)**"; Dummy Behavior: "that is the pull-shaped API's cost, not a remaining deferral"
+- src/options.rs: "pub(crate) split_size: Option<u64>," and "split_size is not supported by any backend yet (DEF-002); leave it None"
+- docs/project/implementation-impact-report.md: "| DEF-002 | `CompressionOptions::split_size` not honored | — | SCN-CRE-* split creation | Open |"
+- docs/project/implementation-impact-report.md: "| DEF-004 | Non-libarchive backends buffer then wrap in `Cursor` | — | SCN-EXT-* streaming | Open |"
+- docs/architecture/effort-and-risk.md: "| `split_size` public but unused | API advertises non-functional feature | Implement or narrow API surface |"
+- docs/architecture/effort-and-risk.md: "| Streaming APIs memory-backed for most backends | Memory diverges from true streaming expectations | Implement handle-backed streaming readers |"
+- docs/project/status.md: "DEF-002 (split creation), DEF-004 (true streaming for non-libarchive backends), ~~DEF-005 (some ZIP modify edge cases)~~ — out-of-MVP-scope and tracked as DEFERRED."
+- docs/project/implementation-slice-checklists.md Slice 2: "**Deferred:** True streaming (DEF-004), true in-memory extraction for UnRAR/libarchive"
+- docs/project/design-baseline.md: "True streaming -- non-libarchive backends buffer then wrap in Cursor."
+- docs/project/skeleton-plan.md: "**Hidden internal deferrals** (no user-visible surface): true streaming for non-libarchive backends, SecStr password migration, split archive creation."
+- docs/project/intake.md: "Split archive creation (`split_size` field exists but is unused — IG-005-08)"
+- specs/001-unified-archive/data-model.md: "`split_size` field exists in the struct but is currently ignored by all creation backends."
+- src/streaming.rs and docs/API_REFERENCE.md: "when DEF-004 lands genuine incremental readers for the staging backends"
+- src/archive/facade.rs and src/backend.rs: "(tracked by DEF-004 and OI-0057-007)"
+- docs/architecture/rough-schema.md: "DEFERRED (DEF-002): rejected with `OperationBlocked` for every format, not silently ignored"
+- commits db66e9f (field demoted), 1f1cdd7 (sink route on every backend), 2dbe088 (manifest DEF-004 flipped), af4caf0 (DEF-005 rows repaired)
+- tickets dae55e78, 224b1071, 59c7cf26, 9af70b15, b9ecf6fd, 2a3ee28d, 0c8f1c76 (open; own some loci)
+- ticket 9713ff01 (resolved 2026-08-21 on the 'refused, not ignored' ground); ticket 243762e3 (resolved; DEF-005 precedent)
+
+### Implementation status (2026-10-19)
+
+Implemented in `af85af6`; the documentation gates passed with native exit 0. The required final workspace test remains pending until source edits are complete, so the ticket stays in progress and this entry remains live.
+
+## Correct the feature and build documentation where it contradicts Cargo.toml, build.rs and the scripts (16 drifts)
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:a69a248d-c84d-4d80-8693-53077aa1f284
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Six documents that describe the crate's features, dependencies and build disagree with the tree in 16 verified places. They give a dependency table that shows `sevenz-rust2` 0.19 and an AES-enabled `zip` as always compiled; both are in fact optional. They say the `read` feature gates listing and extraction, though `read = []` gates nothing, and that the v2 handles wrap `Archive`, though they sit on the crate-private `ArchiveState`. They say a missing libarchive codec surfaces as `ArchiveError::Format`; the crate returns `CodecUnavailable`. They say every non-Windows build links libarchive, although `build.rs` only probes for it when the `libarchive` feature is on, and they give test-file counts and skip behaviour that the suite no longer has. All 16 are still present at HEAD.
+
+### Background
+
+The items come from the 2026-10-10 documentation drift sweep. It ran 29 document lanes; each finding was produced by one agent and re-derived from the live tree by a second agent that defaulted to refuting it, and some were also hand-checked. The ticket marks 13 findings CONFIRMED and 3 PARTLY (narrowed by the verifier), and rates 12 medium and 4 low. The affected files are `manual/reference/developer/en/cargo-features.md` (6 items), `manual/how-to/operator/en/install-native-dependencies.md` (3), `manual/reference/operator/en/build-environment.md` (3), `manual/tutorials/developer/en/build-and-test-from-source.md` (2), the `[features]` comment block in `Cargo.toml` (1) and `docs/records/README.md` (1). No commit since the ticket was filed on 2026-10-10 has touched any of the six files, and re-grepping each item's quoted sentence at HEAD 4cadcef finds all 16 still present, so nothing is discharged. Spot checks against the tree agree with the ticket. `Cargo.toml` has `sevenz-rust2 = { version = "0.22", optional = true }`, `read = []` and `modify = ["read", "create", "libarchive"]`, so dropping only `libarchive` from a feature list that keeps `modify` or `v2-api` brings libarchive back. `scripts/doc-hygiene.sh` fails with `(( n >= MAX_AMENDMENTS ))` and `MAX_AMENDMENTS=5`, while the records README says a record "at five `## Amendment` sections" takes no further amendment, an off-by-one that would turn the release gate's doc-hygiene lane red on a fifth amendment the README allows. There are 59 tracked `.rs` files directly under `tests/`, against the tutorial's "Twenty-seven". The pages matter because they are the operator and contributor manual: readers use them to choose feature sets, provision native libraries, match errors and judge what blocks removing the deprecated `Archive` facade. One item is coupled to a code defect: the Windows recipe in install-native-dependencies.md fails to compile because of open ticket 0fa86dc7 (`libc::_open_osfhandle` / `libc::_close` do not exist), so the page is wrong until that code fix lands or the page says so. It is type 1 because each correction is a statement of what the tree does, and the ticket's acceptance criteria define done. Done means none of the 16 quoted sentences remains or contradicts the tree, each replacement is checked against the named symbol rather than the old prose, `bash scripts/doc-hygiene.sh` is clean, and `cargo test --test manual_conformance --test manual_snippets --test record_citations_test -- --test-threads=2` passes.
+
+### Options
+
+Method:
+1. Work file by file from the ticket's list (the full set of 16 quotes, with what the tree says instead, is in ticket a69a248d). For each item, re-read the named symbol (`Cargo.toml` features, `build.rs`, `src/ffi.rs` cfgs, `src/external.rs` re-exports, `src/ffi/libarchive_wrapper/writer.rs` `create_inner`, `scripts/doc-hygiene.sh`) and write the replacement from it, not from the old sentence.
+2. Where a finding names a sibling page with the same claim, fix both in the same pass: the `where rar.exe` discovery claim also appears in install-native-dependencies.md, and the libarchive-drop claim in build-and-test-from-source.md Step 9. The three-benches tree in `docs/implementation/workspace-topology.md` is the same gap as build-surface-10, but it is item structural-maps-10 of ticket 1d63f867 and is corrected there, not here.
+3. Two items have two genuine routes:
+   - Amendment cap (build-surface-7): either change `docs/records/README.md` and the R2 header comment in `scripts/doc-hygiene.sh` to say four is the most a record may carry, so the documents follow enforcement, or change the script's test to `n > MAX_AMENDMENTS`, so enforcement follows the documents. The first is documentation only; the second changes a release-gate rule and, as the ticket says of decisions, would be split out and recorded.
+   - Windows recipe (tutorials-build-9): either state on the page that the default-feature Windows build currently fails to type-check and point to ticket 0fa86dc7, or leave the page until that code fix lands. The owner has deferred Windows-only work, so the first route is the one that does not wait.
+4. Run `bash scripts/doc-hygiene.sh` and `cargo test --test manual_conformance --test manual_snippets --test record_citations_test -- --test-threads=2` (with `TMPDIR=/Volumes/Temp/claude/Unified-Archiver`), recording native exit statuses, then re-grep every quote.
+
+`*.ko.md` and `/ko/` pages are out of scope by standing owner ruling. Record bodies under `docs/records/` are content-immutable; `docs/records/README.md` is not a record body and can be edited.
+
+### Evidence
+
+- ticket a69a248d (description; 16 findings; no comments)
+- All 16 quoted sentences re-grepped at 4cadcef and still present; no commit since 2026-10-10 touches the six files
+- Cargo.toml: `sevenz-rust2 = { version = "0.22", optional = true }`
+- Cargo.toml: `read = []`, `modify = ["read", "create", "libarchive"]`, `v2-api = ["read", "integrity", "create", "modify"]`
+- manual/reference/developer/en/cargo-features.md: "`read` gates listing, entry lookup, extraction and streaming."
+- scripts/doc-hygiene.sh: `MAX_AMENDMENTS=5` and `if (( n >= MAX_AMENDMENTS )); then`
+- docs/records/README.md: "A record at five `## Amendment` sections, or over 400 lines, takes no further amendment."
+- `git ls-files tests` lists 59 `.rs` files directly under tests/; the tutorial says "Twenty-seven standalone test files"
+- ticket 0fa86dc7 (open): "Windows build is broken: libc::_open_osfhandle / libc::_close do not exist"
+
+## Correct the ten places where CHANGELOG.md's Unreleased (0.5.0) section misdescribes the release
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:fc222c75-cf92-4d76-a7c6-0ae511ca1873
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+The `## [Unreleased]` section of `CHANGELOG.md`, the release notes and migration guide for the coming 0.5.0, contradicts the tree in 10 verified places. It tells callers that option-struct fields can still be read and assigned, although every one is now `pub(crate)`. It counts one signature change where there are several and three 0.5.0 deprecations where there are 71. It says RAR volume sets report `Support::Partial`, though they report `Full`. It names methods that do not exist (`Archive::bound_read_identity`, the two `open_at_offset_with_password` constructors), says the `MissingVolume` diagnostic never reaches callers when a test now asserts that it does, and gives `cargo test --release` as the release step instead of `scripts/release-gate.sh`. All 10 are still present at HEAD.
+
+### Background
+
+The ticket is one of the per-document tickets from the 2026-10-10 documentation drift sweep, where each finding was produced by one agent and re-derived from the tree by a second that defaulted to refuting it. Of the 10 findings, 8 are CONFIRMED and 2 PARTLY (narrowed), rated 6 medium and 4 low. `CHANGELOG.md`'s Unreleased section (more than 1,200 lines above the `## [0.4.0] - 2026-08-17` heading) was written while the 2026-09-10 encapsulation and deprecation work was still landing, so several entries describe intermediate states; its last edit before the sweep was d842328 on 2026-09-11, and commit 4c0705c on 2026-10-18 appended entries for the new `consumed_volumes` method and `MissingVolume` error without touching the ten passages. Re-grepping each quoted sentence at 4cadcef and at 4c0705c finds all 10 still present. Spot checks confirm the tree side. `src/format.rs` sets `multipart_read: Support::Full` for RAR and RAR5. No `bound_read_identity` exists anywhere in `src/`. `scripts/release-gate.sh` contains no `--release` invocation. `#[deprecated(since = "0.5.0")]` appears 65 times in `src/archive/facade.rs` and 3 times each in `src/entry.rs` and `src/options.rs`. The changelog is the document a downstream user reads to size a migration, so understating the breaks (the fallible `ArchiveEntryBuilder::build`, the typed content total, the loss of field access) and overstating what still compiles leads directly to failed upgrades. AD-0076 (an architecture decision record added on 2026-10-16) records that the 0.4.0 bump was performed and tagged, and `v0.4.0` is the newest tag, so the Unreleased section is the live text for the next release. The release-process step matters as well: AD-0070 defines a release as one recorded `scripts/release-gate.sh` run, which now has 22 `run_lane` invocations, 20 of them run on every invocation (the Windows and cross-compile lanes sit behind flags), and a maintainer following the changelog's checklist would skip all of them. It is type 1 because each correction states what the tree does, and the ticket's acceptance criteria define done: no quote remains or contradicts the tree, each replacement is checked against the named symbol or against `git show v0.4.0:` for before-and-after claims, and the doc-hygiene script plus the `manual_conformance`, `manual_snippets` and `record_citations_test` targets pass.
+
+### Options
+
+**Method (source: ticket fc222c75 acceptance criteria; the grouping into passes is proposed by reopen):**
+1. Field-access and migration entries (changelog-1, -2): state that every field of `CompressionOptions`, `ModificationOptions` and `ExtractionOptions` is `pub(crate)` and reachable only through accessors and `with_*` setters, and drop the claim that `with_level` and `with_progress` are missing. `scripts/encapsulation-probe.sh` is the check, since it asserts the expected E0616 errors.
+2. Counts (changelog-3, -8): recount the signature changes against the `v0.4.0` tag and the deprecations against `src/`, which has 71 at `since = "0.5.0"`, and fix both the lead-in and the `### Deprecated` paragraph.
+3. Stale behaviour (changelog-4, -6, -7): RAR `multipart_read` is `Support::Full`, `MissingVolume` reaches the caller, and the `#[allow(deprecated)]` paragraph has to cover the examples, benches and integration tests that carry crate-level suppressions.
+4. Names (changelog-9, -10): replace the nonexistent method names with what the tree has, `ArchiveState::bound_file_identity` (crate-private) and the single `open_at_offset(path, offset, password)` constructors, or reword without naming internals.
+5. Release process (changelog-5): point step 3 at `scripts/release-gate.sh` and the AD-0070 recording rule instead of `cargo test --release`.
+6. Run `bash scripts/doc-hygiene.sh` and `cargo test --test manual_conformance --test manual_snippets --test record_citations_test -- --test-threads=2` (with `TMPDIR=/Volumes/Temp/claude/Unified-Archiver`), record exit statuses, and re-grep every quote.
+
+Released sections such as `## [0.4.0]` describe what was true at their tag and are not in scope. The full quote list is in ticket fc222c75.
+
+### Evidence
+
+- ticket fc222c75 (description; 10 findings; no comments)
+- All 10 quoted sentences re-grepped at 4cadcef and at 4c0705c (2026-10-18) and still present; the section's last edit before the sweep was d842328 (2026-09-11), and 4c0705c only appended `consumed_volumes`/`MissingVolume` entries
+- CHANGELOG.md: "3. Run full test suite: `cargo test --release`"
+- CHANGELOG.md: "- **`ArchiveFormat::Rar` and `Rar5` report `multipart_read: Support::Partial`, not `Full`.**"
+- src/format.rs: `multipart_read: Support::Full,` in the RAR/RAR5 arm
+- `grep -rn bound_read_identity src` returns nothing
+- `grep -c -- --release scripts/release-gate.sh` returns 0; the script has 22 `run_lane` invocations, 20 of them unconditional
+- `since = "0.5.0"`: 65 in src/archive/facade.rs, 3 in src/entry.rs, 3 in src/options.rs
+- `git tag` newest is v0.4.0; docs/records/AD-0076-dcr-012-version-bump-discharged.md
+
+## Finish correcting the user how-to and explanation pages: 24 of the 30 verified drifts remain
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:2a3ee28d-2cbd-42e6-a56f-55581c421eb2
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Fifteen pages under `manual/how-to/` and `manual/explanation/` were found to contradict the tree in 30 places. Two 2026-10-14 commits fixed six of them outright and half of a seventh. The 24 that remain describe behaviour, not syntax, so the snippet type-check cannot catch them. They describe capabilities as absent that the crate has: 7z split sets, the `*_with_limits` openers, the crate-root `RateLimiter` re-export. They describe safety options as inert that are wired (`reject_unsafe_paths`, `max_sfx_payload_size`). They say every SFX (self-extracting archive) open copies the payload to a temporary file, and that modification resets directory metadata, though it preserves it by default. They give `(String, u64)` as the return type of `calculate_content_multiset_digest_and_size`, and a sample that matches the wrong operation label. They say ISO writing is blocked upstream, and that resolved open-issues entries are not moved to the archive.
+
+### Background
+
+The ticket is the manual how-to and explanation ticket from the 2026-10-10 documentation drift sweep, where each finding was produced by one agent and re-derived from the tree by a second that defaulted to refuting it. It listed 30 findings across 15 pages, including two rated high. Two dated comments record what has been discharged since. Commit 09fd298 ("the how-to recipes now compile") discharged `howto-create-modify-5` (the removed `ExtractionOptions::password` builder) and was credited with `howto-extract-stream-5`. Commit c18d5e2 discharged five wrong-error-variant claims traced to commit b778c2a: `howto-create-modify-1` and `-2` (a missing ZIP password is `Password`, not `Format`), `-4` (`CodecUnavailable`, not `Format`), `-9` (the creation-poisoning paragraph) and `howto-extract-stream-2` (a missing RAR volume is `Corruption`, not `Io`). The second comment warns that `-9` has two distinct poison flags with different `finish()` behaviour, and that a later edit must not merge them again. Re-grepping every quote at HEAD 4cadcef confirms those six are gone. It also shows that `howto-extract-stream-5` is only half done: the page's sample now uses `.with_progress(...)`, but the sentence directly below it, "Assign the field: `ExtractionOptions` has a builder for `password` only.", is still there and contradicts it. The remaining 24 sit on 14 pages, and spot checks confirm they are still wrong. `src/lib.rs` re-exports `RateLimiter` at the crate root. `manual/reference/user/en/format-support-matrix.md` (fixed in 7bb0c67) now says 7z `multipart_read` is `Full`, while `extract-multi-part-rar-sets.md` still says "7z numeric volumes are not supported, and are not even detected." `v2::ReadArchive::calculate_content_multiset_digest_and_size` returns `Result<(String, SizedContentTotal)>`. A few of the remaining items concern the extraction-safety pages and the SFX (self-extracting archive) staging description; their tree-side detail is in the ticket and is not repeated here. The ticket's own comment makes the case that the snippet gate from ticket 3783d441 is necessary but not sufficient: it would have caught the eleven compile breaks and none of these. It is type 1 because each correction states what the tree does, and the ticket's acceptance criteria define done: no quote remains or contradicts the tree, every replacement is checked against the named symbol, and `bash scripts/doc-hygiene.sh` plus the `manual_conformance`, `manual_snippets` and `record_citations_test` targets pass.
+
+### Options
+
+Method:
+1. Take the 24 open items page by page from ticket 2a3ee28d (its description gives each quote and tree fact; its two comments list what is already discharged and must not be redone). The pages with most left are `create-an-archive.md` (3), `extraction-safety-model.md` (3), `extract-untrusted-archives-safely.md` (3) and `report-progress-and-cancel.md` (3, counting the leftover "has a builder for `password` only" sentence).
+2. Group the edits by source of truth so each is checked once: the SFX in-place versus staged split (`src/archive.rs` `try_open_in_place`, `src/extraction.rs`) covers `howto-extract-stream-4`, `-8`, `explanation-7` and `-9`; directory-metadata preservation in the modify rewrite covers `explanation-5` and `howto-create-modify-8`; 7z split-set reading covers `howto-extract-stream-1` and `explanation-4`; the limits and strict-path wiring covers `explanation-1`, `-2`, `howto-extract-stream-3` and `-6`.
+3. Where a page states an open decision as fact, say it is undecided rather than settle it: ISO writing is unbuilt and its scope is unrecorded (`explanation-6`).
+4. For `explanation-10`, describe the current register rule: a discharged open-issues entry moves verbatim to `docs/project/open-issues-archive.md` and is indexed from the live file.
+5. Run `bash scripts/doc-hygiene.sh` and `cargo test --test manual_conformance --test manual_snippets --test record_citations_test -- --test-threads=2` (with `TMPDIR=/Volumes/Temp/claude/Unified-Archiver`; the snippet lane needs a fresh `cargo build` first), record exit statuses, and re-grep every quote.
+
+`/ko/` pages are out of scope by standing owner ruling.
+
+### Evidence
+
+- ticket 2a3ee28d (description: 30 findings over 15 pages; comments dated 2026-10-14 recording 7 discharged, 23 open)
+- commit 09fd298 "docs(manual): the how-to recipes now compile, and the snippet lane is green"
+- commit c18d5e2 "docs(manual): four how-to pages name the error variant b778c2a replaced"
+- Quote re-grep at 4cadcef: 6 absent (howto-create-modify-1, -2, -4, -5, -9, howto-extract-stream-2); 24 present
+- manual/how-to/user/en/report-progress-and-cancel.md: "Assign the field: `ExtractionOptions` has a builder for `password` only." directly after a sample calling `.with_progress(`
+- manual/how-to/user/en/extract-multi-part-rar-sets.md: "7z numeric volumes are not supported, and are not even detected."
+- manual/reference/user/en/format-support-matrix.md: "**`SevenZip` `multipart_read` is `Full`.**"
+- src/lib.rs: `LibarchiveCompressionOptions, ProgressCallback, RateLimiter, SevenZCompressionOptions,` in the crate-root re-export
+- src/archive/mode_split.rs: `) -> Result<(String, SizedContentTotal)> {`
+
+## Fix the eleven verified drifts in the user manual and the getting-started guide
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:595ea346-6bad-4746-a321-bab167396290
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+`docs/USER_MANUAL.md` and `docs/GETTING_STARTED.md`, both marked `status: active`, contradict the crate in 11 verified places. Several of their Rust examples no longer compile: they read fields made private on 2026-09-10 (`result.warnings`, `report.total_entries`, `e.path`) and call a setter, `.progress(...)`, that was renamed `with_progress`. The manual presents the deprecated `Archive` facade as the main entry point and never mentions the `v2` handles that the deprecations point to. Both files call Linux "tested" although no Linux run has ever been recorded. The manual also gives a false reason why ISO cannot be created and overstates what `StreamBound::Cap(n)` guarantees, and the guide says libarchive is found through `pkg-config`, though on macOS `build.rs` checks the Homebrew paths first. All 11 are still present at HEAD.
+
+### Background
+
+The ticket is one of the per-document tickets from the 2026-10-10 documentation drift sweep. Each finding there was produced by one agent and re-derived from the live tree by a second that defaulted to refuting it. Of the 11, 8 are CONFIRMED and 3 PARTLY (narrowed by the verifier), rated 8 medium and 3 low. At the review HEAD 4cadcef neither file had changed since commit db66e9f on 2026-09-10, the commit that demoted the public fields of `ArchiveEntry`, `ResultWithWarnings` and `ValidationReport` to `pub(crate)` behind accessors (part of OI-0076-005, an open-issues entry) and updated only some of the examples; the next commit, 4c0705c on 2026-10-18, rewrote the multi-volume paragraphs of `docs/USER_MANUAL.md` and left every quoted sentence in place. Commit 6c0b44e renamed `ExtractionOptions::progress` to `with_progress` on the same day as db66e9f, and commit a4c51db then marked 65 of `Archive`'s 70 methods `#[deprecated(since = "0.5.0")]`, each naming a `unified_archive::v2` handle as the replacement. Re-grepping each quoted sentence at 4cadcef and again at 4c0705c finds all 11 still present. `for warning in &result.warnings {` alone appears three times in the guide and once in the manual. These two files sit outside the `manual/` bundle that `tests/manual_snippets.rs` type-checks in the release gate's `manual-snippets` lane, so nothing compiles their examples, which is how they rotted while the `manual/` pages were repaired between 2026-10-10 and 2026-10-15. The platform claim conflicts with AD-0070 (the architecture decision record that defines "release-verified" as a recorded per-platform run): `docs/verification/` holds four run records, all macOS, and README.md and `docs/CAPABILITY_MATRIX.md` already say Linux is unverified. Two items touch neighbouring work: the ISO wording correction is already in the `ArchiveFormat::can_create` rustdoc in `src/format.rs`, and the Windows half of the platform caveat depends on open ticket 0fa86dc7 (the default Windows build does not compile). It is type 1 because every fix states what the tree already does, and the ticket's acceptance criteria define done. Done means none of the 11 quotes remains or contradicts the tree, every replacement is checked against the named symbol, and `bash scripts/doc-hygiene.sh` and the `manual_conformance`, `manual_snippets` and `record_citations_test` targets pass.
+
+### Options
+
+Method:
+1. Compile-breaking examples first (user-manual-1 to -5): replace field reads with the accessors the tree has, namely `result.warnings()`, `report.total_entries()`, `report.validated()`, `report.failed()` and `e.path()`, and `.progress(...)` with `.with_progress(...)`, including the inline comment that names `.progress`. Check each block by type-checking it against the crate, as the sweep did, because no gate compiles these two files.
+2. Positioning (user-manual-6): rewrite section 1 of the manual so it introduces `unified_archive::v2` (`ReadArchive`, `WriteArchive`, `ModifyArchive`) as the API the deprecations point to. Then decide per example whether to port it to v2 or keep it on `Archive` with a note that the facade is deprecated. Porting all 23 `Archive::` examples is the larger route; adding the note is the smaller one. Both satisfy the ticket, and the choice belongs to whoever does the work.
+3. Facts: change "Linux: tested" to unverified on both pages, citing AD-0070 and `docs/verification/`. Replace the ISO parenthetical with the reason the `can_create` rustdoc gives: the crate never binds `archive_write_set_format_iso9660`. Restrict the over-production caveat to `StreamBound::DeclaredSize`, as the `StreamBound` rustdoc in `src/streaming.rs` does. Describe macOS libarchive discovery as Homebrew paths first, `pkg-config` as the fallback.
+4. Run `bash scripts/doc-hygiene.sh` and `cargo test --test manual_conformance --test manual_snippets --test record_citations_test -- --test-threads=2` (with `TMPDIR=/Volumes/Temp/claude/Unified-Archiver`), record exit statuses, and re-grep every quote.
+
+The full quote list, with what the tree says for each, is in ticket 595ea346. Bringing these two files under the snippet type-check would stop the recurrence, but it changes a test target's scope and is not asked for by this ticket (proposed by reopen, as a possible follow-up only).
+
+### Evidence
+
+- ticket 595ea346 (description; 11 findings; no comments)
+- All 11 quoted sentences re-grepped at 4cadcef and at 4c0705c and still present; docs/GETTING_STARTED.md last changed in db66e9f (2026-09-10), docs/USER_MANUAL.md in 4c0705c (2026-10-18), which touched only its multi-volume paragraphs
+- docs/GETTING_STARTED.md: `for warning in &result.warnings {` three times; `.progress(MyProgress { last_percent: 0 });`; `println!("Total entries: {}", report.total_entries);`
+- docs/USER_MANUAL.md: `- Linux: tested`; `- ISO (libarchive ISO support is read-only)`; front matter `status: active`
+- docs/verification/: four records, all `2026-09-03-*-macos.md`
+- tests/manual_snippets.rs: type-checks the `manual/` bundle only ("manual/ is not present in this checkout, so the snippet collection would be empty")
+- ticket 0fa86dc7 (open): Windows default build does not compile
+
+## Fix the nine verified drifts in the stream-checksum guide, `docs/STREAM_CRC32.md`
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:ba7a3c8e-feed-4268-9209-a84a262d541f
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+`docs/STREAM_CRC32.md`, the guide to per-file, stream and archive-level checksums, contradicts the crate in 9 verified places. Its examples read fields that became private on 2026-09-10 (`checksum.crc32`, `report.validated`, `ArchiveEntry.crc32`), so they do not compile. Its RAR5 row claims a CRC32-or-BLAKE2 checksum is exposed for every entry, but a BLAKE2-hashed entry exposes none. Its bzip2 section says CRCs from all blocks are combined, while the code returns only the last stream's CRC. It points readers at an `Archive::resolve_crc32_single_pass` that does not exist, and it files the shipped archive CRC and manifest digest under "Future Enhancements". All 9 are still present at HEAD.
+
+### Background
+
+The ticket is one of the per-document tickets from the 2026-10-10 documentation drift sweep, where each finding was produced by one agent and re-derived from the tree by a second that defaulted to refuting it. Of the 9 findings, 8 are CONFIRMED and 1 PARTLY (narrowed), rated 3 medium and 6 low. The guide is `status: active`, is linked from `docs/index.md` as "Stream Checksums and Archive Integrity", and was last changed by commit db66e9f on 2026-09-10. That commit demoted the public fields of `StreamChecksum`, `ValidationReport` and `ArchiveEntry` to `pub(crate)` behind accessors and fixed most, but not all, of this guide's field reads. Re-grepping each quoted sentence at 4cadcef and at 4c0705c (2026-10-18, which did not touch the file) finds all 9 still present. Spot checks confirm the tree side. `src/stream_crc/digest.rs` declares `pub(crate) crc32: Option<u32>` with public `crc32_value()` and `crc32_raw()`. The only `resolve_crc32_single_pass` is a private method on `ArchiveState` in `src/inspection.rs`. `src/ffi/wrapper.rs` sets `entry.crc32` only when `header.hash_type == crate::ffi::unrar::RAR_HASH_CRC32`, which `tests/rar_hash_type_test.rs` pins with `blake2_rar_entries_report_no_crc32`. The bzip2 codec has `test_bzip2_stream_crc_multi_stream_returns_last_eos`. Two of the findings correct the guide's reasoning rather than its API. The UnRAR SDK already hands the RAR5 BLAKE2 digest to the crate through the `RARHeaderDataEx` header struct, so "Would need to parse extra area records" misstates the cost of exposing it; and a 7z archive written without the optional per-entry CRC property (kCRC) or a BLAKE2-hashed RAR5 archive contributes nothing to `calculate_archive_crc`, so format-independence holds in fewer cases than the guide says. A reader who trusts the guide keys deduplication or integrity checks on values that do not cover what it claims. This guide is outside the `manual/` bundle that the release gate's snippet lane type-checks, so nothing catches the broken examples. It is type 1 because every correction states what the tree does, and the ticket's acceptance criteria define done: no quote remains or contradicts the tree, each replacement is checked against the named symbol, and the doc-hygiene script plus the `manual_conformance`, `manual_snippets` and `record_citations_test` targets pass.
+
+### Options
+
+**Method (source: ticket ba7a3c8e acceptance criteria; the grouping into passes is proposed by reopen):**
+1. Examples: replace `checksum.crc32.unwrap()` and the other `StreamChecksum` field reads with the accessors (`crc32_value()`/`crc32_raw()`, `crc64_value()`, `uncompressed_size()`, `check_type()`), and the `ValidationReport` and `ArchiveEntry` reads with `validated()`, `failed()` and `crc32()`. Type-check each changed block, since no gate compiles this file.
+2. Claims: say which entries list no CRC32 (AE-2, that is WinZip AES-encrypted, ZIP entries; BLAKE2 or no-hash RAR5 entries; 7z entries written without a CRC) and what that does to `calculate_archive_crc`. Mark the RAR5 per-file checksum as CRC32-only in the summary table. Say that bzip2 returns the final stream's CRC for a multi-stream file, matching the gzip and xz multi-member caveats. Replace "Would need to parse extra area records" with the fact that the digest arrives in `RARHeaderDataEx` but is not put on `ArchiveEntry`.
+3. Pointers and structure: point the `resolve_crc32_single_pass` and `calculate_content_multiset_digest_and_size` references at where the documented behaviour is (the public methods on `v2::ReadArchive` and the facade), and move `#### Derived Checksums` from under `### Future Enhancements` to the section describing current support, fixing the TAR bullet's cross-reference.
+4. Run `bash scripts/doc-hygiene.sh` and `cargo test --test manual_conformance --test manual_snippets --test record_citations_test -- --test-threads=2` (with `TMPDIR=/Volumes/Temp/claude/Unified-Archiver`), record exit statuses, and re-grep every quote.
+
+The full list of quotes and tree facts is in ticket ba7a3c8e. Exposing the BLAKE2 digest on `ArchiveEntry` would be new public API and is not part of this item.
+
+### Evidence
+
+- ticket ba7a3c8e (description; 9 findings; no comments)
+- All 9 quoted sentences re-grepped at 4cadcef and still present; docs/STREAM_CRC32.md last changed in db66e9f (2026-09-10)
+- docs/STREAM_CRC32.md: `println!("CRC32: {:08X}", checksum.crc32.unwrap());`
+- docs/STREAM_CRC32.md: `| **RAR5** | ❌ No | ✅ CRC32 or BLAKE2sp-256 | ❌ No | Optional recovery CRC |`
+- src/stream_crc/digest.rs: `pub(crate) crc32: Option<u32>`, `pub fn crc32_value(&self) -> Option<u32>`
+- src/inspection.rs: `fn resolve_crc32_single_pass(&self, entries: &[ArchiveEntry])` (private, on ArchiveState)
+- src/ffi/wrapper.rs: `entry.crc32 = if !is_directory && header.hash_type == crate::ffi::unrar::RAR_HASH_CRC32 {`
+- tests/rar_hash_type_test.rs: `fn blake2_rar_entries_report_no_crc32()`
+- src/stream_crc/codec/bzip2.rs: `fn test_bzip2_stream_crc_multi_stream_returns_last_eos()`
+
+## Fix the twenty verified drifts in `docs/API_REFERENCE.md` against the API it publishes
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:afff68e3-a12f-4794-b021-d88feccda403
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+`docs/API_REFERENCE.md` is the hand-maintained API reference, marked `status: active`, and it misdescribes the public API in 20 verified places. It prints option, report, entry, warning and checksum types with `pub` fields and copy-paste examples that read or assign them, although the fields became `pub(crate)` on 2026-09-10. It shows `ArchiveEntryBuilder::build()` as infallible and a `FormatCapabilities::default()` that does not exist. It gives incomplete variant lists for `ArchiveWarning` and `ArchiveError`, and says a password-less digest of an AES-encrypted (AE-2) ZIP fails as `Format` when it fails as `Password`. It also misstates what `create_libarchive`, `compression()`, `supports_compression()` and the `security` module cover, and claims the v2 handles need no fallback to `Archive`. All 20 are still present at HEAD.
+
+### Background
+
+The ticket is the API-reference ticket from the 2026-10-10 documentation drift sweep, where each finding was produced by one agent and re-derived from the tree by a second that defaulted to refuting it. All 20 are CONFIRMED, rated 17 medium and 3 low. The file's last change before the sweep was commit a8bc7db on 2026-10-09, which fixed an unrelated `StubType::detect` sentence; commit 4c0705c on 2026-10-18 then added the new `MissingVolume` error and the `consumed_volumes` method to the reference without touching any of the 20 passages. Re-grepping each quoted sentence at 4cadcef and at 4c0705c finds all 20 still present. Most of the drift comes from commit db66e9f (2026-09-10), the encapsulation pass recorded as OI-0076-005 (OI = open-issues entry; this one was discharged to the archive on 2026-10-15). It demoted the public fields of eight structs to `pub(crate)` behind accessors and `with_*` setters, and later work repaired the `manual/` bundle but not this file; `docs/project/open-issues-archive.md` names this ticket as the owner of the same drift in `docs/`. Other items come from b778c2a (2026-08-21), which made a missing AE-2 password return `ArchiveError::Password`, and from new variants added to `ArchiveWarning` (case collisions, skipped special entries, entries dropped by modify, backend advisories) and to `ArchiveError` (an incomplete-verdict error carrying `failed_before_abort`, which the printed block still omits even after 4c0705c added `MissingVolume` to it). One finding overlaps open backlog work: the reference says adopting the v2 handles (the typed `v2::ReadArchive`, `v2::WriteArchive` and `v2::ModifyArchive` handles that replace the deprecated `Archive` facade) "no longer requires dropping back to `Archive`", while ticket 7dd69d12 records five `Archive` methods with no v2 counterpart. Another ticket, 9af70b15, separately owns this file's `CompressionOptions::split_size` field. The reference is the document a downstream developer copies from, so every stale field block and example produces E0616 or E0599 compile errors, and the wrong variant lists mislead error and warning handling. Nothing type-checks this file; the snippet lane (`tests/manual_snippets.rs`) covers only `manual/`. It is type 1 because each correction states what the tree does, and the ticket's acceptance criteria define done: no quote remains or contradicts the tree, every replacement is checked against the named symbol, and the doc-hygiene script plus the `manual_conformance`, `manual_snippets` and `record_citations_test` targets pass.
+
+### Options
+
+**Method (source: ticket afff68e3 acceptance criteria; the grouping of items into passes is proposed by reopen):**
+1. Struct blocks and examples (api-ref-core-1 to -5, api-ref-support-2, -3, -4): reprint each struct's public surface from `src/options.rs`, `src/modification.rs`, `src/entry.rs`, `src/inspection.rs`, `src/error.rs` and `src/stream_crc/digest.rs` as accessors and `with_*` setters rather than fields, and rewrite the examples to use them. Type-check the examples, since no gate compiles this file. If ticket 9af70b15 is still open, fix `split_size` in the same pass.
+2. Signatures and constructors (api-ref-core-6, api-ref-support-1): `build()` returns `Result<ArchiveEntry, ArchiveError>`; replace the `FormatCapabilities::default()` advice with how the type is actually obtained.
+3. Variant lists and error claims (api-ref-support-5, -7, -8, api-ref-core-7): print the full `ArchiveWarning` and `ArchiveError` variant sets from `src/error.rs`, and change the AE-2 digest refusal to `ArchiveError::Password`, dropping the reference to the closed ticket.
+4. Scope and semantics (api-ref-core-8, -9, -10, api-ref-support-6, -9, -10): describe directory-metadata preservation, the formats `create_libarchive` writes, what `compression()` and `supports_compression()` actually report, the public items of the `security` module, and the v2 gaps ticket 7dd69d12 tracks, without deciding that ticket.
+5. Run `bash scripts/doc-hygiene.sh` and `cargo test --test manual_conformance --test manual_snippets --test record_citations_test -- --test-threads=2` (with `TMPDIR=/Volumes/Temp/claude/Unified-Archiver`), record exit statuses, and re-grep every quote.
+
+The full quote list is in ticket afff68e3.
+
+### Evidence
+
+- ticket afff68e3 (description; 20 findings, 17 medium and 3 low; no comments)
+- All 20 quoted sentences re-grepped at 4cadcef and at 4c0705c (2026-10-18) and still present; the file's last change before the sweep was a8bc7db (2026-10-09), and 4c0705c added only the `MissingVolume` and `consumed_volumes` passages
+- docs/API_REFERENCE.md: `pub validated: usize,`, `pub warnings: Vec<ArchiveWarning>,`, `pub check_type: CheckType,` in printed struct blocks
+- docs/API_REFERENCE.md: "legacy `Archive` facade; adopting them no longer requires dropping back"
+- docs/API_REFERENCE.md: the printed `ArchiveError` block has no `IntegrityScanAborted` arm, while `pub enum ArchiveError` in src/error.rs has 14 variants
+- docs/project/open-issues-archive.md: "The same drift in `docs/` has its own tickets: `afff68e3` (`docs/API_REFERENCE.md`), `9af70b15` (`CompressionOptions::split_size` in the same file)"
+- ticket 9af70b15 (open): `CompressionOptions::split_size` still published as a `pub` field
+- ticket 7dd69d12 (open; backlog entry "Five `Archive` methods have no v2 counterpart, and they block removing the facade")
+
+## Make ZIP and 7z bulk extraction report the FIFO, socket and device entries they skip, as libarchive already does
+
+- **Type:** 1
+- **Sources:** ticgit:af16a63a-b3a6-4927-b271-dc6393443cd4, docs/records/DCR-010-extraction-rejects-special-entries.md (Migration / Follow-up: SkippedUnsupportedEntry from every skipping backend)
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Bulk extraction refuses to create FIFOs, sockets and device nodes on every backend, and the libarchive backend reports each such skip as an `ArchiveWarning::SkippedUnsupportedEntry`. The ZIP and 7z bulk loops skip the same entries without any warning. A caller who gets an empty warning list from a ZIP or 7z extraction therefore cannot tell whether everything in the archive was written, while the same entry inside a TAR is reported. This entry also carries the open follow-up of DCR-010, which asked for the warning from all three skipping backends.
+
+### Background
+
+DCR-010 (design change record, 2026-08-09, "Extraction rejects non-regular, non-directory entries on every backend") changed extraction from a link deny-list to a kind allow-list: only regular files and directories are written, and everything else is skipped. Its "Migration / Follow-up" section admits the caller-visible half was left incomplete. `ArchiveWarning` then had only `SkippedSymlink` and `SkippedHardLink`, and reporting a FIFO with a link variant would have been a false statement, so the new skips were silent. That cuts against MADR-0010's driver that "callers need to know what was skipped" (MADR-0010 is the decision record that introduced `ResultWithWarnings`). The follow-up became ticket 28d0d2c3, resolved by commit b778c2a, which added `ArchiveWarning::SkippedUnsupportedEntry` and the `UnsupportedEntryKind` classifier in `src/error.rs` but wired emission only into the libarchive bulk walk. Dated 2026-09-03 amendments to both DCR-010 and MADR-0010 record that emission is libarchive-only and that the backends now diverge. The tree at HEAD matches: the only production call to `ArchiveWarning::skipped_unsupported_entry(` is in `src/ffi/libarchive_wrapper/reader.rs`. The ZIP bulk loop in `src/ffi/zip_wrapper.rs` has `EntryType::Other => continue,` next to a `SkippedSymlink` push. The 7z bulk loop in `src/ffi/sevenz_wrapper.rs` calls `skip_entry` under a comment that still says "No `ArchiveWarning` variant describes a skipped special entry yet, so the skip is silent", which has been false since b778c2a. The user manual documents the gap as current behaviour: `manual/reference/user/en/errors-and-warnings.md` says under `### SkippedUnsupportedEntry` that "The ZIP and 7z extraction loops skip the same entry kinds silently", and its `ResultWithWarnings<T>` paragraph warns that "An empty warning list does not prove every entry was materialised". The safety half of DCR-010 is not in question here; special entries do not reach the disk. This is type 1 because the variant, its constructor and `UnsupportedEntryKind::from_unix_mode` already exist and both loops already keep a warnings vector, so nothing is left to decide. RAR is out of the ticket's scope until someone checks whether UnRAR can surface a special entry at all, although the MADR-0010 amendment lists RAR among the silent backends. Done means a ZIP fixture and a 7z fixture that each carry a FIFO or device-mode entry return exactly one `SkippedUnsupportedEntry` with reason `UnsupportedKindOnExtract` from `extract_all` and write nothing for it. The selection-based calls that share the loop (`extract_some`, `extract_files`, `extract_by_ids`, `extract_filtered`) must report a selected special entry the same way, the manual page must be rewritten, and DCR-010 and MADR-0010 each need a dated amendment.
+
+### Options
+
+Method, in order:
+1. ZIP: in the bulk loop of `src/ffi/zip_wrapper.rs`, replace `EntryType::Other => continue,` with a push of `ArchiveWarning::skipped_unsupported_entry(normalized_name, kind)` before `continue`. Take `kind` from `UnsupportedEntryKind::from_unix_mode` applied to the mode the loop already reads as `raw.unix_mode()` (the `Option<u32>` it passes to `classify_zip_entry_type`), and fall back to `UnsupportedEntryKind::Other` when there are no mode bits or the classifier returns `None`.
+2. 7z: in `src/ffi/sevenz_wrapper.rs`, push the same warning into the loop's existing `warnings` vector before the `EntryType::Other` `skip_entry` call, and delete the stale "No `ArchiveWarning` variant…" comment. Keep `classify_entry_type`'s zero-nibble fallthrough as it is: a 7z entry with no Unix mode stays classified by its directory flag and is not reported as special. Ticket af16a63a states that rule as "the absence of data is not evidence of a device node" and attributes it to ticket 28d0d2c3's closing note, but the sentence is not in the 28d0d2c3 record or in commit b778c2a's message, so cite the rule from this ticket.
+3. Tests: one ZIP and one 7z fixture with a FIFO or device-mode entry, asserting one `SkippedUnsupportedEntry { reason: UnsupportedKindOnExtract, .. }` from `extract_all` and from one selection-based call, and no file at the entry's path.
+4. Documentation: rewrite the two sentences in `manual/reference/user/en/errors-and-warnings.md`, and add a dated `## Amendment` to DCR-010 and to MADR-0010 saying ZIP and 7z now emit the warning and RAR is still unverified.
+5. Run `cargo test --all-features -- --test-threads=2` and the manual snippet lane (`cargo test --test manual_snippets -- --ignored --test-threads=2`).
+
+The two pushes could instead go through one shared helper that maps an `EntryType::Other` plus an optional mode word to the warning (proposed by reopen). That removes the duplicated fallback but adds a function for two call sites; both routes give the same behaviour. RAR stays out of this item, as the ticket's scope says.
+
+### Evidence
+
+- ticket af16a63a (description; no comments)
+- ticket 28d0d2c3 (resolved): "No ArchiveWarning variant for entries skipped because their kind is unsupported"; closing commit b778c2a
+- src/ffi/libarchive_wrapper/reader.rs: `warnings.push(ArchiveWarning::skipped_unsupported_entry(path, kind));`, the only production call
+- src/ffi/zip_wrapper.rs: `EntryType::Other => continue,` in the bulk extract loop
+- src/ffi/sevenz_wrapper.rs: "No `ArchiveWarning` variant describes a skipped special entry yet, so the skip is silent"
+- src/error.rs: `pub fn from_unix_mode(mode: u32) -> Option<Self>` and `pub fn skipped_unsupported_entry(path: impl Into<String>, kind: UnsupportedEntryKind) -> Self`
+- docs/records/DCR-010-extraction-rejects-special-entries.md: "## Migration / Follow-up" and "## Amendment (2026-09-03, the warning variant landed; emission is libarchive-only)"
+- docs/records/MADR-0010-r052-extraction-warnings-result-with-warnings.md: "## Amendment (2026-09-03, the `SkippedUnsupportedEntry` gap is closed on libarchive only)"
+- manual/reference/user/en/errors-and-warnings.md: "The ZIP and 7z extraction loops skip the same entry kinds silently; no warning is emitted for them."
+
+## Measure and record peak memory when creating large ZIP and TAR archives
+
+- **Type:** 1
+- **Verified:** yes — gated register or approved baseline (docs/architecture/mvp-scope.md); re-checked against the tree on 2026-10-18
+- **Sources:** ticgit:6cab97fa-41a8-4e75-b794-873f0ef30b99, docs/architecture/mvp-scope.md (User Story 3 implementation note)
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+The project expects ZIP and TAR creation to use bounded memory because both writers stream their input, but nobody has ever measured it. `docs/architecture/mvp-scope.md` says so itself — "Bounded-memory behavior for ZIP/TAR creation has not been independently verified via benchmarks" — and `docs/architecture/scenario-matrix.md` marks the scenario "bounded memory unverified for creation path". The work is to take that measurement with a committed recipe and record the result, so the expectation either becomes evidence or turns into a defect.
+
+### Background
+
+The expectation belongs to SCN-CRE-04 (a scenario id from `docs/project/intake.md`: "Create from large dataset", input "10GB+ data + callback", expected output "Bounded memory usage, per-entry progress with `total=None`"). Only the progress half of that scenario has been delivered and verified: OI-025-003 (an open-issues entry) and AD 0021 (an architecture decision record) wired per-entry creation progress, and `docs/architecture/verification-matrix.md` covers it with `tests/creation_progress_test.rs`. Intake nevertheless stamps the whole row "Resolved (OI-025-003, AD 0021)"; ticket 2ca41c98 (open) records that stamp as overstating what was resolved, so that ticket owns the wording and this item owns the missing measurement. User Story 3 in mvp-scope carries the note in full: "ZIP (zip crate) and TAR (libarchive) support streaming writes; 7z creation via libarchive may buffer internally. Bounded-memory behavior for ZIP/TAR creation has not been independently verified via benchmarks." The code supports the expectation without proving it: the ZIP writer in `src/ffi/zip_writer.rs` streams a file added by path through `stream_reader_exact` rather than reading it whole, and the libarchive writer in `src/ffi/libarchive_wrapper/writer.rs` hands data to `archive_write_data` in 64 KiB chunks (`WRITE_CHUNK`). What chunked writes do not settle is memory that grows with the number of entries rather than their size — the locked `zip` 2.4.2 `ZipWriter` keeps one central-directory record per entry (`files: IndexMap<Box<str>, ZipFileData>`) until it finishes — or whatever the compressors and libarchive hold internally. Archives built entry by entry through `add_file_from_data` are outside the question, because there the caller hands over the whole buffer. Nothing in `tests/` or `benches/` measures peak memory today. The repository's precedent for a measurement too heavy for the default test lane is `benches/extraction_ratio.rs`, whose criteria live in `tests/common/sc010.rs`; its history is that the same comparison run under `cargo test`'s unoptimised build produced a wrong figure, which is why it moved to the release-built bench profile. While the measurement is missing, the bounded-memory half of SCN-CRE-04 rests on reading the code, and a regression in it would go unnoticed. It is type 1 because nothing needs deciding first: the scenario, the formats and the property are already stated, and the work is to measure and write down the result. Done means a committed, re-runnable recipe; a recorded peak-memory figure for ZIP and for TAR at two input sizes far enough apart to show whether the peak tracks input size; and mvp-scope's User Story 3 note and the scenario-matrix SCN-CRE-04 row citing the result — or, if the peak does track input size, a defect ticket instead.
+
+### Options
+
+**Method, in order:**
+1. Generate synthetic source trees under the project's temp directory in two shapes — one large file (exposes size-proportional buffering) and many small files (exposes per-entry growth) — each at two total sizes, for example 1 GiB and 4 GiB; the scenario's literal 10GB+ input is not needed to show whether the peak depends on size. (proposed by reopen)
+2. Create a ZIP and a TAR from each tree through the public create API in a release build (`cargo bench` or `--release`), never under `cargo test`'s opt-level 0. (source: `benches/extraction_ratio.rs` and `tests/common/sc010.rs`, which record why)
+3. Record, per run, the peak, the input size and shape, the command, the commit and the host, in the style of a `docs/verification/` record. (proposed by reopen)
+4. Cite the result from mvp-scope's User Story 3 note and the SCN-CRE-04 row in `docs/architecture/scenario-matrix.md`; if a peak grows with input size, file a defect rather than softening the note. (proposed by reopen)
+
+**Two genuine ways to take the reading:**
+- **Whole-process, external** (proposed by reopen): a small bench or example binary run under the OS's own resource report (on macOS, `/usr/bin/time -l`'s maximum resident set size). Sees allocations made in C by libarchive and the compressors as well as Rust's; per-platform, and resident set size includes allocator caching, so it reads high.
+- **In-process, Rust heap only** (proposed by reopen): a counting `#[global_allocator]` in a dedicated bench or test binary that tracks peak live allocations. Portable, and can carry a threshold as a regression sentinel, but it cannot see memory libarchive allocates in C, so it under-reports the TAR path.
+
+Measuring 7z creation in the same harness is a small addition and would put a number against mvp-scope's "may buffer internally"; the item as stated covers ZIP and TAR only.
+
+### Evidence
+
+- docs/architecture/mvp-scope.md User Story 3: "Bounded-memory behavior for ZIP/TAR creation has not been independently verified via benchmarks."
+- docs/architecture/scenario-matrix.md SCN-CRE-04: "bounded memory unverified for creation path"
+- docs/project/intake.md SCN-CRE-04: "Bounded memory usage, per-entry progress with `total=None` | Resolved (OI-025-003, AD 0021)"
+- docs/architecture/verification-matrix.md SCN-CRE-04: `tests/creation_progress_test.rs`, "Covered (per-entry granularity)"
+- src/ffi/zip_writer.rs add_file_from_path: "stream_reader_exact(&mut file, writer, path, &label, expected_len, notify)"
+- src/ffi/libarchive_wrapper/writer.rs: "const WRITE_CHUNK: usize = 64 * 1024;"
+- zip 2.4.2 src/write.rs: `pub struct ZipWriter` holds `files: IndexMap<Box<str>, ZipFileData>`
+- benches/extraction_ratio.rs: "`cargo test` builds at opt-level 0 ... `cargo bench` uses the `bench` profile, which inherits `release`"
+- tests/common/sc010.rs (SC-010 measurement criteria shared by the bench and its sentinel)
+- no peak-memory measurement anywhere under tests/ or benches/
+- ticket 2ca41c98 (open; intake stamps SCN-CRE-04 resolved while its bounded-memory half is unverified)
+
+## Test that a hard link to the archive being written is refused as an input on Unix
+
+- **Type:** 1
+- **Verified:** yes — gated register or approved baseline (docs/project/open-issues.md); re-checked against the tree on 2026-10-18
+- **Sources:** ticgit:99af3843-ccc7-4529-8622-947bdd16a44e, docs/project/open-issues.md#OI-0081-005 (Verification box comments 2026-08-12 and 2026-10-09)
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+When an archive is being created, the crate refuses to add the output archive itself as one of its inputs — "self-ingestion". The check, `same_file_as_output` in `src/creation.rs`, compares the device and inode numbers on Unix, so a second name for the same file (a hard link) is recognised as the output. Nothing tests that: the three self-ingestion tests pass the output's own path, and `std::fs::hard_link` appears in the tree only inside the rename helpers of `src/ffi/common.rs`. OI-0081-005's Verification comments of 2026-08-12 and 2026-10-09 both note that this Unix half is testable on the dev host today.
+
+### Background
+
+Self-ingestion means a create operation reading the archive it is in the middle of writing, which would store a truncated or inconsistent copy of the output inside itself; review findings R0080-0035 and R0080-0036 added the guard that refuses it. The guard runs in two places: `add_file_from_path_as` in `src/creation.rs`, which every single-file add goes through, and the manifest walk in `src/creation/manifest.rs`, which refuses "the destination archive ... found inside the source tree" during a recursive add. File identity is taken from the strongest primitive each platform has: the `(dev, ino)` pair on Unix, the volume serial number plus 64-bit file index from `GetFileInformationByHandle` on Windows, and canonical-path equality elsewhere. The Windows arm came from OI-0081-005 (an open-issues entry in `docs/project/open-issues.md`, from Review 0081 finding R0081-0032), which landed on 2026-07-19 under ticket a2a683ee, now closed. OI-0081-005's only Verification box asks for the Windows behaviour to be tested on Windows, and that is a separate, blocked item; this item is the Unix half its comments point out. The three existing tests in `src/creation.rs`'s test module — `test_add_file_from_path_rejects_output_self_ingestion`, `test_add_file_from_path_as_rejects_output_self_ingestion` and `test_recursive_create_rejects_output_inside_source_tree` — all hand the guard the output's own path, so they would still pass if the Unix arm compared paths instead of inodes. The case is reachable on the dev host: APFS and HFS+ both support hard links, and the output file exists from the moment `ArchiveState::create` returns (the existing tests rely on that), so linking it under a second name right after `create` is enough. The ZIP writer writes straight to the final path, which is why the existing tests use ZIP and why a new test should too. Adding the test does not tick OI-0081-005's box, which names a Windows run, but it removes the gap the box's comments record and should be noted there in a dated comment. This is type 1: nothing is waiting on a decision or another host. Done means one test per call site in the tree, checked by temporarily weakening the Unix comparison and seeing both fail.
+
+### Options
+
+Method (proposed by reopen):
+
+1. In `src/creation.rs`'s test module, add a `#[cfg(unix)]` test that creates a ZIP output in a temp directory, makes a hard link to it under another name in the same directory, calls `add_file_from_path` on the link, and asserts the error mentions "self-ingestion" — then, like the existing test, that the writer is still usable and `finish` succeeds.
+2. Add a second `#[cfg(unix)]` test for the recursive path: the output lives outside the source tree, the source tree contains a hard link to it, and `add_directory_recursive` on the tree is refused with the destination-archive message from `src/creation/manifest.rs`.
+3. Check both are real by temporarily changing the Unix arm of `same_file_as_output` to compare paths (or canonical paths) and confirming both tests fail, then restore.
+4. Append a dated comment to OI-0081-005's Verification box naming the two tests, leaving the box itself unticked.
+
+Two placements are genuine: beside the three existing tests in `src/creation.rs` (which use the crate-internal `ArchiveState::create`), or as an integration test under `tests/` through the public `Archive::create`. The first keeps all self-ingestion tests together; the second tests only the public surface.
+
+### Evidence
+
+- src/creation.rs — `#[cfg(unix)] fn same_file_as_output(...)`: `out.dev() == cand.dev() && out.ino() == cand.ino()`
+- src/creation.rs — `add_file_from_path_as`: "Refusing to add the archive's own output file '{}' as an input entry (self-ingestion)"
+- src/creation/manifest.rs — "Refusing to archive the destination archive '{}' found inside the source tree (self-ingestion)"
+- src/creation.rs tests — `test_add_file_from_path_rejects_output_self_ingestion`, `test_add_file_from_path_as_rejects_output_self_ingestion`, `test_recursive_create_rejects_output_inside_source_tree` (all pass the output's own path)
+- grep `hard_link` over src/ and tests/ — hits only `std::fs::hard_link(from, to)?` in src/ffi/common.rs (rename helpers)
+- docs/project/open-issues.md — OI-0081-005 box comment (2026-08-12): "Reopen also noted the Unix half is testable today: `std::fs::hard_link` plus the (dev, ino) arm would pin the hard-link case on the dev host, where the three current tests pass identical paths and prove nothing about links."
+- docs/project/open-issues.md — OI-0081-005 box comment (2026-10-09): "`std::fs::hard_link` occurs nowhere in the tests"
+- ticket a2a683ee (resolved) — Windows self-ingestion file identity
+
+## docs/architecture and docs/design-notes: eighteen verified drifts in documents last touched in August
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:224b1071-13db-49d2-81d5-ae96485848dc, docs/project/implementation-impact-report.md (Known documentation gaps: Architecture docs row, Open)
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Nine design documents carry eighteen verified drifts, eight rated medium and ten low, and all eighteen quotes are still present at HEAD. `config-surface.md` and `bootstrap-config.md` say the `read` Cargo feature gates listing, extraction and streaming, but `read = []` gates no library code. `walkthroughs.md` names a dispatch method that does not exist and says ZIP and 7z extract to memory. `effort-and-risk.md` lists debt that was already paid off. A design note's status line still says "parked" for a question AD-0065 settled in April, and another note treats standalone `.zst` creation as live work, although AD-0018 keeps it out of scope.
+
+### Background
+
+The ticket is one of the 2026-10-10 drift sweep's outputs (one agent finds, a second independent agent re-derives from the tree defaulting to refute; verdicts CONFIRMED or PARTLY with narrowed wording), covering `bootstrap-config.md`, `config-surface.md`, `effort-and-risk.md`, `persistence-and-files.md`, `scenario-matrix.md` and `walkthroughs.md` under `docs/architecture/`, two notes under `docs/design-notes/`, and `docs/project/skeleton-plan.md`. It has no comments, and every quote still matches at HEAD; the 2026-10-16 commits to these directories (`0244710` on a different design note, `e63a0f8` adding an UnRAR trace) did not touch them. The implementation impact report's "Architecture docs" row in `docs/project/implementation-impact-report.md` — stale status in architecture documents, "partially reconciled during Reviews 041/042" — is still Open, and this ticket is the concrete list for that row, though it does not audit every architecture document. A sample checked first-hand: `Cargo.toml` declares `read = []` and the three `feature = "read"` uses under `src/` are lint suppressions only, so the `read` rows assert a gate that does not exist (the same "wired to nothing" defect AD-0058's 2026-09-07 amendment recorded for `integrity`; AD = architecture decision record). `src/options.rs` declares `pub(crate) split_size` and rejects a `Some` value, so the "public but unused" debt row is already discharged. No `impl ArchiveBackend` exists anywhere in `src/`, so the walkthrough's `ArchiveBackend::extract_all_with_options` step names nothing. And `oi-0075-002-snapshot-caching.md` has frontmatter "Status: parked design note." over a body that opens "**Status:** closed out. AD-0065 selected Option A". Three medium items concern how `walkthroughs.md` and `persistence-and-files.md` describe extraction's path checks, handle reuse and temporary-file cleanup; details are in the ticket, and corrections there must follow the code exactly. Several items repeat drifts tracked elsewhere: the `Option<SecStr>` label (arch-september-9) is the same as stub-manifest's DEF-003 cell in ticket 1d2d44a2; the directory-metadata sentence in `scenario-matrix.md` and `skeleton-plan.md` (arch-august-6) is the same as README's in ticket b9346da8; and the "SCN-CRE-04 and SCN-SFX-08 are deferred" sentence in `skeleton-plan.md` (arch-august-8) is the copy that commit `17a5a9a` (ticket 6e8f39c9) fixed in `design-baseline.md` and missed here. The verifier narrowed that last one: SCN-SFX-08 (the scenario id for rejecting an unknown SFX stub; SFX = self-extracting archive) is shipped, but SCN-CRE-04's bounded-memory half is still unverified (ticket 2ca41c98), so the corrected wording must not call it fully shipped. It is Type 1: each item corrects a document to match named code, and the ticket's own rule splits out anything that needs a decision — for example, if someone prefers to make `read` a real gate rather than correct the two rows, that is a design question for a separate ticket. Done means every quote is gone or no longer contradicts the tree, replacements are checked against the named symbols, `bash scripts/doc-hygiene.sh` is clean, and the three named test targets pass.
+
+### Options
+
+**Method (source: ticket):** correct the nine documents item by item from the ticket's "Tree says" evidence, using the narrowed wording where it is given. Do the shared facts in one pass with their siblings:
+- The `SecStr` label together with ticket 1d2d44a2.
+- The directory metadata together with ticket b9346da8.
+- The skeleton-plan sentence using design-baseline's corrected wording from `17a5a9a`, keeping SCN-CRE-04's unverified half (ticket 2ca41c98).
+
+For the two `read` rows, describe what the feature actually does. It changes lint allowances, it gates about ten integration-test files, and `integrity`, `modify`, `sfx` and `v2-api` depend on it. Making `read` gate library code is the alternative, but it is code work and a design choice, so the ticket's rule moves it to its own ticket. It is not an option inside this one.
+
+After the corrections land, check whether the impact report's "Architecture docs" row can close or should be narrowed. This ticket does not cover `verification-matrix.md`, which that row names. Use one docs commit per directory, or one in total.
+
+### Evidence
+
+- docs/architecture/config-surface.md — "| `read` (default) | `Cargo.toml` | `src/inspection.rs`, `src/extraction.rs`, `src/streaming.rs`"; "Required on macOS/Linux for libarchive linking"; "Progress callback invoked per-entry with `total=None`"
+- docs/architecture/bootstrap-config.md — "| `read` | enabled | Listing, entry lookup, extraction and streaming. |"
+- docs/architecture/effort-and-risk.md — "`ZipReader::list_files_for_limits` lacks optimization"; "`split_size` public but unused"; "multi-part detection present but extraction untested for ZIP/7z"; "are `Option<SecStr>`"
+- docs/architecture/walkthroughs.md — "`ArchiveBackend::extract_all_with_options` routes to correct backend"; "ZIP and 7z extract to memory and verify CRC32" (plus two further medium items; see the ticket)
+- docs/architecture/persistence-and-files.md — "Modification is the one exception: it builds its own"
+- docs/architecture/scenario-matrix.md — "directory metadata still uses backend defaults. Compression configurable via"
+- docs/project/skeleton-plan.md — "SCN-CRE-04 and SCN-SFX-08 are deferred"; "payloads up to the ceiling in AD 0040 are materialized"
+- docs/design-notes/libzstd-rs-sys-evaluation.md — "The Route B reasoning below is kept as live analysis for the standalone case"
+- docs/design-notes/oi-0075-002-snapshot-caching.md — `description: "Status: parked design note."` vs body "**Status:** closed out. AD-0065 selected Option A"
+- Cargo.toml — `read = []`; `grep -rn 'feature = "read"' src` → 3 lines, all lint suppressions
+- src/options.rs — `pub(crate) split_size: Option<u64>,`; `grep -rn 'impl ArchiveBackend' src` → none
+- docs/project/implementation-impact-report.md — "| Architecture docs | ... | `docs/architecture/*.md` | Open |"
+- tickets 1d2d44a2, b9346da8 (shared drifts), 6e8f39c9 (resolved, fixed the design-baseline copy in 17a5a9a), 2ca41c98 (open, SCN-CRE-04 bounded-memory half)
+
+## README.md and Limitations.md: seven verified prose drifts from the 2026-10-10 sweep
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:b9346da8-4140-4493-904e-15304ff90700
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+The 2026-10-10 documentation drift sweep verified seven places where the prose of `README.md` and `Limitations.md` contradicts the tree; the code samples in those files were fixed separately. All seven quoted passages are still present at HEAD, so all seven remain. README says retained directories' metadata "still uses backend defaults". It says UnRAR operations on different files run "with zero contention", and it credits the zip crate with "All ZIP read and extract". Limitations.md describes behaviour that only exists after the `v0.4.0` tag as if it were `v0.4.0`, and it files 7z split reading under "Not supported:". The full list, with the verifiers' narrowed wording, is in the ticket.
+
+### Background
+
+The ticket comes from the 2026-10-10 documentation drift sweep: 29 document lanes and 283 agents, where each finding was produced by one agent and then re-derived from the live tree by a second, independent agent that defaulted to refuting it; verdicts are CONFIRMED, or PARTLY where the verifier narrowed the claim, and the ticket gives each item's verbatim quote so it can be found without line numbers. This ticket carries four README items and three Limitations items, rated six low and one medium. It has no comments. At `4cadcef` every one of the seven quotes matched verbatim; commit `4c0705c` (2026-10-18) then reworded the multi-part bullets of README.md and Limitations.md for the new `consumed_volumes` method, so the tail of the 7z bullet that root-front-door-9 quotes now reads differently, but the bullet still sits under "Not supported:" and the other six quotes still match, so all seven findings stand. The only other README commit since filing, `4da8252` on 2026-10-10, fixed the headline code examples, not these. A sample checked first-hand against the tree: `src/modification.rs` replays retained directories through `add_directory_entry_with_metadata` (commit `47b9acf`, 2026-09-09), so mtime and Unix mode survive a rewrite, though — the verifier's narrowing — accessed and created timestamps do not; `src/ffi/wrapper.rs` declares `static UNRAR_LOCK: Mutex<()>`, one process-wide lock that serialises UnRAR work even on different files; and `src/format.rs` rates SevenZip `multipart_read: Support::Full` while Limitations lists 7z numeric splits under "Not supported:". The one medium item, root-front-door-4, is Limitations.md's preamble "This document lists the important caveats for `unified-archive` `v0.4.0`": the `v0.4.0` git tag resolves to `2c7f349` (2026-08-20), more than two hundred commits behind the current tree (233 at `4cadcef`), while the document describes as v0.4.0 behaviour things `CHANGELOG.md` files under Unreleased (to become 0.5.0), such as 7z split reading, in-place SFX (self-extracting archive) opens and default-on v2 handles, so a user pinning the tag, as README advises while the crate is unpublished, expects features the tag lacks. Two items overlap other open tickets: root-front-door-8, README's "the Windows build does not currently compile, so that lane is not reachable today either", is the same overstatement ticket 6e1faa30 targets in `docs/CAPABILITY_MATRIX.md`; and root-front-door-6, Limitations' "The stable public workflow centers on:" `Archive`, rests on the 65-method deprecation that ticket d0c6d813 wants recorded. `docs/CAPABILITY_MATRIX.md` declares itself canonical over README and Limitations, so where the two disagree with it the direction of the fix is already set. The narrowed verdicts bound the fixes: the directory-metadata sentence must not say directories keep metadata "the same way" files do, and the zip-crate bullet needs a mode qualifier (Read and Extract modes) rather than removal, since Modify mode reads ZIP through libarchive under AD-0071 (an architecture decision record). These are the project's front-door documents, so each drift misleads the widest audience. It is Type 1: each item is a correction checked against a named symbol, and the ticket's rule splits out any item that turns out to need a decision. Done means every quote is gone or no longer contradicts the tree, each replacement is checked against the symbol it names, `bash scripts/doc-hygiene.sh` is clean, and `cargo test --test manual_conformance --test manual_snippets --test record_citations_test -- --test-threads=2` is green.
+
+### Options
+
+**Method (source: ticket):** take the seven items in the ticket's order. For each one, re-grep the quote, re-read the named symbol, and write the replacement from the code, not from the old prose. Where the ticket gives a verifier's narrowed wording, use that, not the original finding. Apply root-front-door-8 together with ticket 6e1faa30, so README and the capability matrix say the same thing about the Windows-only RAR creator in one change. root-front-door-6 can cite the deprecation directly from `src/archive/facade.rs`; it does not have to wait for ticket d0c6d813's record. Run the three named test targets and the hygiene script, and record the native exit statuses.
+
+**The one item that may not be a pure correction:** root-front-door-4 asks which version Limitations.md describes. Relabelling the preamble to describe the current tree, and marking what the `v0.4.0` tag lacks, keeps the document useful. If the implementer finds that the owner wants the document pinned to the released tag instead, the ticket's rule applies: split that item out with the decision recorded, and fix the other six.
+
+### Evidence
+
+- README.md — "directory metadata still uses backend defaults" (Limitations bullet "Modification is rewrite-based and limited to ZIP/7z.")
+- README.md — "**Thread Safety**: Concurrent operations on different files with zero contention"
+- README.md — "**zip crate** - All ZIP read and extract (encrypted and unencrypted) plus unencrypted ZIP creation"
+- README.md — "the Windows build does not currently compile, so that lane is not reachable today either"
+- Limitations.md — "This document lists the important caveats for `unified-archive` `v0.4.0`."
+- Limitations.md — "The stable public workflow centers on:"
+- Limitations.md — under "Not supported:": "7z numeric split volumes (`.001`, `.002`, ...) — **supported for reading since 2026-09-05.**" (the bullet's opening; commit 4c0705c reworded its tail, which the ticket also quotes)
+- commit 4c0705c (2026-10-18) — reworded README.md's multi-part bullet and Limitations.md's 7z split bullet; the four quoted README sentences are untouched
+- src/ffi/wrapper.rs — `static UNRAR_LOCK: Mutex<()> = Mutex::new(());`
+- src/modification.rs — `.add_directory_entry_with_metadata(` in the commit replay; commit 47b9acf (2026-09-09)
+- src/format.rs — SevenZip `multipart_read: Support::Full`
+- `git rev-parse v0.4.0^{commit}` → 2c7f349 (2026-08-20); `git rev-list --count v0.4.0..4cadcef` → 233 (234 at 4c0705c)
+- ticket 6e1faa30 (same Windows overstatement in CAPABILITY_MATRIX), ticket d0c6d813 (deprecation record)
+
+## Repository maps (workspace-topology, module-map, docs indexes): ten verified omissions and mislabels
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:1d63f867-8ee7-457c-aea2-85535945f12d
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+The documents that claim to map the repository carry ten verified drifts, all still present at HEAD. They are `docs/implementation/workspace-topology.md`, `docs/implementation/module-map.md`, `docs/README.md`, `docs/architecture/index.md` and `docs/project-index.md`. They call the planning-era `specs/` contracts "Canonical API contract documents". They leave out `docs/records/` and `benches/extraction_ratio.rs`. They list a deleted helper (`find_pattern_last`), and they list creation methods as `impl Archive` when the methods now live on the crate-private `ArchiveState`. They leave the public archive-path-policy functions out of `security.rs`'s public inventory and point to a ZIP-only example as a ZIP/7z one. They keep an old "v0.1.0" title, and they call `docs/index.md` exhaustive although it omits `docs/verification/` and `docs/log.md`.
+
+### Background
+
+The ticket is one of the 2026-10-10 drift sweep's outputs (one agent finds, a second independent agent re-derives from the tree defaulting to refute), and all ten items are rated low. These pages exist so a reader can find things without searching, so an omission sends them to the wrong place or makes them conclude something does not exist. The ticket has no comments, and every one of the ten quotes still matches at HEAD; recent commits to `docs/` (for example `f36a41b`, `0244710` and `e63a0f8` on 2026-10-16) did not touch these passages. A sample checked first-hand: `benches/` holds four files and `Cargo.toml` registers four `[[bench]]` targets, while the topology tree lists three under "# Criterion benchmarks" — the missing `extraction_ratio.rs` is the harness for SC-010 (the success criterion of matching 7-Zip's extraction speed within 20%) and is not a Criterion bench, the same three-versus-four gap ticket 4e7389f3 records for `docs/project/design-baseline.md`. `grep -rn find_pattern_last src` finds nothing (the helper was deleted in `57dd021`, 2026-09-09), though module-map still lists it. `examples/modify_archive.rs` never mentions 7z, though `docs/README.md` calls it a ZIP/7z example. `docs/architecture/mvp-scope.md`'s title has had no "v0.1.0" since `5b42c55`, and `docs/index.md` links neither `docs/verification/` (the AD-0070 release-gate run records) nor `docs/log.md`. Item structural-maps-1 touches ticket ff94878b: whether the `specs/` contracts are normative is exactly the per-file ruling that ticket asks the owner for, but the factual correction here holds either way, because the contracts' own 2026-04-18 banners say canonical behaviour lives in `src/` and `docs/API_REFERENCE.md`. Item structural-maps-2 rests on `reviews/` and `issues/` being git-ignored and the decision log having moved to `docs/records/` on 2026-07-23. Two items were narrowed by their verifiers: the `src/` tree in workspace-topology (structural-maps-5) is incomplete — it labels `src/stream_crc.rs` as checksum parsing although that file only declares modules, and omits the vendored UnRAR C++ tree, `src/format/multipart.rs` and two other modules — but the verifier judged the impact navigational only; and the `security.rs` row in module-map (structural-maps-4) is an omission from the public inventory, not a misclassification. While these stay open, a contributor using the maps looks for decisions in an untracked directory, misses the SC-010 bench and the public path-policy API, and takes the planning contracts for the API. It is Type 1: each fix is a factual correction against the tree. Done means every quote is gone or no longer contradicts the tree, `bash scripts/doc-hygiene.sh` is clean, and the three named test targets pass.
+
+### Options
+
+**Method (source: ticket):** work through the five documents, correcting each item from the tree and using the narrowed wording where the ticket gives it. Two choices sit inside the method, and the evidence settles neither:
+- For the `src/` tree in workspace-topology (structural-maps-5), there are two genuine routes. One is to make the tree complete. The other is to add the `...` marker the `tests/`, `examples/` and `specs/` branches already use and fix the `stream_crc.rs` label. The 2026-09-03 fix (`c09b9f1`) treated missing modules as defects, which points at completeness. The marker is cheaper, and it does not drift with every new module.
+- For structural-maps-1, describe the contracts in neutral terms ("planning-era API contracts; canonical behaviour is in `src/` and `docs/API_REFERENCE.md`"), so the wording does not get ahead of the owner's ruling on ticket ff94878b.
+
+Take benches/ together with ticket 4e7389f3, which has the same gap in design-baseline. One docs commit.
+
+### Evidence
+
+- docs/implementation/workspace-topology.md — "Canonical API contract documents (6 files)"; "# Criterion benchmarks"; "# Decision log and reviewed items"; "# GZIP/BZIP2/XZ checksum parsing"
+- docs/implementation/module-map.md — "Archive write-mode API (`impl Archive` methods: create, ..."; "`ExtractionLimits`, `ExtractionLimitsBuilder`, `Cap`, `CompressionRatio` (public)"; "`find_pattern_last`"
+- docs/README.md — "`modify_archive.rs` - queue and commit ZIP / 7z modifications"
+- docs/architecture/index.md — "* [MVP Scope: unified-archive v0.1.0](mvp-scope.md)"
+- docs/project-index.md — "[docs/index.md](./index.md) — every document under `docs/`, by directory"
+- benches/ — archive_operations.rs, extraction_ratio.rs, integrity_validation_bench.rs, sfx_detection.rs; Cargo.toml — 4 `[[bench]]`
+- `grep -rn find_pattern_last src` → no match; commit 57dd021 (2026-09-09)
+- `grep -ciE '7z|seven' examples/modify_archive.rs` → 0
+- docs/architecture/mvp-scope.md — `title: "MVP Scope: unified-archive"`
+- src/security.rs — `pub enum ArchivePathPolicy`, `pub fn set_archive_path_policy`
+- ticket ff94878b (specs/ disposition), ticket 4e7389f3 (same benches gap in design-baseline)
 
