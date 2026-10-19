@@ -61,24 +61,9 @@ impl NamespaceTracker {
         record_dir(op, &mut self.file_paths, &mut self.dir_paths, path)
     }
 
-    /// Whether `path` (after dup-check normalization) has already been
-    /// recorded as a directory. Lets the create-side `add_directory`
-    /// skip re-emitting a directory entry whose normalized path was
-    /// already emitted (R0081-0038) without reaching into the private
-    /// `normalize_dup_check_path` helper from another module.
-    ///
-    /// **Not the emission guard.** `record_file` reserves every ancestor of a
-    /// file here, so a `true` from this may mean nothing was ever written at
-    /// that path — reading it as "already emitted" is R0002-0017. Use
-    /// [`Self::dir_already_emitted`] for that question.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn contains_dir(&self, path: &str) -> bool {
-        self.dir_paths.contains(&normalize_dup_check_path(path))
-    }
-
     /// Whether a directory *header* for `path` has already been written
-    /// (R0002-0017) — the emission question, as distinct from
-    /// [`Self::contains_dir`]'s namespace one.
+    /// (R0002-0017). `dir_paths` also contains reserved or implied directories,
+    /// so it cannot answer this emission question.
     pub(crate) fn dir_already_emitted(&self, path: &str) -> bool {
         self.emitted_dirs.contains(&normalize_dup_check_path(path))
     }

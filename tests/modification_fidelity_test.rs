@@ -8,7 +8,12 @@
 #![cfg(all(feature = "modify", feature = "create"))]
 #![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
 // cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
-use unified_archive::{Archive, ArchiveFormat, CompressionOptions, EntryType};
+#[cfg(any(feature = "sevenzip", feature = "zip-write"))]
+use unified_archive::Archive;
+#[cfg(all(unix, feature = "zip-write"))]
+use unified_archive::EntryType;
+#[cfg(feature = "zip-write")]
+use unified_archive::{ArchiveFormat, CompressionOptions};
 
 /// R0002-0029: `remove_entry_by_id` must be able to perform the repair it
 /// advertises.
@@ -244,7 +249,7 @@ fn a_rewrite_keeps_every_retained_entry_intact() {
 ///
 /// The `zip` crate's writer will not emit a backslash-bearing name, and that
 /// name is the point, so the archive is assembled by hand.
-#[cfg(feature = "zip-read")]
+#[cfg(all(feature = "zip-read", feature = "zip-write"))]
 fn zip_named(dir: &std::path::Path, name: &[u8]) -> std::path::PathBuf {
     let mut local = Vec::new();
     local.extend_from_slice(&0x0403_4b50u32.to_le_bytes());

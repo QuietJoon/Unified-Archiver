@@ -87,6 +87,7 @@ fn missing_volume_of(err: ArchiveError) -> Option<PathBuf> {
 
 /// The entry names and sizes a listing reports, sorted — the comparison the
 /// unsplit control archive makes possible.
+#[cfg(feature = "sevenzip")]
 fn listing_of(archive: &ReadArchive) -> Vec<(String, Option<u64>)> {
     let mut entries: Vec<(String, Option<u64>)> = archive
         .list_files()

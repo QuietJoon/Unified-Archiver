@@ -83,6 +83,9 @@ fn bench_validation_7z(c: &mut Criterion) {
     group.finish();
 }
 
+#[cfg(not(feature = "sevenzip"))]
+fn bench_validation_7z(_c: &mut Criterion) {}
+
 fn bench_validation_repeated(c: &mut Criterion) {
     // Benchmark repeated validation calls on same archive
     let mut group = c.benchmark_group("validation_repeated");

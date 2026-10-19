@@ -2572,8 +2572,8 @@ mod namespace_and_mode_gate_tests {
         ns.record_dir(ops::COMMIT_CHANGES, "a/b/").unwrap();
         ns.record_dir(ops::COMMIT_CHANGES, "a").unwrap();
         ns.record_file(ops::COMMIT_CHANGES, "a/b/leaf.txt").unwrap();
-        assert!(ns.contains_dir("a"));
-        assert!(ns.contains_dir("a/b"));
+        assert!(ns.dir_paths.contains("a"));
+        assert!(ns.dir_paths.contains("a/b"));
     }
 
     /// A read-mode handle handed an invalid archive-internal path must

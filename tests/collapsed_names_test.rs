@@ -44,43 +44,47 @@ mod zip_cases {
         assert_eq!(patched, 2, "one local and one central header");
     }
 
+    fn assert_sorted_collapsed_names_without_a_password(encrypted: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("duplicates.zip");
+        write_zip(
+            &path,
+            &["z.txt", "y.txt", "a.txt", "b.txt", "u.txt"],
+            encrypted,
+        );
+        let mut bytes = std::fs::read(&path).unwrap();
+        rename(&mut bytes, b"y.txt", b"z.txt");
+        rename(&mut bytes, b"b.txt", b"a.txt");
+        std::fs::write(&path, bytes).unwrap();
+
+        // No password is supplied, even for the real AES-encrypted fixture.
+        let archive = ReadArchive::open(&path).unwrap();
+        assert_eq!(archive.collapsed_names().unwrap(), ["a.txt", "z.txt"]);
+        assert_eq!(archive.list_files().unwrap().len(), 3);
+        assert_eq!(archive.collapsed_names().unwrap(), ["a.txt", "z.txt"]);
+        assert!(matches!(
+            archive.extract_to_memory("a.txt"),
+            Err(ArchiveError::OperationBlocked { .. })
+        ));
+        if encrypted {
+            assert!(matches!(
+                archive.extract_to_memory("u.txt"),
+                Err(ArchiveError::Password { .. })
+            ));
+        } else {
+            assert_eq!(archive.extract_to_memory("u.txt").unwrap(), b"payload-4");
+        }
+    }
+
     #[test]
     fn differing_duplicate_payloads_report_sorted_names_without_a_password() {
-        for encrypted in [
-            false,
-            #[cfg(feature = "zip-crypto")]
-            true,
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("duplicates.zip");
-            write_zip(
-                &path,
-                &["z.txt", "y.txt", "a.txt", "b.txt", "u.txt"],
-                encrypted,
-            );
-            let mut bytes = std::fs::read(&path).unwrap();
-            rename(&mut bytes, b"y.txt", b"z.txt");
-            rename(&mut bytes, b"b.txt", b"a.txt");
-            std::fs::write(&path, bytes).unwrap();
+        assert_sorted_collapsed_names_without_a_password(false);
+    }
 
-            // No password is supplied, even for the real AES-encrypted fixture.
-            let archive = ReadArchive::open(&path).unwrap();
-            assert_eq!(archive.collapsed_names().unwrap(), ["a.txt", "z.txt"]);
-            assert_eq!(archive.list_files().unwrap().len(), 3);
-            assert_eq!(archive.collapsed_names().unwrap(), ["a.txt", "z.txt"]);
-            assert!(matches!(
-                archive.extract_to_memory("a.txt"),
-                Err(ArchiveError::OperationBlocked { .. })
-            ));
-            if encrypted {
-                assert!(matches!(
-                    archive.extract_to_memory("u.txt"),
-                    Err(ArchiveError::Password { .. })
-                ));
-            } else {
-                assert_eq!(archive.extract_to_memory("u.txt").unwrap(), b"payload-4");
-            }
-        }
+    #[cfg(feature = "zip-crypto")]
+    #[test]
+    fn encrypted_duplicate_payloads_report_sorted_names_without_a_password() {
+        assert_sorted_collapsed_names_without_a_password(true);
     }
 
     #[test]
