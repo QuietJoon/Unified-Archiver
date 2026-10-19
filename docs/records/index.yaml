@@ -435,6 +435,12 @@ records:
     status: active
     file: AD-0076-dcr-012-version-bump-discharged.md
     mentions: [DCR-012, AD-0047, AD-0058, AD-0069, AD-0075, DCR-001]
+  - id: AD-0077
+    type: AD
+    title: "AD 0077: Archive method deprecations have landed; removal remains gated"
+    status: active
+    file: AD-0077-archive-method-deprecation-status.md
+    mentions: [AD-0053]
   - id: DCR-001
     type: DCR
     title: "Design Change Record"
