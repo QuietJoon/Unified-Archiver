@@ -209,6 +209,14 @@ if want "test_recovery.rar"; then
     made+=("test_recovery.rar")
 fi
 
+# 1b. RAR 6.10 and newer store recovery percentages above 255 as a vint.
+#     Keep an encoder-produced fixture alongside the synthetic parser cases
+#     so the public Option<u16> accessor is checked against real bytes.
+if want "test_recovery_300.rar"; then
+    run_rar a -rr300p -ep -idq test_recovery_300.rar test_file.txt
+    made+=("test_recovery_300.rar")
+fi
+
 # 2. test_encrypted_recovery.rar — header encryption (-hp) *and* a recovery
 #    record, the combination that exercises parse_recovery_percentage's
 #    second file open against an encrypted archive (R0001-0089). -hp, not -p:

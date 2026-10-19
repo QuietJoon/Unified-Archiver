@@ -119,6 +119,15 @@ recovery-percentage contract had no fixture anywhere in the repository. It has
 one now, and it immediately exposed a parser that returned the same
 percentage for every archive.
 
+#### test_recovery_300.rar (RAR 5 with a 300% recovery record)
+
+- **Generation**: `rar a -rr300p -ep -idq test_recovery_300.rar test_file.txt`
+- **Contains**: test_file.txt (`Hello, RAR World!` plus a newline)
+- **Recovery percentage**: 300, encoded as a vint in the `RR` service header
+- **Purpose**: exercises the widened `Option<u16>` accessor against real RAR
+  output above 255%; synthetic parser tests retain boundary and malformed-value
+  coverage. The generator runs by hand, and tests read the committed archive.
+
 #### test_encrypted_data_recovery.rar (data encryption + recovery record)
 - **Generation**: `rar a -ptest123 -rr5p -ep test_encrypted_data_recovery.rar test_file.txt`
 - **Password**: `test123`

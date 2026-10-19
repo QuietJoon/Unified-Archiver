@@ -46,6 +46,9 @@ const FIXTURE_RECOVERY: &[(&str, bool, Option<u16>)] = &[
     // Produced with `rar a -rr5p`: archive-flags vint is 0x0008, and the
     // FHEXTRA_SUBDATA record of the "RR" service header carries the 5.
     ("tests/fixtures/test_recovery.rar", true, Some(5)),
+    // Produced with `rar a -rr300p`: the RR service header stores a vint
+    // above u8::MAX, exercising the widened public accessor on real output.
+    ("tests/fixtures/test_recovery_300.rar", true, Some(300)),
     // `rar a -ptest123 -rr5p`: data encrypted, headers readable. This is the
     // combination that exercises `parse_recovery_percentage`'s second,
     // password-less open against an encrypted archive *and gets an answer*
@@ -97,12 +100,11 @@ fn expected_recovery(path: &str) -> (bool, Option<u16>) {
 /// be determined" branch; ticgit 7ca208 widened it to `Option<u16>`, so the
 /// assertable range is now the format's own `1..=1000`.
 ///
-/// No committed fixture exercises the widened band — that would take
-/// `rar -rr256p` and RAR creation is not permitted in this suite. The
-/// above-255 case is asserted against synthetic RAR5 blocks in
-/// `src/ffi/wrapper/tests.rs`
-/// (`rar5_recovery_carries_percentages_above_a_byte`); what this bound does
-/// is stop the *fixture* path from silently re-narrowing.
+/// `test_recovery_300.rar`, generated outside the suite with `rar -rr300p`,
+/// exercises the widened band. Synthetic RAR5 blocks in
+/// `src/ffi/wrapper/tests.rs` additionally cover the boundaries and malformed
+/// values (`rar5_recovery_carries_percentages_above_a_byte` and
+/// `rar5_recovery_still_rejects_a_percentage_past_u16`).
 #[cfg(feature = "rar-support")]
 fn assert_recovery_contract(label: &str, has_recovery: bool, percentage: Option<u16>) {
     match (has_recovery, percentage) {
@@ -184,6 +186,20 @@ fn test_consistency_rar5_recovery_methods() {
 #[serial_test::file_serial(rar)]
 fn test_consistency_recovery_named_fixture() {
     assert_fixture_recovery_metadata("tests/fixtures/test_recovery.rar");
+}
+
+#[cfg(all(feature = "integrity", feature = "rar-support"))]
+#[test]
+#[serial_test::file_serial(rar)]
+fn test_recovery_percentage_real_archive_above_255() {
+    assert_fixture_recovery_metadata("tests/fixtures/test_recovery_300.rar");
+    #[cfg(feature = "v2-api")]
+    {
+        let archive =
+            unified_archive::v2::ReadArchive::open("tests/fixtures/test_recovery_300.rar")
+                .expect("open real 300% recovery archive through v2");
+        assert_eq!(archive.recovery_percentage().unwrap(), Some(300));
+    }
 }
 
 #[cfg(feature = "integrity")]
@@ -299,6 +315,7 @@ fn test_recovery_percentage_range_validation() {
         "tests/fixtures/test.rar",
         "tests/fixtures/test_rar5.rar",
         "tests/fixtures/test_recovery.rar",
+        "tests/fixtures/test_recovery_300.rar",
     ];
     let test_files: Vec<_> = test_files
         .into_iter()
@@ -655,8 +672,8 @@ fn test_recovery_percentage_read_only_operation() {
 /// as a vint and allows up to 1000%, so a `u8` cannot represent the archives
 /// `rar -rr256p` and above produce — the old signature answered `None` for
 /// every one of them. Narrow it back and the walk starts discarding readable
-/// numbers again, which no assertion over the committed fixtures would catch:
-/// all of them were built with `-rr5p` or no record at all.
+/// numbers again. The real 300% fixture tests that value separately; this
+/// binding also protects the signature on builds without RAR support.
 ///
 /// A ZIP is used deliberately — the binding, not the value, is under test, so
 /// this must hold on a build without `rar-support`.
