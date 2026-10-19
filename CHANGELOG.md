@@ -22,29 +22,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **This will be 0.5.0, and the bump is forced.** Two independent reasons: seven public structs
-> became `#[non_exhaustive]`, and several operations changed which `ArchiveError` variant they
-> return.
-> 0.5.0 is not a number chosen here — every deprecation-timeline block already in the tree names
-> 0.5.0 as the next stop, and the three `#[deprecated(since = …)]` attributes below are set to it.
+> **The next release is 0.5.0.** This window contains source and behavior
+> changes that require a minor-version bump. Current deprecation attributes
+> name `since = "0.5.0"`: 65 legacy `Archive` methods and six
+> constructor/options methods.
 >
-> `Cargo.toml` still reads `0.4.0` and is deliberately left alone. Bumping it before the tag is
-> what produced the phantom versions the header above has to apologise for. The last item that was
-> outstanding is now delivered — see **Nothing owed before 0.5.0 can be tagged** at the end of this
-> section.
+> `Cargo.toml` remains at `0.4.0` until release preparation. The migration
+> status below does not replace the recorded release gate.
 >
-> **How to read the Breaking list.** Three kinds of break, and they cost a caller different amounts
-> of work. **One signature change:** `recovery_percentage()` returns `Option<u16>` where it returned
-> `Option<u8>`, so a `u8` binding has to widen. **Construction breaks:** the `#[non_exhaustive]`
-> types can no longer be built with a struct literal from outside the crate — including the
-> `..Default::default()` form, which is not an escape hatch. **The rest are behavioural** — calls
-> that returned `Ok` now return `Err`, or return a different `ArchiveError` variant, so a caller
-> matching on variants is the one who has to act.
+> **How to read the Breaking list:**
 >
-> *(This paragraph used to claim "nothing here changes a signature". That was true when written and
-> stopped being true as the window filled; it is corrected rather than quietly dropped, because a
-> reader who trusted it would have skipped the one break that does not announce itself at the call
-> site.)*
+> - **Signatures:** `recovery_percentage()` widens to `Option<u16>`;
+>   `ArchiveEntryBuilder::build()` returns `Result<ArchiveEntry>`; content
+>   digest/summary methods return `SizedContentTotal` in place of a bare `u64`.
+> - **Construction and field access:** non-exhaustive structs reject external
+>   literals, including struct-update syntax; eight encapsulated types also
+>   require accessors and setters because their fields are private.
+> - **Feature selection:** backends are individually gated. Consumers disabling
+>   defaults must select the needed backend features; an empty selection is
+>   rejected at compile time.
+> - **Behavior:** some calls now fail or return a different `ArchiveError`
+>   variant. Review error matches as well as compiler diagnostics.
 
 ### Breaking
 
@@ -259,9 +257,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in-place open had just made was handed straight back.
 
   The reopen now uses the offset the handle already recorded. Two crate-internal constructors
-  carry it — `UnrarArchive::open_at_offset_with_password` and
-  `SevenZArchive::open_at_offset_with_password`; ZIP needed none, because its wrapper re-derives the
-  offset from the outer file either way.
+  carry it — `UnrarArchive::open_at_offset` and `SevenZArchive::open_at_offset`,
+  both taking `(path, offset: u64, password: Option<&str>)`. ZIP re-derives the
+  offset from the outer file.
 
   **This also fixes a case that used to fail outright**, which is what the regression test pins.
   SFX *detection* scans only the first 1 MiB of a file for a payload signature, while
@@ -475,11 +473,11 @@ reinterpreted as response files).
   distinction real — which is exactly why documenting it first costs nothing.
 
 - **`ArchiveEntry` is `#[non_exhaustive]`.** External code can no longer build it with a struct
-  literal or destructure/match it exhaustively; both now fail to compile. The fields stay `pub`
-  and readable, so field *access* is unaffected. *Migration:* construct through
+  literal. Its fields are also private, so read them through accessors rather
+  than direct access or named-field patterns. *Migration:* construct through
   `ArchiveEntry::file(path, id)` / `dir_at` / `symlink_at` / `hardlink_at` and finish with
   `.build()?`, which refuses an empty path and any combination that contradicts the entry's own
-  kind, such as a directory carrying a size — and add `..` to any pattern that matched every field. The struct is a *listing* type whose field set tracks what archive formats
+  kind, such as a directory carrying a size. The struct is a *listing* type whose field set tracks what archive formats
   carry, so every metadata addition so far has been a silent break for anyone holding a literal;
   the attribute converts that into a compile error at the one place it can be fixed.
 
@@ -493,41 +491,40 @@ reinterpreted as response files).
   `CompressionOptions { level: Fast, ..Default::default() }` stops compiling exactly like the
   spelled-out literal. A bare `Default::default()` call, with no literal around it, is unaffected;
   `CompressionOptions` and `ModificationOptions` have a `Default` impl, the other three do not.
-  Field *reads* and field *assignment* (`opts.level = …`) still compile: the fields stay `pub`.
+  Their fields are also private in this release. Use accessors for reads
+  and the supported setters for configuration; direct assignment and
+  named-field patterns do not compile.
 
   *Migration, per type:*
   - `CompressionOptions` — `CompressionOptions::for_writable(WritableFormat::ZIP)` when the format
-    is a literal, `::try_new(format)` when it is computed, then assign the rest
-    (`opts.level = CompressionLevel::Fast`). Or move to a typed builder —
-    `ZipCompressionOptions` / `SevenZCompressionOptions` / `LibarchiveCompressionOptions` with
-    `Archive::create_zip` / `create_seven_zip` / `create_libarchive`.
+    is a literal, `::try_new(format)` when it is computed, then chain
+    `.with_level(CompressionLevel::Fast)` / `.with_progress(callback)`.
+    Read through `format()`, `level()`, `password_ref()`, `split_size()`
+    and `has_progress()`. Or use `ZipCompressionOptions`,
+    `SevenZCompressionOptions` or `LibarchiveCompressionOptions` with
+    `WriteArchive::create_zip` / `create_seven_zip` / `create_libarchive`.
   - `ModificationOptions` — `ModificationOptions::new()` (or `Default::default()`), then
-    `.with_backup(suffix)` / `.without_metadata_preservation()`, or assign the field.
+    `.with_backup(suffix)`, `.without_metadata_preservation()` or
+    `.with_compression(Option<CompressionOptions>)`. Read through
+    `preserve_metadata()`, `create_backup()`, `backup_suffix()` and `compression_ref()`.
   - `ResultWithWarnings<T>` — `ResultWithWarnings::ok(value)` or `::with_warnings(value, warnings)`;
-    between them they set both fields, so nothing is unreachable.
+    inspect through `value()` / `warnings()`, or consume with `into_parts()`.
   - `ValidationReport` and `StreamChecksum` — no constructor, and none is owed: they are output
-    types, returned by `Archive::validate_integrity` and by `extract_stream_checksum` and its
-    per-codec siblings. If you were fabricating one in a test, hold a real one instead.
+    types, returned by `ReadArchive::validate_integrity` and the stream-checksum
+    helpers. Use the report accessors (`total_entries()`, `total_files()`,
+    `validated()`, `failed()`, `is_clean()`) and checksum accessors
+    (`crc32_value()`, `crc64_value()`, raw variants, `uncompressed_size()`,
+    `check_type()`).
 
-  *What this does and does not buy.* It buys exactly one thing: a field can be added to any of the
-  five without a major bump. It enforces **no invariant** — the fields are still `pub` and still
-  assignable, so a value can still be mutated into a state the crate rejects.
-  `CompressionOptions::validate_for_format()` remains the check that catches that, and
-  `Archive::create` and the `commit_changes` path still call it. What is given up is *type-state*
-  (failing at construction instead of at the call), not safety. `ExtractionLimits` — the type whose
-  numeric invariants were the dangerous ones — has had private fields and a builder since
-  Innovation I1 and is unaffected.
-
-  *Not in this change:* `ExtractionOptions` was deliberately left out of these five
-  (OI-0076-005), and `CompressionOptions` keeps its `pub` fields — demoting them needs a
-  `level`/`progress` setter pair that does not exist yet, and demoting without it would leave both
-  unreachable from outside the crate. **Superseded on the `ExtractionOptions` half:** the entry
-  immediately below closes that deferral, so read the two together — "not in this change" is a
-  statement about the commit that landed the five, not a promise about 0.5.0. The
-  `CompressionOptions` half stands: the setter pair still does not exist.
+  `#[non_exhaustive]` allows later fields to be added; private fields prevent
+  external mutation from bypassing the supported constructors and setters.
+  `CompressionOptions::validate_for_format()` remains the operation-boundary
+  check. `ExtractionLimits` retains its private fields and validating builder.
+  The level/progress setters and both option types' field demotion are now
+  implemented; the earlier prerequisite is no longer outstanding.
 
 - **`ExtractionOptions` is `#[non_exhaustive]` too — the seventh struct in this release, and the
-  one the entry above deferred.** External code can no longer build one with a struct literal; the
+  one added after the group above.** External code can no longer build one with a struct literal; the
   error is the same `E0639` ("cannot create non-exhaustive struct using struct expression").
   **`..Default::default()` is not an escape hatch here either, and this is the type where that
   hurts.** The functional-update
@@ -535,10 +532,10 @@ reinterpreted as response files).
   `ExtractionOptions { destination: dest, overwrite: true, ..Default::default() }` and
   `ExtractionOptions { overwrite: true, ..some_base() }` stop compiling. `..Default::default()` was
   the idiomatic in-tree spelling for this type, which is exactly why it was split out of the group
-  of five and given a migration of its own rather than a line in a shared list. Field *reads*
-  (`opts.overwrite`) and field *assignment* (`opts.overwrite = true`) still compile: the fields stay
-  `pub`. `Default` is untouched — a bare `ExtractionOptions::default()`, with no literal around it,
-  still compiles outside the crate, and its `destination` is still `PathBuf::from(".")`.
+  of five and given a migration of its own. All nine fields are now private:
+  read `opts.overwrite()` and set it through `opts.with_overwrite(true)`.
+  `ExtractionOptions::default()` still works and uses `PathBuf::from(".")`
+  as its destination.
 
   *Migration.* Unlike the other five, this one did get a constructor, because it needed one.
   `ExtractionOptions::new(destination)` yields the defaults with the destination filled in, and
@@ -555,11 +552,11 @@ reinterpreted as response files).
   changed, and the entry is corrected here rather than gaining a second one. The reason is in the
   next item: the bare names are the read accessors', and one name cannot be both.)*
 
-  *What it buys is the same thing the other five bought* — a field can be added to
-  `ExtractionOptions` without a major bump — and it enforces no invariant, since the nine fields
-  remain `pub` and assignable. `ExtractionLimits`, reachable through `.with_limits(…)`, is still the
-  place the numeric invariants are enforced, and it has had private fields and a builder since
-  Innovation I1.
+  For an existing boxed callback or to clear one, use
+  `with_boxed_filter(Option<EntryFilter>)` and
+  `with_boxed_progress(Option<Box<dyn ProgressCallback>>)`.
+  `ExtractionLimits`, supplied through `with_limits(...)`, enforces the
+  numeric invariants through its builder.
 
 - **The eight encapsulated structs' fields are non-`pub`.** `ArchiveEntry`, `FileAttributes`,
   `ExtractionOptions`, `CompressionOptions`, `ModificationOptions`, `ValidationReport`,
@@ -659,8 +656,8 @@ reinterpreted as response files).
   through `.with_progress(…)`: `ProgressCallback` has a blanket impl for
   `FnMut(u64, Option<u64>) -> ControlFlow<()> + Send`.
 
-  Neither type's fields are demoted yet — that is the remaining half of `c1296744`, and it now has
-  nothing left blocking it.
+  Both `ExtractionOptions` and `CompressionOptions` now have private fields.
+  The setters and accessors above are the supported external interface.
 
   *Typed builders are untouched.* `ZipCompressionOptions`, `SevenZCompressionOptions` and
   `LibarchiveCompressionOptions` keep their bare `.level(…)` / `.progress(…)` setters. Every method
@@ -767,8 +764,9 @@ reinterpreted as response files).
   checksum over its own fragment, never over the file, so any previous value was a checksum that
   verified nothing. `compressed_size` is the sum across volumes; `size` is the file's real size
   rather than that size once per volume. Code that counted entries to count files, or that treated
-  `multipart_read` as `Partial`, sees different answers. A set with a volume missing still fails at
-  listing with the bounded, named error rather than writing a truncated file.
+  `multipart_read` as `Partial`, sees different answers. A missing volume can
+  fail during listing or a later payload operation with `MissingVolume`;
+  the `volume` path is present when the backend can identify one.
 
 - **SFX and offset opens read the payload where it lies, for ZIP, RAR and 7z** (DCR-015).
   `open_sfx()` / `open_at_offset()` used to copy the payload out to a tempfile before opening it,
@@ -873,14 +871,12 @@ reinterpreted as response files).
   `test_multivol.part{1,2,3}.rar`. `tests/fixtures/README.md` documents each one, its generation
   command, and what it is for.
 
-- **`tests/rar_multivolume_test.rs`** — the end-to-end half of ticgit d3cfce's acceptance
-  criteria, which could not be written until a genuine volume set existed. It pins that a set
-  missing its middle volume fails *bounded* rather than retrying the absent name forever under
-  the process-wide UnRAR lock, and records why the typed `MissingVolume` diagnostic does not
-  reach the caller on that path: the vendored SDK's `DllVolChange` maps both "our callback
-  aborted" and "no callback installed" to `ERAR_EOPEN`, and this crate registers its callback per
-  operation, so nothing is registered when UnRAR asks. Boundedness there comes from the SDK's own
-  no-callback branch (ticgit 03ddc6).
+- **`tests/rar_multivolume_test.rs`** covers complete-set extraction through
+  the public read routes and bounded failure for a missing middle volume.
+  The typed `MissingVolume` diagnostic reaches the caller. UnRAR callbacks
+  remain installed for the handle's lifetime, including header/skip walks;
+  extraction restores that callback after its operation-specific callback.
+  This preserves volume context instead of exposing only `ERAR_EOPEN`.
 
 - **`Archive::validate()`** — asks whether the handle refers to a usable archive, for the cost of
   the first parse and no more. `Archive::open` parses nothing on most backends, so `Ok` from
@@ -981,13 +977,14 @@ reinterpreted as response files).
   prescribed. Both are crate-private, so this is invisible from outside — except that it surfaced
   two arms the flat enum had collapsed. **A libarchive handle open for writing now returns
   `OperationBlocked`/write-mode-only from `extract_file`** instead of reaching the reader and
-  failing inside it, and **`Archive::bound_read_identity` returns `None` for a libarchive write
+  failing inside it, and **`ArchiveState::bound_file_identity` (crate-private) returns `None` for a libarchive write
   handle** instead of answering from its reader — the same answer the ZIP writer already gave, since
   nothing is on disk yet to bind to. Both were unreachable-in-practice paths returning the wrong
   error.
 
-  `Archive` is **not** deprecated yet. That is deliberate: the deprecation and the removal must not
-  ride one release.
+  The `Archive` type remains available. Its 65 methods with typed replacements
+  are deprecated in this release; the five without replacements remain
+  undeprecated. Removing the facade is a separate step.
 
 
 - **SC-010 is now measured for 7z and TAR as well as ZIP, and one of the two suspected causes of
@@ -1141,18 +1138,12 @@ reinterpreted as response files).
   stable and distinguishes volumes: `C:\` gives `C`, `\\srv\share\` gives `srv_share`. Unix `/`
   has no alphanumerics to draw on and falls back to `rootfs`.
 
-- **`ArchiveFormat::Rar` and `Rar5` report `multipart_read: Support::Partial`, not `Full`.** The
-  `Full` claim was false, and a real three-volume set now in the fixtures proves it. RAR does get
-  further than ZIP — UnRAR opens the set and lists it, rather than ZIP's name-level enumeration —
-  but extraction across volumes is not implemented end-to-end either, so the same `Partial` that
-  ZIP carries applies for the same reason.
-
-  What a caller actually gets for a complete, `unrar`-verified volume set: the split file is
-  listed as one entry *per volume*, all sharing one path, so `extract_all` trips the
-  duplicate-output-path guard, `extract_file` and `extract_to_memory` refuse to disambiguate and
-  recommend `extract_by_ids`, and `extract_by_ids` — the recommended call — fails with a
-  listing-drift error. `validate_integrity()` meanwhile reports the set as fully healthy. Every
-  outcome is pinned in `tests/rar_multivolume_test.rs`; the gap is ticgit 3b4d15.
+- **`ArchiveFormat::Rar` and `Rar5` report `multipart_read: Support::Full`.**
+  Complete volume sets list each split file as one logical entry and extract
+  through the public routes. `tests/rar_multivolume_test.rs` pins both
+  `Full` and successful extraction. The earlier downgrade to `Partial`
+  described a gap closed within this unreleased window; it is not the
+  capability shipped by the final tree.
 
 - **`ExtractionLimits::reject_unsafe_paths` enforces something.** It recorded intent and gated
   nothing. Set `true`, the pre-extraction gate now blocks an archive carrying an unsafe entry name
@@ -1248,17 +1239,18 @@ reinterpreted as response files).
   rely on when deciding whether the deprecation is real.)*
 
 
-Six items now carry `since = "0.5.0"`. Three of them were written as `since = "0.4.0"`, which named
+In addition to the 65 facade methods above, six constructor/options methods
+carry `since = "0.5.0"`. Three of them were written as `since = "0.4.0"`, which named
 a release that does not contain them — `v0.4.0` is tagged at `2c7f349`, before either change landed,
 so a caller on 0.4.0 would never see the warning the attribute promised.
 
 - **`CompressionOptions::new`** → `for_writable` for a literal format, `try_new` for a computed one.
   It accepts a read-only format and defers the rejection to `Archive::create`. Removed in 0.6.0.
-- **`ArchiveEntry::new`** → `ArchiveEntry::file(path, id).build()`. Removed in 0.6.0. *One migration
+- **`ArchiveEntry::new`** → `ArchiveEntry::file(path, id).build()?`. Removed in 0.6.0. *One migration
   note, because it bites:* `new` took a concrete `String`, so `"x".into()` inferred its target from
   the parameter; `file` takes `impl Into<String>`, which makes that `.into()` ambiguous. Drop it —
   `"x"` is what the builder wants.
-- **`ArchiveEntry::directory`** → `ArchiveEntry::dir_at(path, id).build()`. Removed in 0.6.0.
+- **`ArchiveEntry::directory`** → `ArchiveEntry::dir_at(path, id).build()?`. Removed in 0.6.0.
 
 Attaching those three is what the 0.4.x doc blocks deferred, on the stated grounds that the crate
 still called them itself and the gate is warning-free. The 187 in-crate call sites moved first: 132
@@ -1271,9 +1263,9 @@ the newtype doing its job.
 
 And the three that were mis-dated:
 
-- **`ArchiveEntry::symlink`** → `ArchiveEntry::symlink_at(path, id, target).build()`, which returns
-  a builder so the remaining metadata can be set in the same expression instead of by field
-  assignment — the mutation path `#[non_exhaustive]` closes. Removed in 0.6.0.
+- **`ArchiveEntry::symlink`** → begin with
+  `ArchiveEntry::symlink_at(path, id, target)`, set metadata on that builder,
+  and finish with `.build()?`. Removed in 0.6.0.
 - **`LibarchiveCompressionOptions::new`** → `for_writable` or `try_new`. It accepts a format
   libarchive cannot create and defers the rejection to `create_libarchive`. Removed in 0.6.0.
 - **`CompressionOptions::password`** — *suspended, not sunset.* Encrypted creation is not supported
@@ -1405,20 +1397,20 @@ And the three that were mis-dated:
   target, followed it into `src/archive/in_place_payload_tests.rs`. Nothing was widened from
   private to `pub(crate)` to make a move compile.
 
-### Nothing owed before 0.5.0 can be tagged
+### Deprecation migration status
 
-The one item that was outstanding here — `CompressionOptions::new` and `ArchiveEntry::new` still
-un-attributed, against doc blocks that promised `#[deprecated]` in 0.5.0 — is delivered, so the
-timeline did not have to slip. It is described under **Deprecated** above; the summary is that the
-187 in-crate call sites moved first (132 literal formats to `for_writable`, 7 computed to `try_new`,
-48 entry constructions to `file(..).build()`), and `cargo clippy --all-targets --all-features -D
-warnings` is green with the attributes attached.
+The constructor and facade deprecation attributes are attached. Production
+code uses `ArchiveState` internally and typed constructors where appropriate.
+Compatibility coverage still deliberately calls deprecated APIs.
 
-Every remaining `#[allow(deprecated)]` is in a `#[cfg(test)]` module, is commented, and has the
-deprecated path as its subject rather than as an unmigrated call site: the `CompressionOptions::new`
-assertions that a non-creatable format is still accepted and rejected later — the back-compat
-guarantee neither replacement can express, and the reason `new` is deprecated rather than removed —
-plus one pinning `ArchiveEntry::symlink`. No production path carries one.
+Remaining `allow(deprecated)` attributes are not confined to
+`#[cfg(test)]` modules: integration tests, seven example programs and all
+four benchmarks also retain them. The covered APIs include the legacy
+`Archive` facade, `CompressionOptions::new` / `password`,
+`LibarchiveCompressionOptions::new` and legacy `ArchiveEntry` constructors.
+`examples/stream_checksum.rs` does not need a suppression. These migration
+facts do not establish release readiness; use the Release Process below
+and its fingerprint-specific verification records.
 
 ## [0.4.0] - 2026-08-17
 
@@ -2326,7 +2318,12 @@ Future breaking changes will follow semantic versioning:
 1. Update version in `Cargo.toml`
 2. Update CHANGELOG.md with release date, and add the new section at the *top* of the version
    list so the file stays newest-first
-3. Run full test suite: `cargo test --release`
+3. Run `scripts/release-gate.sh --artifacts <fresh-project-artifact-directory>`
+   in the foreground of an owned terminal. The gate includes formatting,
+   Clippy, tests and feature-profile lanes, with each lane's native terminal
+   status. Commit its fingerprint- and platform-specific record under
+   `docs/verification/` as described in CONTRIBUTING.md; a single
+   `cargo test --release` run does not cover this gate.
 4. Tag release: `git tag -a vX.Y.Z -m "Release vX.Y.Z"`
 5. Push tag: `git push origin vX.Y.Z`
 6. Publish to crates.io: `cargo publish`
