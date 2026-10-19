@@ -175,9 +175,10 @@ const HISTORICAL_DOCUMENTS: &[FileWaiver] = &[
     },
     FileWaiver {
         path: "docs/index.md",
-        why: "2026-08-16: a generated mirror of record titles. The ids inside it are \
-              quotations of content-immutable record headings, and it is regenerated \
-              rather than hand-edited.",
+        why: "2026-08-16: an index quoting content-immutable record headings. The ids \
+              inside those titles are quotations, not new citations. The index is \
+              hand-maintained; status summaries may follow dated amendments when \
+              a record's frontmatter description has fallen behind (a275d846).",
     },
     FileWaiver {
         path: "docs/backlog.md",

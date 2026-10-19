@@ -3,6 +3,10 @@ okf_version: "0.1"
 ---
 # Documentation Index
 
+Titles quote the records' headings. Status summaries are maintained by hand;
+where a dated amendment changes a ruling, its summary cites that amendment
+rather than copying an outdated frontmatter description.
+
 ## Project control
 * [Project Index — Start Here](project-index.md) - Curated entry point for the unified-archive written record.
 * [Project Records](project/README.md) - This directory contains planning, intake, gap-tracking, and implementation-status material used during development of unified-archive.
@@ -93,11 +97,11 @@ okf_version: "0.1"
 * [AD 0044: Validate archive-internal paths at the creation/modification facade boundary](records/AD-0044-validate-archive-internal-paths-at-facade-boundary.md) - Review 0063 (R0063-0001 through R0063-0006) flagged that the public write-path APIs — Archive::addfilefromdata, addfilefrompathas, adddirectory,…
 * [AD 0046: Reject R0064 Windows-support messaging downgrade cluster](records/AD-0046-reject-r0064-windows-support-messaging-downgrade.md) - Rejected R0064-0034..0039's downgrade of Windows-support messaging; ruling reaffirmed under the 2026-07-17 first-class-platform directive (amended 2026-08-04, §B).
 * [AD 0047: Content-based manifest_digest on CRC-less formats](records/AD-0047-content-based-manifest-digest-on-crc-less-formats.md) - Archive::calculatemanifestdigest returns a stable, content-identity digest over an archive's entries.
-* [AD: Reject R0065-0017 — Windows rename locked-file retry test](records/AD-0049-reject-r0065-windows-rename-retry-test.md) - Closed
+* [AD: Reject R0065-0017 — Windows rename locked-file retry test](records/AD-0049-reject-r0065-windows-rename-retry-test.md) - Active rejection; revisit on recorded Windows results rather than a CI job (2026-09-03 amendment); Windows verification remains on hold.
 * [AD 0050: Reject R0066-0003/0004 — `extract_to_{memory,stream}_with_options` options-ignored is documented](records/AD-0050-reject-r0066-extract-with-options-narrow-parameter.md) - Superseded by AD 0051 — the Review 0068 closure pass wired options.password through extract_to_{memory,stream}_with_options (R0068-0003/0004, R0072-0002), reversing this record's rejection of Option 1; the quoted limits-only rustdoc no longer exists. The narrowing rejection (R0066-0004) is unreversed.
 * [AD 0051: Review 0068 closure — bulk-reject stale findings, accept the residual fixes, supersede AD 0050](records/AD-0051-r0068-closure-and-stale-finding-bulk-reject.md) - Implemented for Groups A/B/C/E; Group D forward work is tracked in-repo via AD 0053 and its sub-phase records — the out-of-repo plan-file pointer is defunct (2026-08-04 amendment).
 * [AD 0052: Codify lazy-validation semantics for backend `open()` (Review 0068 D8)](records/AD-0052-r0068-d8-codify-lazy-backend-open-validation.md) - Active — first-operation validation is the official contract (libarchive/UnRAR check their first header eagerly); the deferral is retired and the cheap validate() probe landed on ReadBackend, Archive and ReadArchive, distinct from the full-decode validate_integrity() (see 2026-08-21 amendment).
-* [AD 0053: Review 0068 Group D — design baseline for the remaining architectural pass](records/AD-0053-r0068-group-d-architectural-pass-design-baseline.md) - Design baseline.
+* [AD 0053: Review 0068 Group D — design baseline for the remaining architectural pass](records/AD-0053-r0068-group-d-architectural-pass-design-baseline.md) - D2 backend split and ArchiveState extraction landed (2026-09-10 amendment); legacy-facade removal remains a separate migration step.
 * [AD 0054: Cache Piz mmap + ZIP `RawZipArchive` handle (D4 first cut)](records/AD-0054-r0068-d4-piz-and-zip-handle-caching.md) - Implemented for Piz and ZIP.
 * [AD 0055: `ValidatedSource` token replaces `_unchecked` extraction (D3)](records/AD-0055-r0068-d3-validated-source-token.md) - Implemented, but the named invariant is not structurally enforced (R0070-0008 live); convergence with the OI-0076-002 ValidatedEntry token is an open v0.4 question (see 2026-08-04 amendment).
 * [AD 0056: Defer the LibarchiveArchive read/write struct split (D9 deferred)](records/AD-0056-r0068-d9-libarchive-reader-writer-split-deferred.md) - Deferred.
@@ -108,7 +112,7 @@ okf_version: "0.1"
 * [AD 0061: Review 0071 closure — narrow correctness pass, all 21 findings landed inline](records/AD-0061-r0071-narrow-correctness-closure.md) - Implemented inline.
 * [AD 0062: Review 0069 Group A — v0.3 API-shaping plan](records/AD-0062-r0069-group-a-v0.3-api-shaping.md) - Planned (v0.3)
 * [AD 0063: Review 0075 — closure record + design positions](records/AD-0063-r0075-closure-and-design-positions.md) - Implemented in Review 0075.
-* [AD 0064: Non-UTF-8 path policy — preserve raw bytes (Option A)](records/AD-0064-r0075-non-utf8-path-policy-option-a.md) - Implementation in deferred-OI-closure plan Phase 1.
+* [AD 0064: Non-UTF-8 path policy — preserve raw bytes (Option A)](records/AD-0064-r0075-non-utf8-path-policy-option-a.md) - Preserve raw filesystem paths; disk extraction addresses name collisions by listing id, and writes reject non-UTF-8 source names (2026-09-03 and 2026-09-06 amendments).
 * [AD 0065: Backend caching baseline — frozen-view at first use (Option A)](records/AD-0065-backend-caching-baseline-option-a.md) - Accepted (2026-04-30) — closes OI-0075-002 R0075-0001 caching contract gap.
 * [AD 0066: Path sanitization policy — preserve current "lossy repair" baseline, queue strict-reject opt-in](records/AD-0066-r0076-sanitize-vs-reject-policy-deferred.md) - Accepted (2026-05-01) — closes Review 0076 R0076-0004 routing question.
 * [AD 0067: Review 0076 closure and routing record](records/AD-0067-r0076-closure-and-routing-record.md) - Accepted (2026-05-01) — closes the gate workflow for Review 0076
@@ -150,7 +154,7 @@ okf_version: "0.1"
 * [AD: Non-ZIP Creation Rejects Passwords With `OperationBlocked`](records/MADR-0024-r0057-libarchive-non-zip-passwords-hard-fail.md) - Superseded by MADR-0027, which generalised the rejection to every format including ZIP; the rejection site itself survives. See the 2026-08-07 amendment.
 * [AD: Review 0058 Archived as Duplicate of Review 0057](records/MADR-0025-r0057-review-0058-duplicate-of-0057.md) - Implemented.
 * [AD: `sanitize_entry_path` No Longer Creates Directories](records/MADR-0026-r0057-sanitize-entry-path-side-effect-removal.md) - Implemented.
-* [AD: This Library Does Not Produce Encrypted Archives](records/MADR-0027-reject-encrypted-archive-creation.md) - Implemented.
+* [AD: This Library Does Not Produce Encrypted Archives](records/MADR-0027-reject-encrypted-archive-creation.md) - Permanent rejection reversed to deferred opt-in; opt-in work is on hold and encrypted creation remains unavailable (2026-07-20 and 2026-09-02 amendments).
 * [AD: Reject Review 0060 items already tracked by DEF-* / OI-* entries](records/MADR-0028-r0060-reject-already-tracked-gaps.md) - Implemented (review 0060 decisions applied and archived).
 * [AD: Reject blanket portability sweep over `/Volumes/Temp/claude/` scratch paths](records/MADR-0029-r0060-reject-scratch-path-portability-sweep.md) - REJECT reversed (2026-07-20 owner reversal); superseded by the consolidated scratch-path policy in AD 0036 (Option 3) and AD 0041 — test scratch literals now route through temp_test_dir().
 * [AD: NULL-pathname libarchive headers are uniformly omitted, not format errors](records/MADR-0030-r0080-reject-null-header-format-error.md) - Rejected R0080-0017's recommendation to error on nameless headers — it would reverse the R0079-0022 bijectivity design.
