@@ -5,7 +5,7 @@ description: "Discharged backlog entries moved verbatim out of docs/backlog.md, 
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T06:56:13Z
+  at: 2026-10-19T07:20:46Z
 status: deprecated
 ---
 
@@ -5884,3 +5884,74 @@ No alternative route: the CLAUDE.md rule leaves no other way to discharge an ent
 - scripts/doc-hygiene.sh — R1 flags "fully discharged entries" with a terminal Status, no `- [ ]` and no pending keyword
 - commits eaf522e, 3d535d8 (2026-10-09) and 4646f5b (2026-10-15) — previous archival moves
 - ticket c1296744 (resolved), ticket 93272f13 (resolved)
+
+# Discharged 2026-10-19 — ZIP listing coverage diagnostic
+
+Ticket 2a88cd7f closed in 7a83888 after the requested API, AD-0078 and focused verification. The entry below is preserved verbatim.
+
+## Expose a header-only diagnostic for ZIP listing collapse
+
+- **Type:** 1
+- **Sources:** ticgit:2a88cd7f-07dd-4a0b-a09f-6a7560a753ce
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Add the requested `ReadArchive::collapsed_names(&self) -> Result<Vec<String>>` diagnostic so a listing-only caller can learn that a ZIP view omits duplicate-name records without decoding their payloads.
+
+### Background
+
+The raw ZIP central-directory index already identifies attributable duplicate names and unattributable collapse. Listing intentionally permits the former so unambiguous entries remain accessible, while whole-view operations refuse incomplete coverage. AdvancedDeduplicator explicitly requests a public, cheap signal and proposes this method signature. The prior Type 2 entry inferred an approval requirement from unrelated API decisions; this ticket already requests the addition and contains concrete acceptance cases.
+
+### Options
+
+- Add the requested accessor on the v2 read handle, return sorted attributable names, fail on unattributable collapse, and return an empty list for backends whose listings preserve records. Selected: uses the existing cache and preserves listing behavior.
+- Change the listing return type or add per-entry collapse fields: broader public changes and builder work without improving the requested archive-level decision.
+- Reject every collapsed listing: violates the deliberate contract that unambiguous names remain reachable.
+
+Promoted on 2026-10-19 after Jev classified ready (0.85, margin 0.70, auto). Record the additive contract and test differing payloads under identical names, distinct names, password-free/header-only inspection, and continued refusal of unattributable collapse. The original request does not require expanding the deprecated legacy facade.
+
+### Evidence
+
+- Original ticket requests a public diagnostic on `ReadArchive` and offers `collapsed_names(&self) -> Result<Vec<String>>`.
+- `src/ffi/zip_wrapper/raw_directory.rs`: cached duplicate names, unattributable-collapse flag, and sorted name accessor.
+- `src/ffi/zip_wrapper.rs`: the raw scan uses the cached file descriptor; listing and extraction have deliberately different refusal guards.
+- Existing single-entry parity tests preserve access to unambiguous entries.
+
+# Discharged 2026-10-19 — RAR listing timestamp repair
+
+Ticket 5ac89b21 closed in 86991e8 after real-archive red/green regressions and component checks. The original entry below is preserved verbatim. Separate filesystem timestamp and Intel precision work remains live as b8767f9b and b81fcef0.
+
+## RAR listing invents modification times for entries dated before 1970 or stored without one
+
+- **Type:** 1
+- **Verified:** yes, in part — reopen 2026-10-18 reproduced only part of the claim at HEAD 4cadcef, and this entry describes that part alone; the rest is in the verdict comment on the ticket
+- **Sources:** ticgit:5ac89b21-c416-478a-9a2e-4de0afa5deee
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+The modified time the crate lists for a RAR entry comes from a high-resolution Windows timestamp, and when that is missing or earlier than 1970 the code falls back to the older DOS date field. For exactly those cases UnRAR computes the DOS field from a number that has already wrapped around, so the listing publishes a far-future date (2042 for a 1969 file in the probe, 2057 for a file stored without a time) instead of reporting the time as unknown. The extracted file's on-disk time is set separately by UnRAR and does not match the listing.
+
+### Background
+
+The item comes from finding F5 of docs/architecture/insight/unrar-file-bridge.md (filed as F12 on 2026-10-16) and is TicGit ticket 5ac89b21, TicGit being the repository's local ticket tracker; a second reader checked it on 2026-10-18 against commit 4cadcef. UnRAR, the vendored RARLAB C++ library under src/ffi/native/unrar/, gives the crate two modification times per file header: a 64-bit Windows FILETIME (100-nanosecond ticks since 1601) and a 32-bit DOS date-time whose year field holds years since 1980 in seven bits. parse_header_named in src/ffi/wrapper.rs converts the FILETIME with filetime_to_system_time, the conversion that DD-020-002 (a design-decision record, now archived) corrected, and that function deliberately returns None for times before 1970 rather than clamping them (review finding R0069-0030). The very next statement, '.or(modified)', then falls back to dos_time_to_system_time whenever that returned None, undoing the policy for the cases it was written for. In the vendored library both fields come from the same internal time: dll.cpp fills the FILETIME from hd->mtime.GetWin() and the DOS field from hd->mtime.GetDos(), and GetDos goes through RarTime::GetUnixNS, an unsigned subtraction that wraps for any time before 1970 and for an unset time. The probe needed a hand-patched fixture, because rar 7.23 on macOS cannot store a pre-1970 time correctly (it wrote a wrapped 2009 value); with a genuine 1969-06-15 03:30:45.5 UTC FILETIME in the header the crate listed 2042-01-03 12:05:18 UTC, and an entry stored with no time at all (rar -tsm-) listed 2057-07-22. The ticket predicted 1969 would list as 2097; that would hold only if UnRAR computed the DOS year from the real date, which it does not. The on-disk time of an extracted file does not come from the crate's conversion at all: UnRAR applies the header mtime itself (SetCloseFileTime in extract.cpp; only the modification time is requested, since RAROptions::Init leaves the creation- and access-time settings at EXTTIME_NONE), and the crate overrides it only when preserve_times is false. The ticket also predicted the extracted file would carry the true 1969 time; on the HFS+ volume the probe could use, it carried 2554-01-03 from the same unsigned wrap, the stock unrar 7.23 tool behaved identically, and APFS was not tested. Sub-second precision on disk depends on UnRAR's UNIX_TIME_NS macro, which os.hpp defines only when _POSIX_C_SOURCE is at least 200809L or the target is Apple arm64; preprocessing UnRAR's headers with build.rs's defines confirmed it is set for arm64 macOS and not for x86_64 macOS, so Intel Macs write whole seconds through utime() while the listing keeps 100-nanosecond ticks. While this is open, any caller that sorts, filters or compares RAR entries by modified time sees invented dates for old or undated entries, contrary to the crate's stated None-for-pre-1970 policy. The listing fix is ready (type 1): the policy exists and the ticket's acceptance explicitly accepts 'lists None rather than a wrapped year'. Done looks like pre-1970 and undated RAR entries listing None, with the on-disk year-2554 problem and the Intel precision tracked as a separate item.
+
+### Options
+
+Method (proposed by reopen): in parse_header_named, take modified from filetime_to_system_time alone and delete the dos_time_to_system_time fallback, together with the function and its unit test if nothing else uses them. The fallback cannot add information with this library: the DOS field is derived from the same internal time as the FILETIME, and the fallback is reached only when the FILETIME is zero or before 1970, exactly the cases where UnRAR's DOS value is computed from a wrapped number. Keeping the fallback but restricting it, for example to a zero FILETIME, would still publish the 2057-style date measured for an undated entry, so it does not meet the acceptance. Add two fixtures: a RAR5 entry whose header carries a pre-1970 FILETIME (the rar tool on Unix cannot write one, so a generated archive's time record is patched and its header CRC recomputed, as the probe did) and an entry stored with -tsm-, both asserting that modified is None. The on-disk mismatch lies outside this item's acceptance and belongs to a new item: UnRAR stamps year 2554 on pre-1970 entries and whole seconds on Intel macOS. It could be addressed by having finalize_staged_file stamp the time derived from the header FILETIME itself (it already stamps the current time when preserve_times is false) or by patching the vendored RarTime arithmetic; that choice belongs to the new item, alongside 8371477d, which covers directory times UnRAR stamps directly.
+
+### Evidence
+
+- src/ffi/wrapper.rs parse_header_named: 'let modified = filetime_to_system_time(header.mtime_low, header.mtime_high).or(modified);' where modified was 'dos_time_to_system_time(header.file_time)'
+- src/ffi/wrapper.rs filetime_to_system_time rustdoc: 'or None for pre-1970 timestamps rather than collapsing them to UNIX_EPOCH (R0069-0030)'
+- src/ffi/native/unrar/dll.cpp RARReadHeaderEx: 'D->FileTime=hd->mtime.GetDos();' and 'uint64 MRaw=hd->mtime.GetWin();'
+- src/ffi/native/unrar/timefn.cpp: 'uint64 RarTime::GetUnixNS()' returning 'itime*(1000000000/TICKS_PER_SECOND)-ushift'; GetDos packs '((lt.Year-1980)<<25)' from GetLocal, which starts from GetUnix()
+- src/ffi/native/unrar/extract.cpp: 'CurFile.SetCloseFileTime(Cmd->xmtime==EXTTIME_NONE ? NULL:&Arc.FileHead.mtime, ...)'; options.cpp RAROptions::Init sets only 'xmtime=EXTTIME_MAX;' after zeroing
+- src/ffi/native/unrar/os.hpp: '#if _POSIX_C_SOURCE >= 200809L || defined(__APPLE__) && defined(__arm64__)' guarding '#define UNIX_TIME_NS'
+- Second-reader probe 2026-10-18 at commit 4cadcef: a 1969-06-15 03:30:45.5 UTC FILETIME listed as 2042-01-03 12:05:18 UTC and extracted with mtime 2554-01-03 on HFS+; an entry without a stored time listed 2057-07-22; clang preprocessing of rar.hpp set UNIX_TIME_NS for arm64 and not for x86_64
+- docs/records/DD-020-002-unrar-filetime-epoch-offset.md
+- docs/architecture/insight/unrar-file-bridge.md, finding F5
+- ticket 8371477d
