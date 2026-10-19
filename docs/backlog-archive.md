@@ -5,7 +5,7 @@ description: "Discharged backlog entries moved verbatim out of docs/backlog.md, 
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T04:53:15Z
+  at: 2026-10-19T04:56:22Z
 status: deprecated
 ---
 
@@ -4130,3 +4130,76 @@ There are two genuine routes. One lands this ticket alone (source: ticket 5c74fd
 - docs/architecture/insight/unrar-file-bridge.md section F1 (advisory, not executed)
 - ticket 6830d822 (sticky UnRAR error code in test_integrity, state new)
 - ticket 3b4d1574 (multi-volume fold, state resolved)
+
+
+# Resolved 2026-10-19 — already satisfied documentation findings
+
+Tickets `d8262f20-17ae-406c-aa78-4ce5c0567b2b` and `0477055a-3d4f-4d48-82a7-c9db515c8ba7` were rechecked and closed as already satisfied; no source change was needed. Their prior entries are preserved below.
+
+## Close the refuted finding that docs/API_REFERENCE.md cites the retired record id "AD 0027"
+
+- **Type:** 1
+- **Verified:** no — refuted by reopen 2026-08-16: `docs/API_REFERENCE.md` contains no `AD 0027` citation, and `git log -S'AD 0027' -- docs/API_REFERENCE.md` returns no commit, so it never did; its only `0027` reference is the frontmatter tag `ADR-0027`, which resolves — `MADR-0027` tags itself the same way, and `ADR-NNNN` is the bundle-wide tag namespace (120 documents, 67 uses in `index.yaml`). The 2026-08-12 verification above was wrong. Kept per the outside-scan-set rule until `write-diataxis-manual` closes ticgit:d8262f20 itself
+- **Sources:** ticgit:d8262f20-17ae-406c-aa78-4ce5c0567b2b
+- **First seen:** 2026-08-07
+- **Last seen:** 2026-10-19
+
+### Description
+
+Ticket d8262f20 says `docs/API_REFERENCE.md` still sends readers to "AD 0027", a record id that no longer exists. At HEAD that is not true. The file contains neither "AD 0027" nor "AD-0027", its one reference to the encrypted-creation ruling reads "MADR-0027, amended 2026-07-20", and `git log -S'AD 0027' -- docs/API_REFERENCE.md` finds no commit. Apart from that current id and the unrelated finding id R0081-0027, the only other "0027" in the file is the frontmatter tag `ADR-0027`, which is the record's own tag. The document needs no change. The ticket is still open, and closing it is the filer's call; the claim is refuted.
+
+### Background
+
+The ticket was filed on 2026-08-06 by a `write-diataxis-manual` run (the skill that keeps `manual/` in step with the code and files what it finds as tickets tagged `finding` and `manual`). Its premise: the ruling that encrypted-archive creation is refused lives at `docs/records/MADR-0027-reject-encrypted-archive-creation.md` (MADR = Markdown architecture decision record). That id replaced "AD 0027" (AD = architecture decision record) in the 2026-07-23 record-store consolidation, and the ticket held that `docs/API_REFERENCE.md` was the last hand-maintained document citing the old id. A reopen verdict of 2026-08-10 confirmed the claim and widened its scope, and a follow-up of 2026-08-12 reported 21 citations retargeted across ten documents. Three later reopen verdicts (2026-08-16, 2026-08-17 and 2026-09-03) refuted it against the file itself: it has no prose citation, and the ten "documents" carried the frontmatter tag `ADR-0027`, not a citation. `ADR-NNNN` is the docs bundle's tag namespace, and MADR-0027 tags itself `ADR-0027`, so renaming that tag elsewhere would break the link to the record. At HEAD the old prose id survives only where it belongs: in the content-immutable record bodies `MADR-0012` and `MADR-0027`, the dated `docs/architecture/decision-review-2026-07-19.md`, the backlog and its archive, `manual/log.md`, `manual/explanation/user/en/one-api-many-backends.md`, which names the old number on purpose to explain the renumbering, and two test files, `tests/record_citations_test.rs` and `tests/manual_conformance.rs`, which use the string as a fixture for the citation gate and the manual-conformance check. The general problem, a renumbered id that resolves to the wrong record, was owned by ticket dd119253, which is closed. Its citation gate, `tests/record_citations_test.rs`, treats `ADR-NNNN` as a tag and would fail on a real prose citation. Nothing in the tree depends on this item, and nothing is wrong while it stays open. It is Type 1 because no decision is owed; it is kept only because its ticket is open and this command does not close another skill's findings. Done means ticket d8262f20 is closed by its filer, after which this entry is discharged.
+
+### Options
+
+Method, in order (source: the reopen verdicts on ticket d8262f20, "Left open for write-diataxis-manual to re-check and close"):
+1. The filer (`write-diataxis-manual`) runs `grep -nE '\bAD[ -]0027\b' docs/API_REFERENCE.md` and expects no hits, then runs `tests/record_citations_test.rs`.
+2. The filer closes ticket d8262f20 as already satisfied.
+3. This entry is discharged.
+
+The evidence rules out the alternatives. There is nothing in `docs/API_REFERENCE.md` to edit. Renaming the `ADR-0027` frontmatter tags would break their link to the record's own tag. The prose mentions in `decision-review-2026-07-19.md` sit in a dated historical document, which is an owner call outside this ticket.
+
+### Evidence
+
+- `grep -nE 'AD[ -]0027' docs/API_REFERENCE.md` returns nothing
+- docs/API_REFERENCE.md: "encryption is deferred behind an opt-in that has not shipped (MADR-0027, amended 2026-07-20)"
+- docs/API_REFERENCE.md frontmatter: `tags: [reference, ADR-0001, ..., ADR-0027, ...]`
+- `git log -S'AD 0027' -- docs/API_REFERENCE.md` returns no commit
+- docs/records/MADR-0027-reject-encrypted-archive-creation.md exists; no docs/records/AD-0027-* file
+- tests/record_citations_test.rs (citation gate from ticket dd119253, closed)
+- ticket d8262f20: refuted by reopen verdicts dated 2026-08-16, 2026-08-17 and 2026-09-03
+
+
+## Close the refuted finding that module-map.md lists the crate-private `signatures` module as an SFX re-export
+
+- **Type:** 1
+- **Verified:** no — refuted by reopen 2026-08-16: the document now says what the claim says it fails to say. `docs/implementation/module-map.md` names `limits` and `signatures` as `pub(crate)` and lists the four re-exported items (`detect_sfx`, `SfxConfidence`, `SfxDetectionResult`, `StubType`), and its `src/sfx/signatures.rs` row adds "none reachable from outside the crate"; `src/sfx.rs` reads `pub(crate) mod signatures;`. Document and code agree. Kept per the outside-scan-set rule until `write-diataxis-manual` closes ticgit:0477055a itself
+- **Sources:** ticgit:0477055a-3d4f-4d48-82a7-c9db515c8ba7
+- **First seen:** 2026-08-07
+- **Last seen:** 2026-10-19
+
+### Description
+
+Ticket 0477055a says the `src/sfx.rs` row of `docs/implementation/module-map.md` lists `signatures`, a `pub(crate)` module, as a re-export, and calls the re-exports "submodules". At HEAD the row says the opposite: "Public submodules `detection`, `result`, `stub_types`; `limits` and `signatures` are `pub(crate)`. Re-exports four items, not submodules: `detect_sfx`, `SfxConfidence`, `SfxDetectionResult`, `StubType`". That matches `src/sfx.rs` exactly. Nothing needs fixing: the claim is refuted. The ticket is still open, and closing it is the filer's call.
+
+### Background
+
+The ticket was filed on 2026-08-06 by a `write-diataxis-manual` run (the skill that keeps `manual/` in step with the code and files findings as tickets tagged `finding` and `manual`). `docs/implementation/module-map.md` is the table a reader uses to tell which modules are public surface, and `manual/reference/user/en/public-api-surface.md` gives the public split for users. SFX means self-extracting archive, and `src/sfx.rs` is the root of the detection code for such files. When filed, the row described `signatures` as re-exported, which disagreed with the code and with the manual. A reopen verdict of 2026-08-10 confirmed that, and the row was rewritten on 2026-08-12. The rewrite also gave `src/sfx/limits.rs` a row and marked `src/sfx/signatures.rs` as `pub(crate)` with "none reachable from outside the crate". Verdicts of 2026-08-16, 2026-08-17 and 2026-09-03 then found the document and the code in agreement and refuted the ticket. At HEAD `src/sfx.rs` declares `pub mod detection; pub(crate) mod limits; pub mod result; pub(crate) mod signatures; pub mod stub_types;` and re-exports `detect_sfx`, `SfxConfidence`, `SfxDetectionResult` and `StubType`, which is exactly what the row says. No code change was ever warranted, because `pub(crate)` is the correct visibility for `signatures`. It is Type 1 because no decision is owed; it is kept only because its ticket is open and this command does not close another skill's findings. Done means ticket 0477055a is closed by its filer, after which this entry is discharged.
+
+### Options
+
+Method, in order (source: the reopen verdicts on ticket 0477055a, "Left open for write-diataxis-manual to re-check and close"):
+1. The filer (`write-diataxis-manual`) compares the `src/sfx.rs`, `src/sfx/signatures.rs` and `src/sfx/limits.rs` rows of `docs/implementation/module-map.md` against the `mod` and `pub use` lines of `src/sfx.rs`.
+2. The filer closes ticket 0477055a as already satisfied.
+3. This entry is discharged.
+
+The evidence rules out the alternatives. The row is already correct, and changing `signatures` to `pub` would widen the public API for no caller. The other "Re-exports submodules" rows in the same table were never audited, but that is a separate question that no ticket raises.
+
+### Evidence
+
+- docs/implementation/module-map.md, `src/sfx.rs` row: "Public submodules `detection`, `result`, `stub_types`; `limits` and `signatures` are `pub(crate)`. Re-exports four items, not submodules: `detect_sfx`, `SfxConfidence`, `SfxDetectionResult`, `StubType`"
+- docs/implementation/module-map.md, `src/sfx/signatures.rs` row: "none reachable from outside the crate"
+- src/sfx.rs: `pub(crate) mod signatures;` and `pub use detection::detect_sfx; pub use result::{SfxConfidence, SfxDetectionResult}; pub use stub_types::StubType;`
+- ticket 0477055a: refuted by reopen verdicts dated 2026-08-16, 2026-08-17 and 2026-09-03
