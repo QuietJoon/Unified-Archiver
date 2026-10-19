@@ -171,3 +171,17 @@ AD-0072 an upstream gap of that shape is itself absorbable rather than final.
 Separately, and independently of this ruling: the dead CRC arm in
 `cross_check_source_listing` should be either fixed or documented as unreachable.
 It currently presents as a correctness guard that cannot fire.
+
+## Amendment (2026-10-19, ti-9909d449 — CRC comparison reachability documented)
+
+The separate follow-up above is satisfied by documenting the production
+precondition on `cross_check_source_listing`: the modify reader is libarchive,
+whose listing always supplies `crc32: None`. Entry count, names and known sizes
+are checked; the conditional CRC comparison does not run on that path.
+
+The comparison is retained for a listing that supplies a CRC. Removing it would
+discard a valid check for such inputs, while obtaining independent CRC metadata
+would change the reader or add work beyond this documentation correction.
+The source comment now states this limit explicitly, so the comparison must
+not be counted as production CRC reconciliation. The decision about the ZIP
+modify reader remains separate.

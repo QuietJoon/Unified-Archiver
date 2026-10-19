@@ -1838,6 +1838,12 @@ struct ZipSourceEntryView {
 /// file headers (R0069-0064 / R0075-0034). The pre-trust check converts
 /// "silent index-key drift" into a typed `Format` error before
 /// `commit_changes` propagates a stale compression method.
+///
+/// The production modify path currently checks entry count, names and known
+/// sizes here. Its libarchive listing always has `crc32: None`, so the CRC
+/// comparison below cannot fire on that path (AD-0071, ti-9909d449).
+/// Keep the conditional comparison for listings that supply a CRC, but do not
+/// count it as CRC reconciliation until the modify reader supplies that metadata.
 fn cross_check_source_listing(
     facade_listing: &[ArchiveEntry],
     zip_extras: &[ZipSourceEntryView],
