@@ -287,11 +287,11 @@ mod tests {
             "\n",
             "# For tests, you can override with:\n",
             "# 1. UNIFIED_ARCHIVE_TEMP_DIR environment variable (highest priority)\n",
-            "temp_dir = \"/Volumes/Temp/claude\"\n",
+            "temp_dir = \"/example/archive-tmp\"\n",
         );
         assert_eq!(
             parse_config_toml(content),
-            Some(PathBuf::from("/Volumes/Temp/claude"))
+            Some(PathBuf::from("/example/archive-tmp"))
         );
     }
 }
