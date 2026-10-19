@@ -684,8 +684,8 @@ when it is `EntrySkipReason::DroppedDuringModify`. `{kind}` is the `Display` tex
 Emitted by the libarchive, ZIP, and 7z bulk extraction loops for selected FIFO, socket,
 and device entries, and for an unsupported kind they cannot classify further (as `Other`).
 Links keep their own warnings above. Selection calls report a special entry only when it
-was selected; a 7z entry with no Unix mode remains an ordinary file or directory according
-to its directory flag and does not acquire a special-entry warning.
+was selected. Missing Unix mode bits do not by themselves classify a 7z entry as special
+or produce this warning; its directory and reparse-point flags still apply.
 Also emitted by the modify rewrite, which can re-emit only regular files and directories,
 for each link or other non-regular entry it drops from the rewritten archive. Those rewrite
 warnings reach the caller only through `Archive::commit_changes_with_warnings`, which is not
