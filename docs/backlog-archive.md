@@ -5,7 +5,7 @@ description: "Discharged backlog entries moved verbatim out of docs/backlog.md, 
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T07:20:46Z
+  at: 2026-10-19T07:41:06Z
 status: deprecated
 ---
 
@@ -5955,3 +5955,38 @@ Method (proposed by reopen): in parse_header_named, take modified from filetime_
 - docs/records/DD-020-002-unrar-filetime-epoch-offset.md
 - docs/architecture/insight/unrar-file-bridge.md, finding F5
 - ticket 8371477d
+
+# Discharged 2026-10-19 — historical RAR disk timestamps
+
+Closed ticket b8767f9b-8ffa-4c63-8c93-bd1d2773ce98 after commit `9921184`, seven timestamp regressions and the documented component checks. Full workspace validation remains pending in the active goal. Entry below is preserved verbatim.
+
+## Repair pre-1970 filesystem mtimes during RAR extraction
+
+- **Type:** 1
+- **Verified:** yes — real RAR5 extraction and SDK source checked 2026-10-19
+- **Sources:** ticgit:b8767f9b-8ffa-4c63-8c93-bd1d2773ce98
+- **First seen:** 2026-10-19
+- **Last seen:** 2026-10-19
+
+### Description
+
+Restore a representable pre-1970 mtime during timestamp-preserving RAR extraction instead of applying the SDK's unsigned Unix-time wrap. Keep the established listing policy (`None` for pre-epoch values).
+
+### Background
+
+The independent RAR5 FILETIME fixture stores 1969-06-15 03:30:45.5 UTC. Its data validates and extracts correctly, but stock UnRAR 7.23 applied a 2554 date on Temp and the library reached the signed-nanosecond ceiling on Scratch. `GetUnixNS` subtracts the epoch offset in an unsigned type. Ticket 5ac89b21 removes a separate DOS fallback from listing and does not correct the SDK-written filesystem metadata.
+
+### Options
+
+- Correct the staged-file time in Rust from the raw FILETIME: uses the existing finalization boundary but requires carrying that timestamp through affected paths.
+- Correct signed conversion in the vendored SDK: repairs the source of the wrap but requires quotient/remainder and platform boundary checks.
+- Suppress historical timestamps: loses representable metadata and does not fulfill timestamp preservation.
+
+Choose the smallest complete conversion repair after tracing the affected paths. This is implementation work under the existing preservation contract; no new public API decision is required. Preserve normal times and the explicit preservation-off behavior.
+
+### Evidence
+
+- `tests/rar_timestamp_test.rs`: valid stored RAR5 fixture, payload verification and listing/disk observation.
+- Native red run `f12885159c6835b5` records the library's incorrect extracted timestamp.
+- Stock `unrar t` passes; `unrar lt` output `5bd816ed47e23cd1` reports the wrapped future date.
+- `src/ffi/native/unrar/timefn.cpp::GetUnixNS` and `file.cpp::SetCloseFileTimeByName` carry the unsigned conversion to filesystem syscalls.
