@@ -5,7 +5,7 @@ description: "Discharged backlog entries moved verbatim out of docs/backlog.md, 
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T05:12:54Z
+  at: 2026-10-19T05:21:03Z
 status: deprecated
 ---
 
@@ -4690,3 +4690,48 @@ Question to answer, for the documentation owner: when a record's head is contrad
 - docs/records/README.md: 'A record at five ## Amendment sections, or over 400 lines, takes no further amendment.'
 - tests/record_citations_test.rs waiver for docs/index.md: 'a generated mirror of record titles. The ids inside it are quotations of content-immutable record headings, and it is regenerated rather than hand-edited.'
 - ticket b9d85d42 (this item); related ticket a275d846 (the wider index-versus-description question)
+
+---
+
+# Resolved 2026-10-19 — accepted ZIP modification caveats
+
+Ticket `7318f6ca` was promoted from Type 2 using the existing owner ruling, then resolved in `248e862` after the required preservation inventory was checked against code and six modification-fidelity tests passed. The promoted entry below is preserved verbatim.
+
+## Close out the three leftover caveats of ZIP archive modification now that the owner has accepted them
+
+- **Type:** 1
+- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
+- **Sources:** ticgit:7318f6ca-e05a-4d64-8e30-f4efec8113fc, docs/project/stub-manifest.md#DEF-005, docs/project/implementation-slice-checklists.md (Slice 4)
+- **First seen:** 2026-08-04
+- **Last seen:** 2026-10-19
+
+### Description
+
+Modifying a ZIP archive (adding, removing or replacing entries and committing) had three known gaps recorded as deferral DEF-005: no test at the 4 GiB ZIP64 boundary, no re-encryption of encrypted archives, and no crash-recovery journal. The owner ruled on all three on 2026-09-03 and the stub manifest now shows DEF-005 struck and closed, but the ticket still sits blocked on the original 'needs decision' question and the implementation checklist still shows the item as an open partial box. Separately, the ticket's first acceptance criterion, a list of what a ZIP rewrite preserves checked against the code, is not met: several documents still say directory metadata is reset to defaults, which the code no longer does.
+
+### Background
+
+DEF-005 is a row in `docs/project/stub-manifest.md`, the register of features the project shipped partially or deferred on purpose (each row is a DEF-nnn id with an exit criterion). It covers `commit_changes` for ZIP, the copy-on-write rewrite behind `Archive::modify`: on 2026-04-18 (Workstream D) the archive comment and per-entry compression method began to round-trip, leaving three caveats with the exit criterion "All remaining caveats closed or formally accepted". Ticket 7318f6ca was filed for it on 2026-08-12 and blocked with the question whether the residual is acceptable as shipped or a gap to close before DEF-005 can be struck. The owner answered on 2026-09-03 (ruling 11 in commit 5246582): encrypted-ZIP re-encryption stays rejected, `Archive::modify` refusing encrypted archives up front; journaling is settled by the design, a temporary file plus atomic rename with no journal; and ZIP64 behaviour above 4 GiB is an accepted permanent caveat because multi-GiB fixtures are slow, awkward to keep in a suite and too large to commit. `Limitations.md` section 2 states all three to callers, and the stub manifest marks DEF-005 "~~DEFERRED~~ **Accepted 2026-09-03**" and closed. The ZIP writer does opt into ZIP64 (`needs_zip64` in `src/ffi/zip_writer.rs` returns true for an unknown size or one at the threshold), so the accepted caveat is untested boundary behaviour, not a missing code path. AD-0071 (architecture decision record 0071, which keeps libarchive as the reader for ZIP modification) confirms in its 2026-09-05 amendment that the three caveats are backend-independent, so the separate question in ticket fdd5f381 about which library reads ZIP for modification does not reopen them. Two trackers were never updated after the ruling: the ticket is still blocked with only its 2026-08-12 comment, and the Slice 4 (Modification) section of `docs/project/implementation-slice-checklists.md` still carries an unticked "**Partial:** residual ZIP-modify caveats (DEF-005)" box and the status line "DEF-005 caveats tracked". The ticket's first acceptance criterion also asks for an enumerated preservation list checked against the code, and the existing lists disagree with it: since commit 47b9acf (review finding R0002-0028) a rewrite with `preserve_metadata` keeps directory mtime and mode, yet `README.md`, `docs/API_REFERENCE.md`, `docs/USER_MANUAL.md`, `docs/project/design-baseline.md` and the `preserve_metadata` rustdoc in `src/modification.rs` still say directory metadata uses backend defaults. Encrypted-archive re-encryption is also linked to OI-0081-006 (the open-issues entry for opt-in encrypted archive creation); if that lands, modification of encrypted archives becomes a fresh question rather than part of this one. It stays type 2 only in the narrow sense that someone must say whether the ruling alone closes the ticket or the preservation-list criterion must be met first; done means the ticket closed, the Slice 4 box resolved, and every published preservation list matching the code.
+
+### Options
+
+- **Close on the ruling as it stands** (proposed by reopen). Close ticket 7318f6ca citing the 2026-09-03 ruling and the stub-manifest row; tick the Slice 4 box and restate its status line. Documents only, minutes of effort, no record needed (the ruling is already in the stub manifest and `Limitations.md`). Leaves the ticket's first criterion, and the directory-metadata wording that contradicts the code, unaddressed.
+- **Check the preservation list against the code, then close** (source: ticket 7318f6ca acceptance criteria). Walk `src/modification.rs`'s replay and write `Limitations.md` section 2's "Current behavior" / "Current caveats" from it; correct the directory-metadata sentence in README.md, docs/API_REFERENCE.md, docs/USER_MANUAL.md, docs/project/design-baseline.md and the `preserve_metadata` rustdoc; then close the ticket and resolve the Slice 4 box. Small-to-moderate documentation effort across five files plus one doc comment; no record needed; fully reversible.
+- **Cover the ZIP64 boundary instead of accepting it** (source: ticket 7318f6ca, "Each item either fixed or recorded as an accepted caveat"). Add an opt-in test that streams a multi-GiB entry through a modify commit and re-reads it, run only when an environment variable is set, as the SC-010 bench does for its 1 GiB lanes. Moderate effort and needs several GiB of scratch space per run; it reverses the 2026-09-03 owner ruling, so it needs the owner's agreement and a stub-manifest note.
+
+Open question for the owner: does the 2026-09-03 ruling close ticket 7318f6ca as it stands, or must the preservation list be checked against the code (or the ZIP64 boundary covered) first?
+
+**Reassessment 2026-10-19 — promoted to Type 1.** The existing 2026-09-03 owner ruling answers the original block. The selected route is the code-checked preservation inventory followed by closure, which meets all acceptance criteria without reopening accepted caveats. Immediate closure would omit criterion 1; new multi-GiB boundary tests would reverse the accepted scope. The earlier decision question above is discharged by this selection.
+
+### Evidence
+
+- docs/project/stub-manifest.md, DEF-005: "~~DEFERRED~~ **Accepted 2026-09-03**" and "**Closed (2026-09-03, owner ruling)** — the three remaining caveats are now *decided* rather than pending"
+- commit 5246582 (2026-09-03): "RULING 11 — DEF-005 is struck."; diff touches Limitations.md and docs/project/stub-manifest.md
+- Limitations.md section 2: "ZIP64 boundary cases are not covered by dedicated large-fixture tests. **This is an accepted permanent caveat as of 2026-09-03 (owner ruling), not a gap awaiting work.**" and "there is no crash-recovery journal; the operation is temporary-file + atomic-rename based"
+- docs/project/implementation-slice-checklists.md, Slice 4: "- [ ] **Partial:** residual ZIP-modify caveats (DEF-005) — ... the open remainder is exactly DEF-005's three caveats" and "**Status:** Shipped for the ZIP/7z scope; DEF-005 caveats tracked"
+- ticket 7318f6ca (blocked), only comment 2026-08-12: "Needs decision: Is the residual acceptable as shipped, or a gap to close before the DEF-005 marker can be struck through"
+- docs/records/AD-0071-libarchive-owns-zip-modification.md, 2026-09-05 amendment: "DEF-005's three caveats are backend-independent"
+- src/ffi/zip_writer.rs: `fn needs_zip64(known_size: Option<u64>) -> bool`, test "unknown size must opt into ZIP64"
+- src/modification.rs replay: "// R0002-0028: a retained directory carries mtime and mode like a retained file does" then `add_directory_entry_with_metadata(&entry.path, entry.modified, entry.permissions)` when `preserve`
+- src/modification.rs `preserve_metadata` rustdoc: "Retained directory entries are re-emitted with backend-default permissions ... regardless of this flag (R0071-0021)"
+- README.md: "directory metadata still uses backend defaults"; same wording in docs/API_REFERENCE.md, docs/USER_MANUAL.md, docs/project/design-baseline.md
