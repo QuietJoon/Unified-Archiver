@@ -54,6 +54,7 @@ with no v2 counterpart: `open_sfx_with_limits`, `open_at_offset_with_limits`,
 - [ArchiveWarning](#archivewarning)
 - [StreamingExtractor](#streamingextractor)
 - [Typed Handle API (`v2-api`, on by default)](#typed-handle-api-v2-api-on-by-default)
+  - [Member fingerprints](#member-fingerprints)
 - [Type Aliases](#type-aliases)
 - [Re-exports](#re-exports)
 - [Feature Flags](#feature-flags)
@@ -241,12 +242,12 @@ Validate archive integrity. For formats that provide CRC32 checksums, verificati
 ```rust
 let report = archive.validate_integrity()?;
 println!("Validated {}/{} files",
-    report.validated,
-    report.total_files
+    report.validated(),
+    report.total_files()
 );
 
-if !report.failed.is_empty() {
-    println!("Failed: {:?}", report.failed);
+if !report.is_clean() {
+    println!("Failed: {:?}", report.failed());
 }
 ```
 
@@ -292,24 +293,13 @@ Calculate a content-identity digest from per-entry CRC32 values. Unlike `calcula
 **Algorithm:**
 1. For each file entry (directories excluded), resolve a CRC32:
    - If the listing exposes `entry.crc32()` (ZIP, 7z, RAR5): use it directly.
-   - Otherwise: stream the entry's bytes through a CRC32 hasher. Two
-     populations reach this branch, not one. The libarchive-backed
-     formats (TAR family, ISO, raw compressed streams) carry no
-     per-entry CRC32 metadata at all. **AE-2 AES ZIP entries also land
-     here:** AE-2 stores `0` in the central-directory CRC32 field by
-     specification, so the ZIP backend lists those entries as `None`
-     rather than surfacing a placeholder. The gate is
-     `crc32_check_exempt` in `src/ffi/zip_wrapper.rs`, and it is a
-     **three-way** conjunction: `encrypted() && crc32() == 0 &&
-     aes_vendor_version(zip_file) == Some(AE2)`, where the vendor version
-     is read out of the entry's `0x9901` WinZip-AES extra field. The
-     third conjunct is load-bearing rather than decorative — without it
-     the gate is a *superset* of AE-2 and also sweeps in an encrypted
-     entry whose payload is genuinely **empty** (a ZipCrypto empty file,
-     or an AE-1 empty file), whose stored `CRC32(b"") == 0` is a real
-     checksum and not a placeholder. Those keep `Some(0)` per AD 0012, as
-     does any plaintext empty file. ZIP therefore does **not** always take
-     the metadata branch, but only genuine AE-2 entries leave it.
+   - Otherwise: stream the entry's bytes through a CRC32 hasher. This
+     includes libarchive-backed formats (TAR family, ISO, raw streams),
+     7z entries without an optional CRC, hashless/BLAKE2-only RAR entries,
+     and AE-2 AES ZIP entries. AE-2 stores a placeholder zero: the ZIP
+     backend returns `None` only when the entry is encrypted, its stored
+     CRC32 is zero, and its AES vendor version is AE-2. Empty plaintext,
+     ZipCrypto and AE-1 files keep their real `Some(0)` checksum.
 2. Convert each CRC32 to 8-char hex
 3. Sort all identity strings lexicographically
 4. Join with `,`
@@ -340,36 +330,19 @@ EOF. The digest **value** for a healthy archive is unchanged. The same
 behaviour applies to `calculate_content_multiset_digest_and_size` and
 `calculate_manifest_summary`.
 
-**Precondition on AE-2 AES ZIP archives:** because step 1 has to stream
-those entries, it has to **decrypt** them, so the digest requires a
-usable password. Listing an encrypted ZIP does not — only reading entry
-data does — so a digest call on a password-protected ZIP opened through
-plain `Archive::open()` returns an error where it previously returned a
-digest computed over the placeholder `0`. Open with
-`Archive::open_encrypted()` instead. The refusal currently surfaces as
-`ArchiveError::Format` carrying `"… Password required to decrypt file"`
-rather than as `ArchiveError::Password`; that mis-classification predates
-this behaviour and is tracked separately (ti-9bdf2c), so treat the
-variant as unsettled. The upside of the same change is that the digest
-is now genuinely content-sensitive on AE-2 archives: two of them with
-identical paths and sizes but different contents no longer collide.
+**Precondition on AE-2 AES ZIP archives:** reading these payloads requires
+a usable password even though listing them does not. A digest call on
+an AE-2 encrypted ZIP opened without its password returns
+`ArchiveError::Password`. Open with `Archive::open_encrypted()` (or
+`ReadArchive::open_encrypted()`) before computing the digest.
 
-**Performance:** On every format that reaches step 1's streaming branch —
-the libarchive-backed formats listed above **and** AE-2 AES ZIP entries —
-each file entry is decompressed (and, for AE-2, decrypted) to compute
-CRC32. Since OI-0001-009 (ticgit `82bf8fd4`) the libarchive backend
-resolves **all** of its CRC-less entries in a single traversal
-(`visit_payloads_by_listing_id`) rather than re-opening the archive once
-per entry, so a compressed TAR is decompressed **once**, not once per
-member, and the cost is linear in the archive's bytes rather than
-quadratic in its entry count. Still prefer `calculate_archive_crc` when a
-cheaper summary suffices — this call reads every payload either way, and
-reports no progress. AE-2 AES ZIP entries are the one case where a
-CRC-carrying format pays payload cost; they are resolved by random-access
-seek into the central directory, not by a sequential walk. A ZIP with no
-AE-2 entries keeps the cheap metadata-only path.
-
-Used by AdvancedDeduplicator for content-identity matching.
+**Performance:** entries with stored CRC32 use metadata; entries without
+one require payload decoding. Libarchive resolves its CRC-less entries
+in one traversal, so a compressed TAR is decompressed once. AE-2 ZIP
+entries are read through the central-directory index. This digest method
+does not report progress. For bounded, cancellable resolution of
+individual members across backends, use
+[`ReadArchive::resolve_member_fingerprints`](#member-fingerprints).
 
 ---
 
@@ -442,7 +415,7 @@ let options = ExtractionOptions::new("./output")
 // extract_all returns ResultWithWarnings<()>. A successful return still
 // carries warnings — e.g., SkippedSymlink / SkippedHardLink entries.
 let result = archive.extract_all(options)?;
-for warning in &result.warnings {
+for warning in result.warnings() {
     eprintln!("warning: {warning}");
 }
 ```
@@ -741,8 +714,9 @@ guaranteed to reject. The only setters are `level` and `progress`.
 
 #### `Archive::create_libarchive(path: impl AsRef<Path>, opts: LibarchiveCompressionOptions) -> Result<Archive>`
 
-Typed entrypoint for libarchive-backed creation (TAR / TAR.GZ /
-TAR.BZ2 / TAR.XZ today). ZIP is rejected explicitly — use
+Typed entrypoint for libarchive-backed creation: 7z, TAR, TAR.GZ,
+TAR.BZ2, TAR.XZ, TAR.ZST, TAR.LZ4 and TAR.LZMA. Filter availability
+depends on the linked libarchive build. ZIP is rejected explicitly — use
 `create_zip` or `Archive::create`. ISO is not accepted — note that the
 reason is **not recorded anywhere**: the linked libarchive does export an
 ISO writer (`archive_write_set_format_iso9660`), so this is not an upstream
@@ -941,15 +915,16 @@ Apply all tracked modifications (additions, removals, replacements). Creates a n
 
 #### `ModificationOptions`
 
-```rust
-#[non_exhaustive]
-pub struct ModificationOptions {
-    pub preserve_metadata: bool,
-    pub create_backup: bool,
-    pub backup_suffix: String,
-    pub compression: Option<CompressionOptions>,
-}
-```
+The four fields are private. Configure through `new()`, `with_backup()`,
+`without_metadata_preservation()` and `with_compression()`. Read the
+settings through these accessors:
+
+| Method | Returns |
+|---|---|
+| `preserve_metadata()` | `bool` |
+| `create_backup()` | `bool` |
+| `backup_suffix()` | `&str` |
+| `compression_ref()` | `Option<&CompressionOptions>` |
 
 #### `ModificationOptions::new() -> Self`
 
@@ -975,9 +950,9 @@ the recreation settings for retained ZIP compression methods. See
 [the preservation inventory](../Limitations.md#2-modification-is-rewrite-based-and-limited-to-zip--7z)
 for ZIP timestamp and platform limits.
 
-#### `compression: Option<CompressionOptions>`
+#### `ModificationOptions::with_compression(self, compression: Option<CompressionOptions>) -> Self`
 
-Override compression settings for the recreated archive. When `None` (default), uses format defaults (`CompressionLevel::Normal`, no password). Use this to control the rewritten archive's compression settings; password-based creation is still rejected by the current main facade.
+Override compression settings for the recreated archive. Passing `None` clears the override and uses format defaults (`CompressionLevel::Normal`, no password). Inspect it with `compression_ref() -> Option<&CompressionOptions>`. Password-based creation is still rejected by the current main facade.
 
 ---
 
@@ -1078,64 +1053,32 @@ pub enum StubType {
 
 Metadata for a single file or directory within an archive.
 
-### Fields
+### Accessors
 
-```rust
-#[non_exhaustive]
-pub struct ArchiveEntry {
-    /// Full path within archive (UTF-8, forward slashes)
-    pub path: String,
+All fifteen fields are private. Listing returns entries; callers constructing
+metadata use the typed builders below.
 
-    /// File size in bytes (uncompressed), None for directories
-    pub size: Option<u64>,
+| Method | Returns |
+|---|---|
+| `path()` | `&str` — displayed archive-internal path |
+| `id()` | `usize` — stable ID within this listing |
+| `size()` | `Option<u64>` — declared uncompressed bytes |
+| `compressed_size()` | `Option<u64>` — member size when attributable |
+| `modified()`, `created()`, `accessed()` | `Option<SystemTime>` |
+| `crc32()` | `Option<u32>` — stored checksum when available |
+| `entry_type()` | `EntryType` |
+| `permissions()` | `Option<u32>` — Unix permission bits |
+| `is_encrypted()` | `bool` |
+| `comment()` | `Option<&str>` |
+| `attributes()` | `Option<&FileAttributes>` |
+| `raw_path()` | `Option<&[u8]>` — original non-UTF-8 name bytes when exposed |
+| `link_target()` | `Option<&str>` |
 
-    /// Compressed size in bytes, None if unavailable
-    pub compressed_size: Option<u64>,
-
-    /// Last modification time (UTC)
-    pub modified: Option<SystemTime>,
-
-    /// CRC32 checksum, None if not available
-    pub crc32: Option<u32>,
-
-    /// Entry type (File, Directory, Symlink, HardLink, Other)
-    pub entry_type: EntryType,
-
-    /// Unix permissions (e.g., 0o755)
-    pub permissions: Option<u32>,
-
-    /// Creation time (UTC)
-    pub created: Option<SystemTime>,
-
-    /// Last access time (UTC)
-    pub accessed: Option<SystemTime>,
-
-    // NOTE: compression_ratio is a computed method, not a stored field.
-    // See ArchiveEntry::compression_ratio() below.
-
-    /// Whether entry is encrypted/password-protected
-    pub is_encrypted: bool,
-
-    /// Entry comment (if format supports)
-    pub comment: Option<String>,
-
-    /// Platform-specific file attributes
-    pub attributes: Option<FileAttributes>,
-
-    /// Raw archive-internal path bytes when the source name was not
-    /// valid UTF-8 (AD 0064). When `None`, `path` is the authoritative
-    /// representation; when `Some`, the displayed `path` may have lost
-    /// fidelity to U+FFFD substitutions and matching/extracting through
-    /// `raw_path` is the safe option.
-    pub raw_path: Option<Vec<u8>>,
-
-    /// Symlink/hardlink target text, when the entry is a link
-    pub link_target: Option<String>,
-
-    /// Sequential entry ID (0-based, assigned during listing)
-    pub id: usize,
-}
-```
+A displayed path may contain replacement characters. Inspect `raw_path()`
+when byte identity matters, then select the entry by `id()`; there is no
+public extraction-by-raw-bytes method. `raw_path() == None` can also mean
+the backend does not expose the original bytes. `compression_ratio()` is
+computed, not a stored field.
 
 ### Methods
 
@@ -1144,21 +1087,20 @@ pub struct ArchiveEntry {
 Create a new `ArchiveEntry` with the given path and sequential ID. All
 optional fields default to `None`/`false`.
 
-> `ArchiveEntry` is `#[non_exhaustive]`: crates outside `unified-archive` cannot build one with a
-> struct literal, and `..Default::default()` is **not** an escape hatch — both are `E0639`. The
-> fields stay `pub`, so reads and field assignment on an owned value still work.
+> `ArchiveEntry` has private fields: external callers cannot construct it
+> with a struct literal or assign its fields. Read metadata through the
+> accessors above.
 >
-> **`ArchiveEntry::new` is `#[deprecated]` since 0.5.0 and slated for removal in 0.6.0** — use
-> `ArchiveEntry::file(path, id).build()`. `ArchiveEntry::directory` and `ArchiveEntry::symlink`
-> carry the same deprecation (use `dir_at` / `symlink_at`). The typed entry-points pre-set
-> `entry_type` and route through the builder so permission/path invariants (R0075-0078,
-> R0075-0079) cannot be violated by hand-rolled struct literals.
+> **`ArchiveEntry::new` is deprecated since 0.5.0 and slated for removal
+> in 0.6.0** — use `ArchiveEntry::file(path, id).build()?`.
+> `ArchiveEntry::directory` and `ArchiveEntry::symlink` carry the same
+> deprecation; use `dir_at` / `symlink_at` and the fallible builder.
 
 #### `ArchiveEntry::file(path: impl Into<String>, id: usize) -> ArchiveEntryBuilder`
 
 Begin building a file-typed entry. Returns the builder so the caller
 can chain `.size(n)`, `.modified(t)`, `.permissions(p)`, etc. before
-calling `.build()`.
+calling `.build()?` to validate and produce the entry.
 
 #### `ArchiveEntry::try_file(path: impl Into<String>, id: usize) -> Result<ArchiveEntryBuilder>`
 
@@ -1175,7 +1117,10 @@ Begin building a directory-typed entry. Directories report
 Fluent builder. Setters: `size`, `compressed_size`, `modified`,
 `created`, `accessed`, `crc32`, `permissions` (Unix bits are masked
 to `0o7777`), `raw_path`, `link_target`, `comment`, `encrypted`,
-`attributes`. Call `.build()` to finalise.
+`attributes`. `build(self) -> Result<ArchiveEntry>` returns
+`ArchiveError::InvalidPath` for an empty path or contradictory metadata:
+a directory carrying size, compressed size, CRC32 or a link target; a
+symlink/hardlink without a target; or a file with a target.
 
 ```rust
 use unified_archive::ArchiveEntry;
@@ -1184,7 +1129,7 @@ let entry = ArchiveEntry::file("docs/README.md", 0)
     .size(1234)
     .modified(std::time::SystemTime::now())
     .permissions(0o644)
-    .build();
+    .build()?;
 ```
 
 #### `ArchiveEntry::is_directory(&self) -> bool`
@@ -1243,19 +1188,14 @@ added without a breaking change.
 
 ## FileAttributes
 
-```rust
-#[non_exhaustive]
-pub struct FileAttributes {
-    pub windows: Option<u32>,
-    pub unix_xattr: Option<Vec<(String, Vec<u8>)>>,
-    pub archive_specific: Option<String>,
-}
-```
+The fields are private. Construct from `FileAttributes::default()`, then
+chain the setters below. Per-backend attribute coverage is in the rustdoc.
 
-`#[non_exhaustive]`: construct only via `FileAttributes::default()`
-followed by field updates so a future field addition does not become
-a breaking change. Per-backend coverage of each field is documented
-in the rustdoc.
+| Setter (consumes `self`, returns `Self`) | Accessor |
+|---|---|
+| `with_windows(u32)` | `windows() -> Option<u32>` |
+| `with_unix_xattr(Vec<(String, Vec<u8>)>)` | `unix_xattr() -> Option<&[(String, Vec<u8>)]>` |
+| `with_archive_specific(impl Into<String>)` | `archive_specific() -> Option<&str>` |
 
 ---
 
@@ -1306,7 +1246,10 @@ flag and lose information for read-only compressed streams.
 
 #### `ArchiveFormat::supports_compression(&self) -> bool`
 
-Whether this format supports configurable compression levels.
+Whether either the read or write side supports compression. This is
+true for read-only formats such as RAR and standalone GZIP; it does not
+imply configurable creation levels. Check `can_create()` and
+`supports_compression_write()` when offering creation settings.
 
 For new code prefer `supports_compression_read()` or
 `supports_compression_write()` so read-only compressed streams are not
@@ -1399,58 +1342,33 @@ pub struct FormatCapabilities {
 ```
 
 Per-operation capability matrix returned by `ArchiveFormat::capabilities()`.
-Read/write are split so read-only compressed streams are not confused with
-creatable compressed archives. `#[non_exhaustive]` — take a
-`FormatCapabilities::default()` and assign the fields you need; the
-`..Default::default()` struct-update form does **not** escape the attribute
-and is refused outside this crate. See rustdoc on
-`FormatCapabilities::compression()` for the worst-of helper.
+The fields above are public, but the non-exhaustive type has no `Default`
+implementation or public constructor. Obtain a value from a format.
+
+`compression(self) -> Support` combines the read and write sides:
+`Full` if either is `Full`, otherwise `Partial` if either is `Partial`,
+otherwise `None`. Use the individual fields when a direction matters;
+a read-only format can have combined support `Full`.
 
 ---
 
 ## ExtractionOptions
 
-Configuration for extraction operations.
+Configuration for extraction operations. All nine fields are private.
+Use the consuming setters below and read the configuration through:
 
-```rust
-#[non_exhaustive]
-pub struct ExtractionOptions {
-    /// Destination directory for extracted files
-    pub destination: PathBuf,
-
-    /// Password for encrypted archives (`Password` wraps a zeroing `secstr::SecStr`)
-    pub password: Option<Password>,
-
-    /// Overwrite existing files (default: false, fails with error if files exist)
-    pub overwrite: bool,
-
-    /// Preserve file permissions (Unix mode bits) — see Field Details for the per-backend matrix
-    pub preserve_permissions: bool,
-
-    /// Preserve modification times — see Field Details for the per-backend matrix
-    pub preserve_times: bool,
-
-    /// Verify CRC32 during extraction — supported by backends that expose per-entry CRC32
-    pub verify_crc32: bool,
-
-    /// Resource limits for extraction (zip bomb protection)
-    pub limits: ExtractionLimits,
-
-    /// Filter: only extract matching paths
-    pub filter: Option<EntryFilter>,
-
-    /// Progress callback for monitoring extraction
-    pub progress: Option<Box<dyn ProgressCallback>>,
-}
-```
+| Method | Returns |
+|---|---|
+| `destination_ref()` | `&Path` |
+| `password_ref()` | `Option<&Password>` |
+| `overwrite()`, `preserve_permissions()`, `preserve_times()`, `verify_crc32()` | `bool` |
+| `limits_ref()` | `&ExtractionLimits` |
+| `has_filter()`, `has_progress()` | `bool` |
 
 ### Construction
 
-The struct is `#[non_exhaustive]`, so crates outside `unified-archive`
-cannot build one with a struct literal. The `..Default::default()`
-functional-update form is **not** an escape hatch — the attribute refuses
-it with the same `E0639` as the spelled-out literal. `ExtractionOptions::new`
-is the entry point, and every field has a consuming setter to chain off it:
+Construct with `ExtractionOptions::new(destination)` and chain consuming
+setters. Direct field assignment and external struct literals are unavailable.
 
 ```rust
 let options = ExtractionOptions::new("./output")   // destination, plus the defaults below
@@ -1464,15 +1382,14 @@ let options = ExtractionOptions::new("./output")   // destination, plus the defa
     .with_progress(|_done: u64, _total: Option<u64>| ControlFlow::Continue(()));
 ```
 
-`.filter` and `.progress` box their argument, so the call site writes
-neither `Some` nor `Box::new`. Two cases stay field assignment: installing
-an already-boxed `Box<dyn ProgressCallback>` (`opts.progress = Some(b)`),
-and clearing one back to `None` (`opts.filter = None`). The fields remain
-`pub`, so reads and assignments both still compile.
+`with_filter` and `with_progress` box their arguments. To move an
+existing box or clear a callback, use
+`with_boxed_filter(Option<EntryFilter>)` or
+`with_boxed_progress(Option<Box<dyn ProgressCallback>>)`; passing `None`
+clears the corresponding callback.
 
-`ExtractionOptions::default()` also still compiles outside the crate; its
-`destination` is the process working directory, which is why `new` is
-preferred.
+`ExtractionOptions::default()` uses `PathBuf::from(".")` as its
+destination. Prefer `new` to choose the destination explicitly.
 
 ### Default Values
 
@@ -1627,29 +1544,20 @@ impl ProgressCallback for MyProgress {
 
 ## ValidationReport
 
-Results of archive integrity validation.
+Results of archive integrity validation. Fields are private.
 
-```rust
-#[non_exhaustive]
-pub struct ValidationReport {
-    /// Total number of entries checked
-    pub total_entries: usize,
+| Accessor | Meaning |
+|---|---|
+| `total_entries() -> usize` | All entries, including directories and skipped kinds |
+| `total_files() -> usize` | Regular files considered for validation |
+| `validated() -> usize` | Regular files whose checks passed |
+| `failed() -> &[String]` | Paths of regular files whose checks failed |
+| `is_clean() -> bool` | Whether `failed()` is empty |
 
-    /// Number of regular file entries considered for validation
-    /// (directories, symlinks, hardlinks excluded). Invariant:
-    /// `validated + failed.len() == total_files`.
-    pub total_files: usize,
-
-    /// Number of regular file entries that passed validation
-    /// (directories, symlinks, hardlinks excluded). This is the count
-    /// of regular file entries whose integrity check succeeded
-    /// (CRC32 match or error-free read).
-    pub validated: usize,
-
-    /// Paths of entries that failed validation
-    pub failed: Vec<String>,
-}
-```
+A completed report satisfies
+`validated() + failed().len() == total_files()`.
+An interrupted integrity walk may return an error instead of a report;
+see `IntegrityScanAborted` below.
 
 ---
 
@@ -1658,6 +1566,7 @@ pub struct ValidationReport {
 Error types for archive operations.
 
 ```rust
+#[non_exhaustive]
 pub enum ArchiveError {
     /// I/O error during file operations
     Io { operation: String, path: PathBuf, source: std::io::Error },
@@ -1671,6 +1580,14 @@ pub enum ArchiveError {
     /// inconsistencies). `Display` stays neutral about which of the two it is
     /// (R0001-0069).
     Corruption { path: String, details: String },
+
+    /// Integrity walk stopped before all verdicts were available
+    IntegrityScanAborted {
+        path: String,
+        entry: String,
+        reason: String,
+        failed_before_abort: Vec<String>,
+    },
 
     /// Password authentication error
     Password { message: String },
@@ -1742,6 +1659,19 @@ Create an `Io` error with structured context.
 
 Create a `Corruption` error.
 
+#### `ArchiveError::declared_length_mismatch(path: impl Into<String>, declared: u64, actual: u64) -> Self`
+
+Create a `Corruption` error with the declared and observed payload lengths.
+For over-production, the observed value can be a lower bound from the
+first excess byte.
+
+#### `ArchiveError::integrity_scan_aborted(path: impl Into<String>, entry: impl Into<String>, reason: impl Into<String>, failed_before_abort: Vec<String>) -> Self`
+
+Create an `IntegrityScanAborted` error. Its partial failure list contains
+verdicts reached before the scan stopped; it is not a complete integrity
+report. The 7z integrity walk can return this when a decode failure prevents
+later verdicts.
+
 #### `ArchiveError::password(message: impl Into<String>) -> Self`
 
 Create a `Password` error.
@@ -1775,17 +1705,16 @@ when each backend raises it and when `volume` is `None`.
 
 ## ResultWithWarnings\<T\>
 
-Result type that carries both a value and non-fatal warnings emitted during an operation.
+Result type that carries both a value and non-fatal warnings. Its two
+fields are private.
 
-```rust
-#[non_exhaustive]
-pub struct ResultWithWarnings<T> {
-    /// Operation result
-    pub value: T,
-    /// Warnings emitted during operation
-    pub warnings: Vec<ArchiveWarning>,
-}
-```
+| Accessor | Returns |
+|---|---|
+| `value()` | `&T` |
+| `warnings()` | `&[ArchiveWarning]` |
+| `has_warnings()` | `bool` |
+| `into_value(self)` | `T`, discarding warnings |
+| `into_parts(self)` | `(T, Vec<ArchiveWarning>)` |
 
 ### Methods
 
@@ -1814,6 +1743,20 @@ pub enum ArchiveWarning {
     SkippedSymlink { path: String, target: Option<String> },
     /// Hard link skipped during operation
     SkippedHardLink { path: String },
+    /// Distinct output paths collide under case folding
+    OutputPathCaseCollision { first: String, second: String },
+    /// Unsupported kind skipped on extract or dropped on rewrite
+    SkippedUnsupportedEntry {
+        path: String,
+        kind: UnsupportedEntryKind,
+        reason: EntrySkipReason,
+    },
+    /// Recoverable backend condition
+    BackendAdvisory {
+        backend: &'static str,
+        operation: String,
+        message: String,
+    },
 }
 ```
 
@@ -1821,7 +1764,21 @@ pub enum ArchiveWarning {
 downstream `match` arms over `ArchiveWarning` must include a wildcard
 arm so future warning categories can land without a breaking change.
 
-Returned by `Archive::check_symlinks()` for pre-extraction security auditing.
+Link warnings are returned by `Archive::check_symlinks()` for
+pre-extraction auditing. Extraction returns warnings in
+`ResultWithWarnings`; modify-rewrite warnings require the legacy
+`Archive::commit_changes_with_warnings()` method.
+
+`unified_archive::error::UnsupportedEntryKind` has variants `Symlink`,
+`HardLink`, `Fifo`, `Socket`, `CharacterDevice`, `BlockDevice` and
+`Other`. `unified_archive::error::EntrySkipReason` distinguishes
+`UnsupportedKindOnExtract` from `DroppedDuringModify`. Both enums are
+non-exhaustive.
+
+`ArchiveWarning::skipped_unsupported_entry(path: impl Into<String>, kind:
+UnsupportedEntryKind)` and `dropped_unsupported_entry(path: impl
+Into<String>, kind: UnsupportedEntryKind)` return `Self` with the
+corresponding reason.
 
 ---
 
@@ -1889,14 +1846,33 @@ loop {
 
 ## Security Helpers
 
-The raw path-sanitization, CRC, and extraction-limit helper functions
-(`check_extraction_safe`, `sanitize_entry_path`,
-`sanitize_entry_path_with_base`, `validate_archive_internal_path`,
-`verify_crc32`) are crate-internal policy plumbing
-and are not part of the public API. Public callers configure extraction
-through [`ExtractionOptions`](#extractionoptions) and
-[`ExtractionLimits`](#extractionlimits); the gate runs automatically
-inside `Archive::extract_*`.
+`unified_archive::security` is public. The crate root re-exports `Cap`,
+`CompressionRatio`, `ExtractionLimits` and `ExtractionLimitsBuilder`.
+The security module also exposes write-side naming policy:
+
+| Item | Purpose |
+|---|---|
+| `ArchivePathPolicy::{Portable, Host}` | Portable rules (default) or writing-host rules |
+| `archive_path_policy() -> ArchivePathPolicy` | Effective policy on the calling thread |
+| `set_archive_path_policy(policy) -> ArchivePathPolicy` | Change the process-wide default; return the previous value |
+| `with_archive_path_policy(policy, closure) -> T` | Scope an override to the calling thread and restore it on exit |
+| `validate_archive_internal_path_as(&str, policy) -> Result<()>` | Validate a name under an explicit policy |
+
+The `policy` parameter in these signatures is `ArchivePathPolicy`.
+Prefer a scoped override in library code; it does not propagate to spawned
+threads. These naming controls govern creation and modification, not
+extraction sanitization.
+
+Public constants in the same module are `DEFAULT_MAX_TOTAL_SIZE`,
+`DEFAULT_MAX_FILE_SIZE`, `DEFAULT_MAX_COMPRESSION_RATIO`,
+`DEFAULT_MAX_ENTRY_COUNT`, `DEFAULT_MAX_SFX_PAYLOAD_SIZE` and
+`MAX_COMMENT_SIZE`.
+
+Raw extraction helpers (`check_extraction_safe`, `sanitize_entry_path`,
+`sanitize_entry_path_with_base`, `validate_archive_internal_path` and
+`verify_crc32`) remain crate-internal. Configure extraction through
+[`ExtractionOptions`](#extractionoptions) and
+[`ExtractionLimits`](#extractionlimits); extraction methods run the gates.
 
 ---
 
@@ -1904,19 +1880,16 @@ inside `Archive::extract_*`.
 
 ### `StreamChecksum`
 
-```rust
-#[non_exhaustive]
-pub struct StreamChecksum {
-    /// CRC32 value from the stream (if available)
-    pub crc32: Option<u32>,
-    /// CRC64 value from the stream (if available, XZ only)
-    pub crc64: Option<u64>,
-    /// Uncompressed size from the stream metadata
-    pub uncompressed_size: Option<u64>,
-    /// Type of checksum found
-    pub check_type: CheckType,
-}
-```
+Stream metadata returned by the utilities below. All four fields are private.
+
+| Accessor | Returns |
+|---|---|
+| `crc32_value()` | `Option<u32>`, only when `check_type() == CheckType::Crc32` |
+| `crc64_value()` | `Option<u64>`, only when `check_type() == CheckType::Crc64` |
+| `crc32_raw()` | `Option<u32>`, stored value without the check-type gate |
+| `crc64_raw()` | `Option<u64>`, stored value without the check-type gate |
+| `uncompressed_size()` | `Option<u64>`; GZIP ISIZE is modulo 2³², BZIP2/XZ return `None` |
+| `check_type()` | `CheckType` |
 
 ### `CheckType`
 
@@ -1936,7 +1909,8 @@ Auto-detect format via magic bytes and extract the stream-level checksum. Suppor
 
 ### `extract_gzip_stream_crc(path: impl AsRef<Path>) -> Result<StreamChecksum>`
 
-Extract CRC32 and uncompressed size from a GZIP file's 8-byte trailer (RFC 1952).
+Extract CRC32 and ISIZE (uncompressed size modulo 2³²) from a GZIP file's
+8-byte trailer (RFC 1952).
 
 ### `extract_bzip2_stream_crc(path: impl AsRef<Path>) -> Result<StreamChecksum>`
 
@@ -1980,15 +1954,20 @@ behavioural divergence.
 
 ### Operation parity (OI-0076-004)
 
-The typed handles mirror the **full mode-appropriate surface** of the
-legacy `Archive` facade; adopting them no longer requires dropping back
-to `Archive` for any supported workflow:
+The typed handles expose the following mode-appropriate operations.
+Five public legacy methods still have no typed counterpart (listed below).
 
 | Handle | Exposes |
 |---|---|
-| `ReadArchive` | every constructor that yields a read handle (`open`, `open_encrypted`, `open_at_offset`, `open_sfx`, `open_with_sfx_progress`); the full inspection set (`list_files`, `list_files_for_limits`, `entry_count`, `find_entry`, `find_entries`, `validate_integrity`, `calculate_archive_crc`, `calculate_manifest_digest`, `calculate_content_multiset_digest_and_size`, `calculate_manifest_summary`, `multipart_layout`, `detect_multipart`, `check_symlinks`, `is_solid`, `has_recovery_record`, `recovery_percentage`, `is_encrypted`, `format`, `extension_format`, `path`), plus `consumed_volumes`, which has no `Archive` counterpart (below); the full extraction set (`extract_all`, `extract_file`, `extract_files`, `extract_by_ids`, `extract_some`, `extract_filtered`, `extract_to_memory[_with_options]`, `extract_to_stream[_with_options]` (each taking a `StreamBound`)); and the static SFX helpers `detect_sfx` / `extract_stub`. |
+| `ReadArchive` | read constructors (`open`, `open_encrypted`, `open_at_offset`, `open_sfx`, `open_with_sfx_progress`); the full inspection set (`list_files`, `list_files_for_limits`, `entry_count`, `find_entry`, `find_entries`, `validate_integrity`, `calculate_archive_crc`, `calculate_manifest_digest`, `calculate_content_multiset_digest_and_size`, `calculate_manifest_summary`, `multipart_layout`, `detect_multipart`, `check_symlinks`, `is_solid`, `has_recovery_record`, `recovery_percentage`, `is_encrypted`, `format`, `extension_format`, `path`), plus `consumed_volumes`, `collapsed_names` and `resolve_member_fingerprints`, which have no `Archive` counterparts (below); the full extraction set (`extract_all`, `extract_file`, `extract_files`, `extract_by_ids`, `extract_some`, `extract_filtered`, `extract_to_memory[_with_options]`, `extract_to_stream[_with_options]` (each taking a `StreamBound`)); and the static SFX helpers `detect_sfx` / `extract_stub`. |
 | `WriteArchive` | every constructor (`create`, `create_zip`, `create_seven_zip`, `create_libarchive`); all `add_*` operations including `add_directory_recursive`; the write-progress `entry_count`; and the consuming `finish` / `close`. |
 | `ModifyArchive` | constructors (`open`, `open_with_options`); all queue operations (`add_entry`, `add_entry_from_path`, `add_entry_from_reader`, `add_directory_entry`, `remove_entry`, `remove_entry_by_id`, `replace_entry`, `replace_entry_from_path`, `replace_entry_from_reader`, `clear_operations`); source inspection (`list_files`, `entry_count`, `find_entry`, `find_entries`) so callers can discover the `ArchiveEntry::id`s that `remove_entry_by_id` consumes; and the terminal `try_commit_changes` / `commit_changes`. |
+
+**Legacy-only public methods:** `Archive::open_sfx_with_limits`,
+`open_at_offset_with_limits`, `open_with_sfx_progress_and_limits`,
+`payload_access` and `commit_changes_with_warnings`. The typed SFX
+constructors use their default staging limit; `ModifyArchive` commit
+methods return `Result<()>` and do not return rewrite warnings.
 
 **Intentionally not exposed** (facade-internal, not part of the public
 typed surface): `pub(crate)` helpers (`open_at_offset_with_format_hint*`,
@@ -2003,6 +1982,84 @@ resources are released — notably the libarchive write handle — rather
 than leaked) and emits exactly one warning; the inner `Archive`'s
 legacy `Drop`-finalize is suppressed so finalization happens once. Use
 `finish()` whenever you need to observe a commit failure.
+
+### Member fingerprints
+
+`ReadArchive::resolve_member_fingerprints(&self, options: MemberFingerprintOptions)
+-> Result<MemberFingerprintReport>` decodes selected regular files in one
+payload traversal and returns their CRC32 and measured byte count by listing
+ID. It creates no temporary files and does not materialize entire payloads.
+Decoder dictionaries and backend metadata still consume memory. Solid archives
+may decode unselected members preceding the selection.
+
+Start with `MemberFingerprintOptions::default()` to select every regular file
+whose listing has no CRC32. Its consuming setters are:
+
+| Setter | Behavior |
+|---|---|
+| `entry_ids(impl IntoIterator<Item = usize>)` | Select explicit listing IDs, including files with stored CRC32. Repeated IDs are coalesced; an empty selection reads no payloads. |
+| `limits(ExtractionLimits)` | Apply entry-count, selected payload-size, ratio and path policies. Defaults to `ExtractionLimits::default()`. |
+| `progress(Box<dyn ProgressCallback>)` | Report cumulative selected payload bytes; returning `ControlFlow::Break(())` cancels. |
+
+Preflight failures return `Err`: invalid IDs, non-files, listing failures,
+metadata limits, or cancellation from the initial callback. Default and nonempty
+selections refuse ZIP listings with collapsed records because coverage cannot
+be established. Once payload traversal begins, inspect the returned report:
+
+| Accessor | Returns |
+|---|---|
+| `entries()` | `&BTreeMap<usize, Result<MemberFingerprint>>`: completed members and at most the first failed member |
+| `unvisited_ids()` | `&[usize]`: selected IDs without a result, including a member interrupted by cancellation or a runtime limit |
+| `pass_error()` | `Option<&ArchiveError>`: container traversal, cancellation or runtime policy failure |
+| `is_success()` | `bool`: every selected member completed successfully |
+| `into_parts(self)` | `(BTreeMap<usize, Result<MemberFingerprint>>, Vec<usize>, Option<ArchiveError>)` |
+
+The first failure stops the traversal; earlier results remain available.
+`Ok(report)` alone does not establish success. Each successful fingerprint has
+`crc32() -> u32` and `size() -> u64`; size is measured, including for entries
+whose listing has no size. Known declared sizes must match exactly. A genuine
+empty member returns CRC32 zero and size zero; an unvisited member has no
+fingerprint. Completing a selection does not validate unselected members.
+
+```rust
+use unified_archive::{MemberFingerprintOptions, Result};
+use unified_archive::v2::ReadArchive;
+
+fn inspect(archive: &ReadArchive) -> Result<()> {
+    let report = archive.resolve_member_fingerprints(MemberFingerprintOptions::default())?;
+    for (id, result) in report.entries() {
+        match result {
+            Ok(value) => println!("{id}: {:08x}, {} bytes", value.crc32(), value.size()),
+            Err(error) => eprintln!("member {id}: {error}"),
+        }
+    }
+    if !report.is_success() {
+        eprintln!("incomplete: {:?}; unvisited: {:?}", report.pass_error(), report.unvisited_ids());
+    }
+    Ok(())
+}
+```
+
+The entry-count limit covers the whole listing. Size and ratio limits cover
+selected payloads, checked against both metadata and decoded bytes. Cancellation
+is checked before listing, between members and at decoded chunk boundaries;
+native header/skip calls and decoder setup may not be interruptible.
+`max_sfx_payload_size` governs opening/staging and cannot retroactively bound
+an already-open handle. The typed API currently lacks the legacy constructors
+that accept a custom SFX staging limit.
+
+### `ReadArchive::collapsed_names(&self) -> Result<Vec<String>>`
+
+Return sorted, unique normalized ZIP names whose raw records make listing
+coverage ambiguous. A nonempty result means the listing cannot prove complete
+member coverage. Distinct raw names that merely normalize to the same path
+remain separate entries and are not reported here. Other backends return an
+empty vector.
+
+This reads ZIP directory/local-header metadata, requires no password, and
+reuses the cached directory index. It does not validate payload integrity.
+Metadata errors propagate; omitted records that cannot be attributed to listed
+names produce `OperationBlocked` instead of an incomplete answer.
 
 ### `ReadArchive::consumed_volumes(&self) -> Vec<PathBuf>`
 
@@ -2085,14 +2142,21 @@ pub use crate::error::{ArchiveError, ArchiveWarning, Operation, Result, ResultWi
 // Options and callbacks
 pub use crate::options::{
     CompressionLevel, CompressionOptions, EntryFilter, ExtractionOptions,
-    LibarchiveCompressionOptions, ProgressCallback, SevenZCompressionOptions,
-    SfxStagingProgress, ZipCompressionOptions, entry_filter_from_fn,
+    LibarchiveCompressionOptions, ProgressCallback, RateLimiter, SevenZCompressionOptions,
+    SfxStagingProgress, WritableFormat, ZipCompressionOptions, entry_filter_from_fn,
 };
+#[cfg(feature = "modify")]
 pub use crate::modification::ModificationOptions;
 
-// Security and limits (only ExtractionLimits is public; raw policy
-// helpers are crate-internal — see Security Helpers section).
+// Root-level resource limits. Additional public naming-policy items
+// live in crate::security — see Security Helpers.
 pub use crate::security::{Cap, CompressionRatio, ExtractionLimits, ExtractionLimitsBuilder};
+
+// Member fingerprints (typed read API)
+#[cfg(feature = "v2-api")]
+pub use crate::member_fingerprints::{
+    MemberFingerprint, MemberFingerprintOptions, MemberFingerprintReport,
+};
 
 // Inspection and streaming
 pub use crate::inspection::{MultipartLayout, SizedContentTotal, ValidationReport};
@@ -2100,6 +2164,7 @@ pub use crate::password::Password;
 pub use crate::streaming::{StreamBound, StreamingExtractor};
 
 // SFX detection
+#[cfg(feature = "sfx")]
 pub use crate::sfx::{SfxConfidence, SfxDetectionResult, StubType};
 
 // Stream-level checksum utilities
@@ -2202,7 +2267,7 @@ let options = ExtractionOptions::new("./output").with_progress(
 );
 
 let result = archive.extract_all(options)?;
-for warning in &result.warnings {
+for warning in result.warnings() {
     eprintln!("warning: {warning}");
 }
 ```
