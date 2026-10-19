@@ -171,6 +171,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **RAR extraction restores pre-1970 Unix modification times** (ticgit
+  `b8767f9b`). Disk extraction retains the raw FILETIME privately and corrects
+  the SDK's wrapped timestamp during file or directory finalization. A filesystem
+  that rejects or clamps the historical instant produces an I/O error; a staged
+  file is not installed on that failure. Timestamp opt-out still stamps the current
+  time for files, and public listings retain the established `None` policy.
+
 - **RAR listings preserve absent/pre-1970 modification times as `None`**
   (ticgit `5ac89b21`). The SDK supplies FILETIME fields for every supported RAR
   generation; falling back to its DOS encoding turned missing or pre-epoch

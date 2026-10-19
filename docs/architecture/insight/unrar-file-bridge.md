@@ -363,6 +363,35 @@ the current host rejects x86_64 execution. Ticket `b81fcef0` retains the Intel
 runtime/precision check pending a suitable execution environment. The tests and
 fixture layout are in `tests/rar_timestamp_test.rs`.
 
+#### F5 filesystem repair — 2026-10-19
+
+Ticket `b8767f9b` repairs the separate extraction defect described above.
+The private header reader retains a nonzero pre-1970 FILETIME on Unix. Bulk and
+single-file extraction pass it to staged-file finalization; directories use the
+same checked restoration helper after the bulk walk has installed all children.
+Rust subtracts the FILETIME offset from `UNIX_EPOCH`, sets the mtime through the
+open file handle, and reads it back. A failed conversion, setter, or exact readback
+returns `ArchiveError::Io`. Files fail before the atomic install; directories can
+already exist when metadata restoration fails. Listing timestamps remain `None`.
+
+This uses the existing Rust finalization boundary instead of changing the SDK's
+shared time arithmetic and ignored-syscall policy. It also keeps timestamp opt-out
+outside historical-time validation: an unrepresentable archived time can still be
+extracted with `with_preserve_times(false)`. Vendored source is unchanged. Ordinary
+post-epoch timestamps continue through the native path, so this does not resolve
+the separately blocked Intel precision question.
+
+On arm64 macOS with the Scratch filesystem, the regression first failed with the
+future signed-nanosecond ceiling, then passed for bulk, single-file, and empty
+directory extraction. Both the independent 1969 half-second oracle and the 100 ns
+instant before 1970 were preserved exactly. A direct filesystem probe could not
+round-trip 1601-01-01 plus 100 ns; extraction now returns an I/O error without
+installing the staged file, while timestamp opt-out succeeds with current mtime.
+The populated-directory regression also failed before moving restoration past
+child installation. All seven timestamp tests passed, including unchanged listing
+and post-epoch controls. These observations establish this host/filesystem's behavior; no new
+non-macOS or Intel runtime result is claimed.
+
 ### Windows-specific observations (deferred)
 
 Per the standing owner policy, these are recorded but not pursued: `Archive::ReadSubData` is live on

@@ -24,6 +24,14 @@ use tempfile::NamedTempFile;
 /// Seconds between Windows FILETIME epoch (1601-01-01) and Unix epoch (1970-01-01)
 const FILETIME_UNIX_EPOCH_DIFF_SECS: u64 = 11_644_473_600;
 
+/// Private header metadata needed by disk extraction but omitted from listings.
+struct RarHeaderDetails {
+    entry: ArchiveEntry,
+    flags: c_uint,
+    /// Raw pre-1970 FILETIME on Unix, where the SDK's conversion wraps.
+    historical_filetime: Option<u64>,
+}
+
 /// Convert a Windows FILETIME (high+low 32-bit halves, 100-ns ticks since
 /// 1601-01-01 UTC) into a `SystemTime`, or `None` for pre-1970 timestamps
 /// rather than collapsing them to UNIX_EPOCH (R0069-0030). Returns `None`
@@ -611,6 +619,12 @@ impl UnrarArchive {
     /// they describe the *header's* relationship to its neighbours in the
     /// volume set, not a property of the file the entry names.
     fn read_header_with_flags(&self) -> Result<Option<(ArchiveEntry, c_uint)>> {
+        Ok(self
+            .read_header_details()?
+            .map(|header| (header.entry, header.flags)))
+    }
+
+    fn read_header_details(&self) -> Result<Option<RarHeaderDetails>> {
         unsafe {
             let mut header = RARHeaderDataEx::default();
 
@@ -659,7 +673,16 @@ impl UnrarArchive {
                             ));
                         }
                     };
-                    Ok(Some((parse_header_named(&header, name)?, header.flags)))
+                    let ticks = (u64::from(header.mtime_high) << 32) | u64::from(header.mtime_low);
+                    let historical_filetime = (cfg!(unix)
+                        && ticks != 0
+                        && ticks < FILETIME_UNIX_EPOCH_DIFF_SECS * 10_000_000)
+                        .then_some(ticks);
+                    Ok(Some(RarHeaderDetails {
+                        entry: parse_header_named(&header, name)?,
+                        flags: header.flags,
+                        historical_filetime,
+                    }))
                 }
                 ERAR_END_ARCHIVE => Ok(None),
                 ERAR_BAD_PASSWORD => Err(ArchiveError::password("Wrong password")),
@@ -1125,8 +1148,14 @@ impl UnrarArchive {
             max_total_size,
         );
         let mut entry_idx: usize = 0;
+        let mut historical_directories = Vec::new();
 
-        while let Some((entry, flags)) = fresh.read_header_with_flags()? {
+        while let Some(RarHeaderDetails {
+            entry,
+            flags,
+            historical_filetime,
+        }) = fresh.read_header_details()?
+        {
             // Rate-limited cancellation check before extracting.
             ctx.poll_between_entries()?;
 
@@ -1229,6 +1258,7 @@ impl UnrarArchive {
                     crate::error::ops::EXTRACT_ALL,
                     preserve_permissions,
                     preserve_times,
+                    historical_filetime,
                     Some(&mut ctx),
                     fresh.callback_context_ptr(),
                 )?;
@@ -1249,6 +1279,9 @@ impl UnrarArchive {
                         return Err(self.unrar_error(result));
                     }
                 }
+                if preserve_times && let Some(ticks) = historical_filetime {
+                    historical_directories.push((safe_path, ticks));
+                }
                 ctx.advance_declared(entry.size.unwrap_or(0));
             }
         }
@@ -1261,6 +1294,15 @@ impl UnrarArchive {
         // case is caught eagerly inside the loop.)
         if entry_idx != listing.len() {
             return Err(listing_drift_eof(entry_idx, listing.len()));
+        }
+
+        // Installing a child changes its parent's mtime. Restore directories
+        // after all payloads have been installed, not at their header position.
+        for (path, ticks) in historical_directories.into_iter().rev() {
+            ctx.poll_between_entries()?;
+            let directory = std::fs::File::open(&path)
+                .map_err(|e| ArchiveError::io("open_directory", path.clone(), e))?;
+            restore_historical_mtime(&directory, &path, ticks)?;
         }
 
         // R0070-0038: honor cancellation in the final callback the
@@ -1363,8 +1405,12 @@ impl UnrarArchive {
         // R0076-0059: seek by stable listing position, never by name scan.
         let mut entry_idx: usize = 0;
         loop {
-            match fresh.read_header_with_flags()? {
-                Some((entry, flags)) => {
+            match fresh.read_header_details()? {
+                Some(RarHeaderDetails {
+                    entry,
+                    flags,
+                    historical_filetime,
+                }) => {
                     // 3b4d15: a continuation header is the same file resumed in the
                     // next volume, not another entry. `walk_entries` folds these into
                     // their predecessor, so the cached listing counts one entry where
@@ -1470,6 +1516,7 @@ impl UnrarArchive {
                         op,
                         preserve_permissions,
                         preserve_times,
+                        historical_filetime,
                         ctx,
                         fresh.callback_context_ptr(),
                     )?;
@@ -3148,6 +3195,7 @@ fn finalize_staged_file(
     temp_path: &Path,
     preserve_permissions: bool,
     preserve_times: bool,
+    historical_filetime: Option<u64>,
 ) -> Result<()> {
     // Capture the mode UnRAR applied and force a mode we can definitely
     // reopen read/write. We own this just-created O_EXCL temp, so a
@@ -3184,6 +3232,8 @@ fn finalize_staged_file(
         staged
             .set_modified(SystemTime::now())
             .map_err(|e| ArchiveError::io("set_times", temp_path.to_path_buf(), e))?;
+    } else if let Some(ticks) = historical_filetime {
+        restore_historical_mtime(&staged, temp_path, ticks)?;
     }
 
     #[cfg(unix)]
@@ -3199,6 +3249,52 @@ fn finalize_staged_file(
     staged
         .sync_all()
         .map_err(|e| ArchiveError::io("fsync_staged", temp_path.to_path_buf(), e))?;
+    Ok(())
+}
+
+/// Repair the SDK's unsigned pre-epoch Unix conversion (ticgit b8767f9b).
+/// Check the filesystem's result too: some filesystems silently clamp dates.
+/// A staged file must not be installed with a timestamp we failed to preserve.
+fn restore_historical_mtime(file: &std::fs::File, path: &Path, ticks: u64) -> Result<()> {
+    let epoch = FILETIME_UNIX_EPOCH_DIFF_SECS * 10_000_000;
+    let offset = epoch.checked_sub(ticks).ok_or_else(|| {
+        ArchiveError::io(
+            "set_times",
+            path.to_path_buf(),
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "expected a pre-1970 RAR timestamp",
+            ),
+        )
+    })?;
+    let before_epoch =
+        std::time::Duration::new(offset / 10_000_000, (offset % 10_000_000) as u32 * 100);
+    let expected = UNIX_EPOCH.checked_sub(before_epoch).ok_or_else(|| {
+        ArchiveError::io(
+            "set_times",
+            path.to_path_buf(),
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "RAR timestamp is outside this platform's time range",
+            ),
+        )
+    })?;
+    file.set_modified(expected)
+        .map_err(|e| ArchiveError::io("set_times", path.to_path_buf(), e))?;
+    let actual = file
+        .metadata()
+        .and_then(|m| m.modified())
+        .map_err(|e| ArchiveError::io("verify_times", path.to_path_buf(), e))?;
+    if actual != expected {
+        return Err(ArchiveError::io(
+            "verify_times",
+            path.to_path_buf(),
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "filesystem cannot preserve the historical RAR timestamp exactly",
+            ),
+        ));
+    }
     Ok(())
 }
 
@@ -3303,6 +3399,7 @@ fn unrar_extract_atomic(
     op: &'static str,
     preserve_permissions: bool,
     preserve_times: bool,
+    historical_filetime: Option<u64>,
     ctx: Option<&mut UnrarExtractContext<'_>>,
     handle_context: isize,
 ) -> Result<()> {
@@ -3378,7 +3475,12 @@ fn unrar_extract_atomic(
     // staged payload durably before install. The temp is a just-created
     // O_EXCL sibling (`NamedTempFile`), so reopening it by path cannot follow
     // a symlink an attacker planted — no other name resolves to this inode.
-    finalize_staged_file(&temp_path, preserve_permissions, preserve_times)?;
+    finalize_staged_file(
+        &temp_path,
+        preserve_permissions,
+        preserve_times,
+        historical_filetime,
+    )?;
 
     if overwrite {
         // R0070-0019: route the cross-platform replace through the

@@ -1,7 +1,7 @@
-//! RAR timestamps must not acquire a wrapped DOS fallback (ticgit 5ac89b21).
+//! RAR timestamps must not wrap in listings or filesystem metadata.
 #![cfg(all(feature = "rar-support", feature = "v2-api"))]
 
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use unified_archive::{ExtractionOptions, v2::ReadArchive};
 
 const FILETIME_EPOCH: u64 = 116_444_736_000_000_000;
@@ -31,6 +31,19 @@ fn block(body: &[u8]) -> Vec<u8> {
 // Both the header and payload CRCs are real. The optional time extra uses
 // FILETIME (type 3, flags 2), which can encode an instant before 1970.
 fn rar5(mtime: Option<u64>) -> Vec<u8> {
+    rar5_entry(mtime, false)
+}
+
+fn rar5_entry(mtime: Option<u64>, directory: bool) -> Vec<u8> {
+    let mut archive = b"Rar!\x1a\x07\x01\x00".to_vec();
+    archive.extend(block(&[1, 0, 0])); // main header, no flags
+    archive.extend(rar5_member(mtime, directory, b"entry.txt"));
+    archive.extend(block(&[5, 0, 0])); // final end-of-archive header
+    archive
+}
+
+fn rar5_member(mtime: Option<u64>, directory: bool, name: &[u8]) -> Vec<u8> {
+    let payload = if directory { &[][..] } else { PAYLOAD };
     let mut extra = Vec::new();
     if let Some(ticks) = mtime {
         extra.extend([10, 3, 2]); // extra data length, type, modification-time flag
@@ -40,20 +53,155 @@ fn rar5(mtime: Option<u64>) -> Vec<u8> {
     if !extra.is_empty() {
         file.extend(vint(extra.len() as u64));
     }
-    file.extend(vint(PAYLOAD.len() as u64)); // packed size
-    file.push(4); // file flags: CRC present, no low-resolution Unix time
-    file.extend(vint(PAYLOAD.len() as u64)); // unpacked size
-    file.extend(vint(0o100644));
-    file.extend(crc32fast::hash(PAYLOAD).to_le_bytes());
-    file.extend([0, 1, 9]); // stored compression, Unix host, name length
-    file.extend(b"entry.txt");
+    file.extend(vint(payload.len() as u64)); // packed size
+    file.push(if directory { 5 } else { 4 }); // CRC present, optional directory
+    file.extend(vint(payload.len() as u64)); // unpacked size
+    file.extend(vint(if directory { 0o040755 } else { 0o100644 }));
+    file.extend(crc32fast::hash(payload).to_le_bytes());
+    file.extend([0, 1]); // stored compression, Unix host
+    file.extend(vint(name.len() as u64));
+    file.extend(name);
     file.extend(extra);
-    let mut archive = b"Rar!\x1a\x07\x01\x00".to_vec();
-    archive.extend(block(&[1, 0, 0])); // main header, no flags
-    archive.extend(block(&file));
-    archive.extend(PAYLOAD);
-    archive.extend(block(&[5, 0, 0])); // final end-of-archive header
+    let mut member = block(&file);
+    member.extend(payload);
+    member
+}
+
+#[cfg(unix)]
+#[test]
+fn historical_directory_time_survives_extracting_its_children() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("nested.rar");
+    let mut data = b"Rar!\x1a\x07\x01\x00".to_vec();
+    data.extend(block(&[1, 0, 0]));
+    data.extend(rar5_member(Some(PRE_EPOCH), true, b"parent"));
+    data.extend(rar5_member(Some(PRE_EPOCH), false, b"parent/child.txt"));
+    data.extend(block(&[5, 0, 0]));
+    std::fs::write(&path, data).unwrap();
+    let archive = ReadArchive::open(&path).unwrap();
+    assert_eq!(archive.list_files().unwrap().len(), 2);
+    let dest = tmp.path().join("out");
+    archive.extract_all(ExtractionOptions::new(&dest)).unwrap();
+    assert_eq!(
+        std::fs::read(dest.join("parent/child.txt")).unwrap(),
+        PAYLOAD
+    );
+    assert_eq!(
+        std::fs::metadata(dest.join("parent"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        UNIX_EPOCH - Duration::new(17_267_354, 500_000_000),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn historical_rar_mtime_is_restored_for_bulk_single_and_directory_extraction() {
+    // These are independent Unix-time oracles, not the production FILETIME
+    // conversion. The 100 ns case checks the negative fractional boundary.
+    for (ticks, expected) in [
+        (
+            PRE_EPOCH,
+            UNIX_EPOCH - Duration::new(17_267_354, 500_000_000),
+        ),
+        (FILETIME_EPOCH - 1, UNIX_EPOCH - Duration::from_nanos(100)),
+    ] {
+        for route in ["bulk", "single", "directory"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let probe = std::fs::File::create(tmp.path().join("probe")).unwrap();
+            probe.set_modified(expected).unwrap();
+            assert_eq!(probe.metadata().unwrap().modified().unwrap(), expected);
+            let path = tmp.path().join("historical.rar");
+            std::fs::write(&path, rar5_entry(Some(ticks), route == "directory")).unwrap();
+            let archive = ReadArchive::open(&path).unwrap();
+            assert_eq!(archive.list_files().unwrap()[0].modified(), None);
+            let dest = tmp.path().join("out");
+            let options = ExtractionOptions::new(&dest);
+            if route == "single" {
+                archive.extract_file("entry.txt", options).unwrap();
+            } else {
+                archive.extract_all(options).unwrap();
+            }
+            let output = dest.join("entry.txt");
+            if route == "directory" {
+                assert!(output.is_dir());
+            } else {
+                assert_eq!(std::fs::read(&output).unwrap(), PAYLOAD);
+            }
+            assert_eq!(
+                std::fs::metadata(&output).unwrap().modified().unwrap(),
+                expected,
+                "route={route}, FILETIME={ticks}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unrepresentable_historical_rar_mtime_is_not_published_as_success() {
+    let tmp = tempfile::tempdir().unwrap();
+    let expected = UNIX_EPOCH - Duration::new(11_644_473_599, 999_999_900);
+    let probe = std::fs::File::create(tmp.path().join("probe")).unwrap();
+    let supported = probe.set_modified(expected).is_ok()
+        && probe.metadata().unwrap().modified().unwrap() == expected;
+    let path = tmp.path().join("earliest.rar");
+    std::fs::write(&path, rar5(Some(1))).unwrap(); // 1601-01-01 plus 100 ns
+    let archive = ReadArchive::open(&path).unwrap();
+    let dest = tmp.path().join("out");
+    let result = archive.extract_all(ExtractionOptions::new(&dest));
+    let output = dest.join("entry.txt");
+    if supported {
+        result.unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), PAYLOAD);
+        assert_eq!(
+            std::fs::metadata(&output).unwrap().modified().unwrap(),
+            expected
+        );
+    } else {
+        assert!(
+            matches!(result, Err(unified_archive::ArchiveError::Io { .. })),
+            "{result:?}"
+        );
+        assert!(
+            !output.exists(),
+            "failed metadata must not install the staged file"
+        );
+    }
+    // The opt-out must also work for a date this filesystem cannot represent.
+    let start = SystemTime::now() - Duration::from_secs(1);
     archive
+        .extract_all(ExtractionOptions::new(&dest).with_preserve_times(false))
+        .unwrap();
+    let disk = std::fs::metadata(&output).unwrap().modified().unwrap();
+    assert!(disk >= start && disk <= SystemTime::now());
+    assert_eq!(std::fs::read(&output).unwrap(), PAYLOAD);
+}
+
+#[test]
+fn rar_disk_time_opt_out_and_post_epoch_preservation_are_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("postepoch.rar");
+    std::fs::write(&path, rar5(Some(FILETIME_EPOCH + 123_450_000_000))).unwrap();
+    let archive = ReadArchive::open(&path).unwrap();
+    for preserve in [true, false] {
+        let dest = tmp
+            .path()
+            .join(if preserve { "preserved" } else { "current" });
+        let start = SystemTime::now() - Duration::from_secs(1);
+        archive
+            .extract_all(ExtractionOptions::new(&dest).with_preserve_times(preserve))
+            .unwrap();
+        let output = dest.join("entry.txt");
+        assert_eq!(std::fs::read(&output).unwrap(), PAYLOAD);
+        let disk = std::fs::metadata(&output).unwrap().modified().unwrap();
+        if preserve {
+            assert_eq!(disk, UNIX_EPOCH + Duration::from_secs(12_345));
+        } else {
+            assert!(disk >= start && disk <= SystemTime::now());
+        }
+    }
 }
 
 #[test]
