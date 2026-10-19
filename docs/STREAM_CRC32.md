@@ -3,7 +3,7 @@ type: Guide
 title: "Stream Checksums and Archive Integrity"
 description: "Comprehensive guide to understanding checksums in compression and archive formats."
 tags: [reference, ADR-0047]
-timestamp: 2026-06-10T00:00:00Z
+timestamp: 2026-10-19T00:00:00Z
 status: active
 ---
 
@@ -29,8 +29,8 @@ There are two categories of checksums in compressed files:
 ### 1. Per-File CRC32 (Content CRC32)
 - **What**: Checksum of each individual file's uncompressed content
 - **Purpose**: Verify file integrity after extraction
-- **Available in**: ZIP, 7z, RAR4 (always CRC32), RAR5 (CRC32 or optionally BLAKE2sp-256). TAR does not store per-file CRC32.
-- **unified-archive**: Accessible via `ArchiveEntry.crc32`
+- **Available in**: ZIP, 7z and RAR entries that carry a CRC32. AE-2 ZIP, 7z entries without the optional CRC, and hashless/BLAKE2-only RAR entries expose no stored CRC32. TAR does not store per-file CRC32.
+- **unified-archive**: Accessible via `ArchiveEntry::crc32() -> Option<u32>`
 
 ### 2. Stream Check/Checksum (Container Checksum)
 - **What**: Checksum or integrity check stored in the compression format's metadata
@@ -60,8 +60,8 @@ These formats compress a single data stream and store the CRC32 in their trailer
 **unified-archive API**:
 ```rust
 let checksum = extract_gzip_stream_crc("file.gz")?;
-println!("CRC32: {:08X}", checksum.crc32.unwrap());
-println!("Size: {} bytes", checksum.uncompressed_size.unwrap());
+println!("CRC32: {:08X}", checksum.crc32_value().unwrap());
+println!("Size: {} bytes", checksum.uncompressed_size().unwrap());
 ```
 
 **Key Points**:
@@ -96,14 +96,15 @@ stream_crc ^= block_crc;
 **unified-archive API**:
 ```rust
 let checksum = extract_bzip2_stream_crc("file.bz2")?;
-println!("CRC32: {:08X}", checksum.crc32.unwrap());
+println!("CRC32: {:08X}", checksum.crc32_value().unwrap());
 ```
 
 **Key Points**:
 - CRC32 is always present
-- Combines CRCs from all compression blocks
+- Combines CRCs from all blocks within one BZIP2 stream
 - Uses different bit order than GZIP
-- The EOS marker is bit-packed (blocks carry no byte-alignment padding), so it usually starts mid-byte; extraction scans the file tail at every bit offset
+- The EOS marker is bit-packed (blocks carry no byte-alignment padding), so it usually starts mid-byte; extraction scans the final 1 KiB at every bit offset and keeps the last complete EOS/CRC match
+- **Concatenated streams** (for example, `cat a.bz2 b.bz2`): the result covers the **last stream only**, not all streams in the file. It combines that stream's block CRCs; it is not a checksum of the concatenated uncompressed content.
 
 ---
 
@@ -125,7 +126,7 @@ println!("CRC32: {:08X}", checksum.crc32.unwrap());
 **unified-archive API**:
 ```rust
 let checksum = extract_xz_stream_check("file.xz")?;
-match checksum.check_type {
+match checksum.check_type() {
     CheckType::Crc32 => println!("Uses CRC32"),
     CheckType::Crc64 => println!("Uses CRC64"),
     CheckType::Sha256 => println!("Uses SHA-256"),
@@ -190,7 +191,7 @@ for entry in archive.list_files()? {
 **Per-File CRC32**:
 - Stored in Files Header section
 - Covers uncompressed file content
-- Each file has independent CRC32
+- Per-file CRC32 is optional; `entry.crc32()` returns `None` when it is absent
 
 **Packed Stream CRC32**:
 ✅ **CRC32 for each packed (compressed) stream**
@@ -229,7 +230,7 @@ for entry in archive.list_files()? {
 
 **Per-File Checksums**:
 - **RAR4**: CRC32 (32-bit) always
-- **RAR5**: CRC32 (default) or BLAKE2sp-256 (optional)
+- **RAR5**: CRC32, BLAKE2sp-256, or no stored file hash
 
 **File Header Structure**:
 - CRC32 stored directly in file header
@@ -253,21 +254,24 @@ for entry in archive.list_files()? {
 // Per-file CRC32 (available)
 let archive = Archive::open("file.rar")?;
 for entry in archive.list_files()? {
-    // RAR4/RAR5 always have CRC32; RAR5 may use BLAKE2 instead
+    // Only entries whose UnRAR header reports RAR_HASH_CRC32 expose a CRC32.
     if let Some(crc) = entry.crc32() {
         println!("{}: CRC32={:08X}", entry.path(), crc);
     }
 }
 
 // BLAKE2 hash (RAR5 only, not yet exposed)
-// Would need to parse extra area records
+// UnRAR already fills RARHeaderDataEx.hash_type and its 32-byte hash buffer.
+// The public ArchiveEntry type does not expose that BLAKE2 digest.
 ```
 
 **RAR5 vs RAR4 Checksums**:
 - **RAR4**: Always CRC32
-- **RAR5**: CRC32 (default) or BLAKE2sp-256
-- BLAKE2 is cryptographically secure
-- Practically impossible for collision
+- **RAR5**: The UnRAR header distinguishes CRC32, BLAKE2sp-256 and no hash.
+- The wrapper publishes `ArchiveEntry::crc32()` only for `RAR_HASH_CRC32`.
+  BLAKE2-only and hashless entries therefore return `None`.
+- The SDK already supplies BLAKE2 bytes through `RARHeaderDataEx.hash`;
+  exposing them would require a public metadata API, not a new extra-area parser.
 
 ---
 
@@ -275,13 +279,13 @@ for entry in archive.list_files()? {
 
 | Format | Stream Check | Per-File CRC32 | Archive CRC32 | Notes |
 |--------|--------------|----------------|---------------|-------|
-| **GZIP** | ✅ CRC32 in trailer | N/A (single file) | N/A | Always CRC32 + size |
-| **BZIP2** | ✅ CRC32 in EOS marker | N/A (single file) | N/A | Combined block CRCs |
+| **GZIP** | ✅ CRC32 in trailer | N/A (single stream) | N/A | Last member only; ISIZE is modulo 2³² |
+| **BZIP2** | ✅ CRC32 in EOS marker | N/A (single stream) | N/A | Last stream only; combines that stream's block CRCs |
 | **XZ** | ⚠️ Check-type detection only | N/A (single file) | N/A | Detects CRC32/CRC64/SHA-256/None; actual check value not extracted |
-| **ZIP** | ❌ No concept | ✅ In headers | ❌ No | Per-file only |
-| **7z** | ⚠️ Packed streams (not exposed) | ✅ In Files section | ⚠️ Header CRC (not exposed) | Multi-level checksums; packed-stream and header CRC not yet exposed by API |
+| **ZIP** | ❌ No concept | ✅ Stored CRC32 when available | ❌ No | AE-2 entries return `None` |
+| **7z** | ⚠️ Packed streams (not exposed) | ✅ Optional stored CRC32 | ⚠️ Header CRC (not exposed) | Missing per-file CRC returns `None` |
 | **RAR4** | ❌ No | ✅ CRC32 always | ❌ No | Optional recovery CRC |
-| **RAR5** | ❌ No | ✅ CRC32 or BLAKE2sp-256 | ❌ No | Optional recovery CRC |
+| **RAR5** | ❌ No | ✅ CRC32 when the header carries one | ❌ No | BLAKE2 is not exposed; BLAKE2-only/hashless entries return `None` |
 
 **Legend**:
 - ✅ Available and exposed by the API
@@ -302,7 +306,7 @@ use unified_archive::stream_crc::extract_stream_checksum;
 
 // Auto-detect format
 let checksum = extract_stream_checksum("file.gz")?;
-if let Some(crc32) = checksum.crc32 {
+if let Some(crc32) = checksum.crc32_value() {
     println!("Stream CRC32: {:08X}", crc32);
 }
 
@@ -316,7 +320,7 @@ let xz = extract_xz_stream_check("file.xz")?;
 
 **Supported Formats**:
 - ✅ GZIP - Full CRC32 + size extraction (reads stored metadata from trailer); multi-member files report the last member's trailer only
-- ✅ BZIP2 - Full CRC32 extraction (reads stored metadata from EOS marker)
+- ✅ BZIP2 - Reads stored combined CRC32 from the final stream's EOS marker; concatenated streams report only the last stream
 - ✅ XZ - Check type detection only (CRC32/CRC64/SHA-256/None); actual check value is not extracted
 
 #### Stored Per-Entry Checksums (All Archives)
@@ -335,13 +339,13 @@ for entry in archive.list_files()? {
 ```
 
 **Supported Formats**:
-- ✅ RAR/RAR5 - Direct from UnRAR SDK
-- ✅ ZIP - Stored metadata read from the `zip` crate native backend
-- ✅ 7z - Stored metadata read from SevenZ native backend
+- ✅ RAR/RAR5 - From UnRAR SDK headers with hash type `RAR_HASH_CRC32`; BLAKE2-only/hashless entries return `None`
+- ✅ ZIP - Stored metadata from the `zip` crate backend; AE-2 placeholders return `None`
+- ✅ 7z - Stored optional CRC32 from the SevenZ native backend; an absent digest returns `None`
 - ❌ TAR and the other libarchive-backed formats - the format stores no
   per-entry CRC32 and the libarchive reader sets `crc32 = None` on every
   entry; `calculate_manifest_digest` recomputes content CRCs for these
-  instead (see **Manifest Digest** under "Future Enhancements")
+  instead (see [Derived Checksums](#derived-checksums))
 
 **Caveat:** AES-encrypted ZIP entries written in AE-2 mode store `0` in the
 central-directory CRC32 field by specification, so that field is a placeholder
@@ -395,33 +399,32 @@ case with the RAR (`ERAR_MISSING_PASSWORD`) and 7z (`PasswordRequired`)
 backends, so a missing password is variant-distinguishable on every backend and
 can be matched on directly.
 
-### Future Enhancements
-
-**Potential additions**:
-1. **7z Packed Stream CRC**: Extract compressed stream checksums
-2. **7z Header CRC**: Verify archive structure integrity
-3. **RAR5 BLAKE2**: Extract BLAKE2sp-256 hash when available
-4. **XZ Full Check**: Parse blocks to extract actual CRC32/CRC64 values
-
----
-
 #### Derived Checksums
 
-unified-archive provides two derived checksums computed from per-entry metadata. Neither is stored in the archive — both are calculated on-the-fly.
+These shipped methods are available with the default `integrity` feature
+on `v2::ReadArchive` and the legacy `Archive` facade. Archive CRC uses
+stored per-entry checksums; manifest digest recomputes missing CRC32 values
+from payloads. Neither derived value is stored in the archive.
 
 **Archive CRC** (`calculate_archive_crc`):
 ```rust
 let crc = archive.calculate_archive_crc()?;
 println!("Archive CRC: {:08X}", crc);
 ```
-Wrapping sum of all per-file CRC32 values. Matches 7-Zip's "Archive CRC" display. Simple and fast, but wrapping addition is prone to collisions (e.g., swapping two files' CRCs doesn't change the sum).
+Wrapping sum of available per-file CRC32 values. Matches 7-Zip's "Archive CRC" display. Different CRC32 multisets can have the same sum.
 
 **Manifest Digest** (`calculate_manifest_digest`):
 ```rust
 let digest = archive.calculate_manifest_digest()?;
 println!("Manifest digest: {}", digest); // e.g. "a1b2c3d4"
 ```
-Sorts per-entry identifier strings, joins with `,`, then CRC32-hashes the result. For entries with a stored CRC32, the hex-formatted CRC is used as-is; for entries whose format does not carry a CRC32 in metadata (e.g., TAR, TAR+gz/bz2/xz, ISO), the decompressed payload is streamed through `compute_crc32_reader()` and the resulting CRC feeds the digest — see AD 0047. Where the backend offers a one-pass walk that streaming happens for all such entries in a single traversal (`resolve_crc32_single_pass`); otherwise it falls back to the per-entry `entry_crc32_for_digest()`. Either way, errors during the stream are propagated, never silently substituted. More collision-resistant than archive CRC because sorting preserves per-entry identity instead of collapsing it into a sum.
+Sorts the per-file CRC32 hex strings, joins them with `,`, and CRC32-hashes
+the result. Stored CRC32 values are reused; missing ones are computed from
+decoded payloads. The private `ArchiveState::resolve_crc32_single_pass`
+uses a backend traversal where available, with
+`ArchiveState::entry_crc32_for_digest` as the per-entry fallback. Payload
+errors propagate. Sorting retains each CRC32 and its multiplicity before
+the final hash; the resulting 32-bit digest can still collide.
 
 **Comparison:**
 
@@ -429,16 +432,53 @@ Sorts per-entry identifier strings, joins with `,`, then CRC32-hashes the result
 |----------|-------------|-----------------|
 | Algorithm | Wrapping sum | Sort + join + CRC32 hash |
 | Output | `u32` | 8-char hex string |
-| Collision resistance | Low (addition is lossy) | Higher (preserves per-entry identity) |
+| Collision limits | Different CRC32 multisets can share a sum | Final 32-bit hash can collide; not cryptographic |
 | Use case | Quick comparison, 7-Zip compatibility | Archive comparison and deduplication (unique-path archives; see the caveats below) |
 | Empty archive | `0` | `""` (empty string) |
 
 Both properties are qualified rather than absolute:
 
-- **Order-independence** holds unconditionally, duplicate paths included (DCR-012). Archives may legitimately repeat a path (TAR append/update, shadowed ZIP/7z central-directory entries), and every entry — first occurrence or fifth — contributes the same bare `{crc32:08x}` element for its own payload; multiplicity is carried by that element appearing once per occurrence in the sorted multiset. An earlier encoding appended a per-path occurrence ordinal (`<crc32-hex>#<n>`) from the second occurrence onward, which made duplicate-path digests depend on the relative listing order of the same-path occurrences; that ordinal was removed, so **digests stored under it do not match current ones for duplicate-path archives and must be recomputed**. Unique-path archives digest exactly as before. See the rustdoc on `Archive::calculate_content_multiset_digest_and_size` (`src/inspection.rs`), of which `calculate_manifest_digest` is a thin shim.
-- **Format-independence** holds only when every entry of every archive being compared exposes a stored CRC32 in its listing. ZIP, 7z, and RAR do, so identical contents in those formats produce equal results — the exception is the AE-2 entries above, which list `None`; the manifest digest recovers format-independence for them by streaming the decrypted payload (given the password), while `calculate_archive_crc` simply skips them. For `calculate_archive_crc` a returned `0` is additionally ambiguous between an empty archive, an archive whose entries expose no CRC32, and a genuine wrap to zero — see the rustdoc on `Archive::calculate_archive_crc`.
+- **Order-independence** holds unconditionally, duplicate paths included (DCR-012). Archives may legitimately repeat a path (TAR append/update, shadowed ZIP/7z central-directory entries), and every entry — first occurrence or fifth — contributes the same bare `{crc32:08x}` element for its own payload; multiplicity is carried by that element appearing once per occurrence in the sorted multiset. An earlier encoding appended a per-path occurrence ordinal (`<crc32-hex>#<n>`) from the second occurrence onward, which made duplicate-path digests depend on the relative listing order of the same-path occurrences; that ordinal was removed, so **digests stored under it do not match current ones for duplicate-path archives and must be recomputed**. Unique-path archives digest exactly as before. See the rustdoc on `Archive::calculate_content_multiset_digest_and_size` (`src/archive/facade.rs`), of which `calculate_manifest_digest` is a thin shim.
+- **Format-independence:** `calculate_archive_crc` agrees across formats
+  only when their listings expose the same complete set of content CRC32
+  values. It skips `None`: AE-2 ZIP entries, 7z entries lacking optional
+  CRC32, BLAKE2-only/hashless RAR entries, and libarchive-backed entries.
+  It can therefore return a partial sum. Zero can mean an empty archive,
+  no available CRC32 values, or a genuine wrapping sum of zero.
+  Manifest digest fills missing CRC32 values by decoding the corresponding
+  payloads, including decrypting AE-2 entries with the supplied password.
+  Both summaries remain CRC32-based and can collide; matching digests are
+  not a cryptographic proof of identical content.
 
-On CRC-less formats (TAR and friends), the manifest digest streams entry content through `compute_crc32_reader()` (AD 0047), so the result is still content-identity — no path/size surrogate. The trade-off is a full pass over entry payloads, and that pass is **linear**, not quadratic: since OI-0001-009 (ticgit `82bf8fd4`) the libarchive backend resolves every CRC-less entry in a single traversal (`LibarchiveArchive::visit_payloads_by_listing_id`, reached through `Archive::resolve_crc32_single_pass` in `src/inspection.rs`), so a compressed TAR is decompressed **once** rather than re-decompressed from byte zero once per member. The per-entry resolver `entry_crc32_for_digest()` remains as the fallback for a backend that offers no one-pass walk; it produces the identical digest, just more slowly. Errors during either route are propagated, never silently substituted. Prefer `calculate_archive_crc` when a cheap summary suffices — the digest still reads every payload, and reports no progress.
+On libarchive-backed formats such as TAR, the digest reads all file payloads
+in one traversal through `LibarchiveArchive::visit_payloads_by_listing_id`.
+The caller is the private `ArchiveState::resolve_crc32_single_pass` in
+`src/inspection.rs`; a compressed TAR is therefore decompressed once.
+The per-entry resolver remains the fallback for a backend without that walk.
+
+Only entries missing stored CRC32 require payload reads. The digest methods
+do not report progress. For a cheap metadata-only sum,
+`calculate_archive_crc` avoids decoding but leaves missing CRCs unresolved.
+
+#### Individual Member Fingerprints
+
+With `v2-api`, `ReadArchive::resolve_member_fingerprints` returns CRC32
+and measured size by listing ID. Its default selects CRC-less regular files;
+explicit IDs can also recompute stored checksums. It supports limits,
+progress/cancellation and partial reports in one payload traversal. Check
+`report.is_success()`, member errors, `pass_error()` and `unvisited_ids()`;
+an `Ok(report)` can be incomplete. See the
+[API reference](API_REFERENCE.md#member-fingerprints) for the selection,
+resource limits and report contract.
+
+### Future Enhancements
+
+Potential public metadata additions:
+
+1. **7z packed-stream CRC:** expose stored compressed-stream checksums.
+2. **7z header CRC:** expose the stored header checksum separately.
+3. **RAR5 BLAKE2:** expose the digest already received from the UnRAR SDK.
+4. **XZ full check:** parse blocks to retrieve actual CRC32/CRC64 values.
 
 ---
 
@@ -458,9 +498,9 @@ On CRC-less formats (TAR and friends), the manifest digest streams entry content
 ```rust
 // Retrieve stored checksum for comparison (does not recompute)
 let crc = extract_gzip_stream_crc("backup.sql.gz")?;
-println!("Stored CRC32: {:08X}", crc.crc32.unwrap());
+println!("Stored CRC32: {:08X}", crc.crc32_value().unwrap());
 // Compare with a previously recorded known value
-assert_eq!(crc.crc32.unwrap(), 0x9A0D2606);
+assert_eq!(crc.crc32_value().unwrap(), 0x9A0D2606);
 ```
 
 ### When to Use Per-File CRC32
@@ -476,8 +516,8 @@ assert_eq!(crc.crc32.unwrap(), 0x9A0D2606);
 // Verify all files in archive have valid CRC32
 let archive = Archive::open("backup.zip")?;
 let report = archive.validate_integrity()?;
-if report.failed.is_empty() {
-    println!("All {} files verified", report.validated);
+if report.is_clean() {
+    println!("All {} files verified", report.validated());
 }
 ```
 
@@ -497,7 +537,7 @@ let d1 = zip.calculate_manifest_digest()?;
 let d2 = sevenz.calculate_manifest_digest()?;
 
 if d1 == d2 {
-    println!("Archives contain identical files");
+    println!("Content digests match (CRC32-based; collisions are possible)");
 }
 ```
 
@@ -543,5 +583,5 @@ if d1 == d2 {
 
 ---
 
-**Last Updated**: 2026-06-10
+**Last Updated**: 2026-10-19
 **Version**: 0.4.0
