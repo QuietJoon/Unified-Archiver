@@ -62,12 +62,11 @@ default = [
 ]
 
 # ── AD 0058 Stage 1, operation features ──────────────────────────────────────
-# These gate what the crate can DO; the format features above gate what it can
-# do it TO. Together they make the six profiles in AD-0058 selectable rather
-# than merely defined (Required Action 4).
+# Operation and format features select the profiles described in AD-0058.
+# `integrity`, `create`, and `modify` gate APIs; `read` is a profile marker.
 #
-# `read` is the base: listing, entry lookup, extraction, streaming. Everything
-# else is meaningful only alongside it or alongside a writer.
+# `read` marks listing, entry lookup, extraction, and streaming profiles, but
+# does not remove those APIs when omitted. Format features gate their backends.
 read = []
 # Validation, CRC and manifest digests. Needs the listing surface it validates.
 integrity = ["read"]
@@ -161,22 +160,13 @@ external-rar-create = ["create"]  # RAR creation via external WinRAR CLI (Window
 # pass — before the flip `v2-api` had in-crate tests only, which is thin for a
 # default.
 #
-# Migration step 4 — remove this flag and the legacy `Archive` facade — is NOT
-# a flag deletion and cannot be done from here. `ReadArchive`, `WriteArchive`
-# and `ModifyArchive` are implemented by WRAPPING `Archive` (`inner: Archive`,
-# and roughly thirty of ReadArchive's methods delegate straight to it), so
-# deleting the facade means giving them a real implementation first — the
-# `ReadArchiveBackend` / `WriteArchiveBackend` split that AD-0053's D2 planned
-# and that was never built. `Archive` also carries no `#[deprecated]` at all, so
-# a removal today would be a removal with no deprecation cycle behind it. The
-# good news is the public v2 surface is already clean: `Archive` leaks only
-# through two private helpers.
-# The typed handles wrap the `Archive` facade and call its create/modify surface
-# in 56 places, so the feature cannot stand alone — declaring the dependency is
-# the honest option, exactly as `modify` declares `libarchive`. Found 2026-09-08
-# by a documentation audit: `--features v2-api` without these failed with 34
-# errors, and no release-gate profile exercised that combination, because every
-# profile either has the write operations or omits `v2-api`.
+# The typed handles own `ArchiveState` directly; WriteArchive and ModifyArchive
+# store it in Option so their consuming terminal operations can take ownership.
+# They do not wrap the legacy `Archive` facade. The facade type remains public;
+# 65 of its methods carry 0.5.0 deprecations, while five legacy-only methods have
+# no typed replacement. Removing it remains a separate migration decision.
+# `v2-api` exposes all three modes together, including the create/modify methods,
+# so it declares their operation features as dependencies.
 # Note the transitive consequence: `modify` implies `libarchive`, so there is no
 # libarchive-free build that keeps `v2-api`.
 v2-api = ["read", "integrity", "create", "modify"]

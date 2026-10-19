@@ -11,9 +11,11 @@ generated:
 sources:
   - { id: manifest, resource: Cargo.toml }
   - { id: crate-root, resource: src/lib.rs }
-  - { id: facade, resource: src/archive.rs }
+  - { id: facade, resource: src/archive/facade.rs }
+  - { id: typed-handles, resource: src/archive/mode_split.rs }
   - { id: external-rar, resource: src/external/rar.rs }
   - { id: external-mod, resource: src/external.rs }
+  - { id: rar-discovery, resource: src/external/rar/discovery.rs }
   - { id: build-script, resource: build.rs }
   - { id: api-reference, resource: docs/API_REFERENCE.md }
 synced_hash: 49cb05f95e5f3e6155371ee6c359d164e5831954627f2aab10c806d5254ebf78
@@ -57,9 +59,9 @@ not set by the edition: edition 2024 needs only 1.85. It is 1.93 because `sevenz
 0.21 raised its own floor to 1.93, and 0.21 is the first release carrying the fix for a
 panic on a malformed LZMA coder (raised 2026-09-09, review 0002 R0002-0008/0013).
 
-No feature raises or lowers the MSRV. One feature does add a dependency —
-`sevenzip = ["dep:sevenz-rust2"]` — and `zip-crypto` turns on the `zip` crate's own
-`aes-crypto` feature; neither moves the MSRV floor (see
+No feature raises or lowers the declared MSRV. `sevenzip` selects the optional
+`sevenz-rust2` dependency; `zip-read` and `zip-write` select the optional `zip`
+dependency; `zip-crypto` enables its `aes-crypto` feature (see
 [Feature declarations](#feature-declarations)).
 
 ## Feature declarations
@@ -79,8 +81,8 @@ features (`zip-read`, `zip-write`, `zip-crypto`, `sevenzip`, `rar-support`,
 | `integrity` | yes | `["read"]` | the feature is enabled |
 | `create` | yes | `[]` | the feature is enabled |
 | `modify` | yes | `["read", "create", "libarchive"]` | the feature is enabled |
-| `zip-read` | yes | `[]` | the feature is enabled |
-| `zip-write` | yes | `[]` | the feature is enabled |
+| `zip-read` | yes | `["dep:zip"]` | the feature is enabled |
+| `zip-write` | yes | `["dep:zip"]` | the feature is enabled |
 | `zip-crypto` | yes | `["zip/aes-crypto", "zip-read"]` | the feature is enabled |
 | `sevenzip` | yes | `["dep:sevenz-rust2"]` | the feature is enabled |
 | `rar-support` | yes | `[]` | the feature is enabled, on every target |
@@ -93,14 +95,15 @@ features (`zip-read`, `zip-write`, `zip-crypto`, `sevenzip`, `rar-support`,
 is defined as everything except `external-rar-create`, and `external-rar-create` was
 never in `default`. They remain distinct features — `default` does not list `full` —
 so `cfg(feature = "full")` is false in a default build even though the selected set is
-the same. `--all-features` is the only configuration that adds `external-rar-create`.
+the same. `--all-features` also selects `external-rar-create`; consumers can select
+that feature explicitly too, although its API is compiled only on Windows.
 
-Two features do more than switch `cfg` compilation of first-party code:
-`sevenzip` pulls in the optional `sevenz-rust2` dependency, and `zip-crypto` enables
-the `zip` crate's `aes-crypto` feature. The crate graph is therefore **not** identical
-for every feature combination — measured, the minimal profile resolves 122 crates
-against 154 for the default set. `rar-support` and `libarchive` each switch one step
-of the build script.
+The dependency graph varies with the selected features. `zip-read` and `zip-write`
+enable `zip`, `sevenzip` enables `sevenz-rust2`, and `zip-crypto` enables the ZIP AES
+stack. `rar-support` and `libarchive` each switch a native step of the build script.
+Compare a locked consumer dependency graph with `cargo tree --locked -e normal
+--no-default-features --features read,zip-read` and `cargo tree --locked -e normal`.
+Counts depend on the lockfile, target, and other workspace members' feature selections.
 
 **At least one backend feature must be selected.** `src/lib.rs` carries a
 `compile_error!` under
@@ -111,7 +114,9 @@ profile; it links no native library and needs no C toolchain.
 
 ### Operation features
 
-`read` gates listing, entry lookup, extraction and streaming. `integrity` gates
+`read` is a profile marker: omitting it does not remove listing, entry lookup,
+extraction or streaming methods. Its source uses are dead-code lint allowances;
+the format features decide which backends those methods can use. `integrity` gates
 `validate_integrity`, `calculate_archive_crc`, the manifest and content-multiset
 digests, and the recovery-record accessors. `create` gates `Archive::create` and the
 add/finish surface. `modify` gates `Archive::modify` and `commit_changes`.
@@ -124,8 +129,8 @@ operations stay independently selectable.
 
 ### Format features
 
-`zip-read` and `zip-write` split the pure-Rust ZIP backend; `zip-read` is the one
-format with no C dependency, which is what makes `read-minimal` a no-toolchain floor.
+`zip-read` and `zip-write` split the pure-Rust ZIP backend; `read,zip-read` is the
+minimal profile with no C toolchain requirement.
 `zip-crypto` adds WinZip-AES *reading*. `sevenzip` gives 7z **read** only — 7z
 creation and modification route through libarchive's `archive_write_set_format_7zip`,
 so a build with `sevenzip` and without `libarchive` reads 7z and cannot write it.
@@ -177,28 +182,35 @@ With the feature off:
 - `Archive::open` (through `open_as_format`) and `Archive::open_encrypted` return
   `ArchiveError::unsupported` for `ArchiveFormat::Rar` and `ArchiveFormat::Rar5`,
   with the reason ``RAR/RAR5 support is disabled in this build (enable the
-  `rar-support` Cargo feature to include UnRAR)``. These two arms are the only
-  `cfg(not(feature = "rar-support"))` blocks in the crate.
-- Nothing else changes shape. `ArchiveFormat::Rar` / `ArchiveFormat::Rar5` still
+  `rar-support` Cargo feature to include UnRAR)``.
+- `ArchiveFormat::Rar` / `ArchiveFormat::Rar5` still
   exist, magic-byte and extension detection in `src/format.rs` still identify RAR,
-  and SFX detection in `src/sfx.rs` still classifies RAR payloads — none of those
-  modules is feature-gated. The refusal happens when the archive is opened.
+  and SFX detection, when the separate `sfx` feature is enabled, still classifies
+  RAR payloads. The backend refusal happens when the archive is opened.
 
 ### `external-rar-create`
 
-Turns on the `external` module and its single public type, both gated
+Turns on the `external` module, gated
 `#[cfg(all(target_os = "windows", feature = "external-rar-create"))]` in `src/lib.rs`
-and again in `src/external.rs`:
+and again in `src/external.rs`. It re-exports `RarCreator`, `RarCliError`, `ArgvError`,
+`ProgramVetError`, `CommandOutcome`, `CommandRunner`, `SystemRunner`, `RarExit`,
+`RarFlavor`, `RarVersion`, and `MINIMUM_RAR_VERSION`. Its public `rar` module also
+exposes `argv`, `discovery`, `error`, `exit`, `runner`, `session`, and `version`:
 
 - `unified_archive::external::RarCreator` (`src/external/rar.rs`), which creates RAR
   archives by spawning the WinRAR command-line tool. Constructors `RarCreator::new`
   (locates `rar.exe` first, then rejects an existing output path) and
   `RarCreator::with_rar_exe_path` (bypasses discovery, requires the given path to be
-  a regular file). Methods `set_compression_level`, `set_password`, `add_file`,
-  `add_directory`, `entry_count`, `rar_exe_path`, and the consuming `create`.
-- `rar.exe` discovery order: `where rar.exe` against the current `PATH`, then
-  `C:\Program Files\WinRAR\rar.exe`, then `C:\Program Files (x86)\WinRAR\rar.exe`.
-  Custom and portable installs are not auto-detected.
+  an absolute path to a regular file, rejecting `.bat` and `.cmd`). Constructors
+  and the consuming `create` return `Result<_, RarCliError>`. Other methods include
+  `set_compression_level`, `set_password`, `add_file`, `add_directory`, `entry_count`,
+  `rar_exe_path`, `with_command_runner`, `check_availability`, `probe_version`, and
+  `preview_argv`.
+- Discovery walks `PATH` in-process, skipping empty and relative entries. It then
+  checks `WinRAR` under `%ProgramFiles%` and `%ProgramFiles(x86)%`, falling back to
+  `C:\Program Files` and `C:\Program Files (x86)` when those variables are absent or
+  empty. There is no `where.exe` helper. Custom installations can be found through
+  an absolute `PATH` entry or supplied through `with_rar_exe_path`.
 - The spawned argument vector is `a`, the `-mN` level flag (`Store` → `-m0`,
   `Fastest` → `-m1`, `Fast` → `-m2`, `Normal` → `-m3`, `Maximum` → `-m4`,
   `Ultra` → `-m5`), `-hp<password>` when a password is set, `-r`, the `--`
@@ -234,21 +246,25 @@ Turns on the typed-handle module:
   `crate::archive::mode_split`.
 - `crate::archive::mode_split` itself (`src/archive/mode_split.rs`), gated at the
   module declaration and again by an inner `#![cfg(feature = "v2-api")]`.
-- A `pub(crate)` `Archive::finalize_write_on_drop`, used by `WriteArchive`'s `Drop`
-  so that a `WriteArchive` dropped without `finish` is finalized exactly once and the
-  inner `Archive`'s own `Drop` does not finalize or warn a second time.
+- `WriteArchive`'s `Drop` calls the internal `ArchiveState::finalize_write_on_drop`
+  for best-effort finalization when the caller omits `finish`.
 
-The three types wrap an inner `Archive` and delegate to it; they narrow the operation
-set by mode at compile time rather than changing behaviour. `WriteArchive::finish`
-consumes the handle. The method-by-method surface is in
+The handles own `ArchiveState` directly, independently of the legacy facade.
+`ReadArchive` holds the state directly; `WriteArchive` and `ModifyArchive` hold
+`Option<ArchiveState>` so terminal operations can take ownership. They narrow the
+operation set by mode at compile time. `WriteArchive::finish` consumes the handle.
+The method-by-method surface is in
 [Public API surface](../../../reference/user/en/public-api-surface.md).
 
-Platform gate: none. Dependencies: none added. Licence consequence: none.
+Platform gate: none. The feature enables `read`, `integrity`, `create`, and `modify`.
+Because `modify` enables `libarchive`, every `v2-api` build requires libarchive,
+even when the caller uses only `ReadArchive`.
 
-Version status: additive in 0.4.0 — the legacy `Archive` facade is unchanged whether
-the feature is on or off. It has been **on by default since 2026-09-03** (owner
+Version status: the typed handles have been **on by default since 2026-09-03** (owner
 ruling); the manifest comment and the rustdoc on `unified_archive::v2` record the
-flip.
+flip. The legacy `Archive` type remains available; 65 facade methods carry 0.5.0
+deprecations. Five legacy-only methods lack typed replacements, so facade removal
+remains a separate migration decision.
 
 With the feature off: `unified_archive::v2` does not exist and `mode_split` is not
 compiled.
@@ -261,9 +277,10 @@ no backend is selected and `src/lib.rs` raises its `compile_error!`. Name a feat
 set explicitly — `features = ["read", "zip-read"]` for the minimal floor, or the
 twelve-entry list above to reproduce the default.
 
-Turning features off does change the dependency set: `sevenzip` carries
-`sevenz-rust2` and `zip-crypto` carries the `zip` crate's AES stack, so the minimal
-profile resolves 122 crates against 154 for the default set.
+Turning features off changes the dependency set as described above. To exclude
+libarchive, omit `libarchive`, `modify`, `v2-api`, and `full`, and disable defaults.
+The minimal ZIP profile uses the legacy facade; adding typed handles enables
+libarchive again.
 
 ## Dependency set
 
@@ -278,20 +295,27 @@ any of them.
 | `crc32fast` | `1.4` | default | CRC32 computation and verification |
 | `secstr` | `0.5` | default | backing store for `Password` |
 | `walkdir` | `2.4` | default | directory traversal for `add_directory_recursive` |
-| `sevenz-rust2` | `0.19` | default | 7z read/extract/create backend |
-| `zip` | `2.2` | `default-features = false`, `deflate`, `aes-crypto` | sole ZIP reader, extractor, and creator |
 | `tempfile` | `3.0` | default | atomic output files and modification temp paths |
 | `fs4` | `1` | default | advisory file locking for Modify mode |
 
-The `zip` feature selection is fixed by this crate, not by the consumer: the ZIP
-backend is built with `deflate` and `aes-crypto` and without `zip`'s other optional
-codecs.
+### Optional dependencies
+
+| Crate | Version requirement | Enabled by | Declared features and role |
+|---|---|---|---|
+| `sevenz-rust2` | `0.22` | `sevenzip` | default features; 7z read/extract backend |
+| `zip` | `~2.4.2` | `zip-read` or `zip-write` | defaults disabled, `deflate`; native Rust ZIP reader/writer |
+
+`zip-crypto` additionally enables `zip/aes-crypto` and `zip-read`. This crate does
+not request ZIP's other optional codecs; Cargo can unify additional features
+requested by other dependencies. A `read,libarchive` consumer selection enables
+neither optional dependency. The ZIP version requirement excludes the later 2.x
+releases whose duplicate-name behavior differs from the supported backend.
 
 ### Target-gated
 
-| Crate | Target predicate | Version | Reason recorded in the manifest |
+| Crate | Target predicate | Version | Use and current limitation |
 |---|---|---|---|
-| `libc` | `cfg(windows)` | `0.2` | the Windows arm of the libarchive write constructor (in `src/ffi/libarchive_wrapper/writer.rs`; the manifest comment names the parent module `libarchive_wrapper.rs`) calls `libc::_open_osfhandle` and `libc::_close`. The dependency is declared so a Windows-target compile probe does not fail with `E0432`, even though that branch is not exercised by default CI while the Windows libarchive build stays deferred |
+| `libc` | `cfg(windows)` | `0.2` | used by the Windows libarchive writer. Its current `_open_osfhandle` and `_close` calls use names absent from the Rust crate, which exports `open_osfhandle` and `close`; the default Windows build remains blocked before linking |
 
 ### Build dependencies
 
@@ -312,7 +336,7 @@ compiled for consumers of the published crate:
 | `criterion` | `0.5` | default |
 | `proptest` | `1.4` | default |
 | `serial_test` | `3` | `file_locks` |
-| `zip` | `2.2` | `default-features = false`, `deflate` |
+| `zip` | `~2.4.2` | `default-features = false`, `deflate` |
 
 `zip` appears in both `[dependencies]` and `[dev-dependencies]`; the dev entry exists
 for integration tests that inspect ZIP metadata directly.
@@ -330,22 +354,25 @@ system requirements are listed in
 
 - Library: the crate root is `src/lib.rs`. There is no binary target, so the crate is
   consumed as a library.
-- Examples: four `[[example]]` sections are declared explicitly —
-  `inspect_archive`, `extract_archive`, `create_archive`, `modify_archive`. The
-  `examples/` directory also contains `archive_crc.rs`, `detect_sfx.rs`,
-  `stream_checksum.rs`, and `streaming_extract.rs`, which Cargo's target
-  auto-discovery picks up because the manifest does not set `autoexamples = false`.
-- Benches: three `[[bench]]` sections, each with `harness = false` —
-  `archive_operations`, `integrity_validation_bench`, `sfx_detection`. Their sources
-  are `benches/archive_operations.rs`, `benches/integrity_validation_bench.rs`, and
-  `benches/sfx_detection.rs`.
+- Examples: six explicit `[[example]]` sections — `inspect_archive`,
+  `extract_archive`, `create_archive` (requires `create`), `modify_archive`
+  (`modify`), `detect_sfx` (`sfx`), and `archive_crc` (`integrity`). Cargo also
+  auto-discovers `stream_checksum.rs` and `streaming_extract.rs` in `examples/`.
+- Benches: four explicit sections, each with `harness = false` —
+  `archive_operations` and `integrity_validation_bench` (require `integrity`),
+  `sfx_detection` (`sfx`), and `extraction_ratio`
+  (`read,zip-read,sevenzip,libarchive`). `extraction_ratio` also sets `test = false`
+  so it runs through `cargo bench`, not an unoptimized `cargo test` invocation.
 
 ## Format coverage by feature
 
 RAR and RAR5 read and extract require `rar-support`. RAR creation is never available
 through `Archive::create` and exists only through `external::RarCreator` on Windows
-under `external-rar-create`. Every other supported format — ZIP, 7z, the TAR family,
-the standalone compressed streams, and ISO — is available in every feature
-combination, subject to the native libarchive the build links against. The per-format
-detail is in
+under `external-rar-create`. ZIP reading requires `zip-read`; 7z reading requires
+`sevenzip`; the TAR family, standalone compressed streams, and ISO require
+`libarchive`. ZIP creation requires `create,zip-write`; 7z and TAR creation require
+`create,libarchive`. Modification requires `modify`, which enables libarchive.
+Missing backend features appear as `Support::BehindFeature` in
+`ArchiveFormat::availability()`; installed libarchive codecs can further limit
+the enabled formats. The per-format detail is in
 [Format support matrix](../../../reference/user/en/format-support-matrix.md).

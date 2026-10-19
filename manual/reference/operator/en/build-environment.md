@@ -27,9 +27,14 @@ synced_hash: 1a10c1623050066b404239ca9a7880ec79043277745ff1f0e3d0be0569173442
 
 | Target | Rust | libarchive | pkg-config | C++ toolchain |
 |---|---|---|---|---|
-| macOS | 1.93 or newer | required; either a Homebrew keg prefix carrying `lib/libarchive.dylib`, or an installation visible to pkg-config | required only for the pkg-config fallback path | required when `rar-support` is enabled (the default); `cc` selects the platform compiler |
-| Linux and other non-Windows targets | 1.93 or newer | required, with pkg-config metadata (`libarchive.pc`, shipped in the development package) | required | required when `rar-support` is enabled |
-| Windows | 1.93 or newer | not configured by the build script — no link directives are emitted (see [Platform support status](#platform-support-status)) | not used | required when `rar-support` is enabled; `cc` selects MSVC for an `msvc` target environment |
+| macOS | 1.93 or newer | with `libarchive`: a Homebrew keg carrying `lib/libarchive.dylib`, or an installation visible to pkg-config | only for the enabled libarchive probe's fallback path | with `rar-support` (the default); `cc` selects the platform compiler |
+| Linux and other non-Windows targets | 1.93 or newer | with `libarchive`: library and pkg-config metadata (`libarchive.pc`) | with `libarchive` | with `rar-support` |
+| Windows | 1.93 or newer | with `libarchive`: external link configuration is required and a writer compile blocker remains (see [Platform support status](#platform-support-status)) | not used | with `rar-support`; `cc` selects MSVC for an `msvc` target environment |
+
+Both native features are enabled by default. `modify`, `v2-api`, and `full` also
+enable `libarchive`; removing only its explicit feature name does not remove it.
+`--no-default-features --features read,zip-read` selects a ZIP reader without either
+native backend, using the legacy facade.
 
 The toolchain floor is the same for every target: Rust 1.93 or newer, because the
 crate declares `rust-version = "1.93"`. The edition is not what sets it — edition 2024
@@ -58,11 +63,13 @@ The script runs four things, in this order.
 
 ### 1. Its own change tracking
 
-Emits `cargo:rerun-if-changed=build.rs`.
+Emits `cargo:rerun-if-changed=build.rs` and
+`cargo:rerun-if-env-changed=CARGO_FEATURE_LIBARCHIVE`.
 
 ### 2. libarchive discovery
 
-The discovery block is selected by `#[cfg(target_os = …)]`. In a build script those
+This step runs only when `CARGO_FEATURE_LIBARCHIVE` is present. Within that gate,
+the discovery block is selected by `#[cfg(target_os = …)]`. In a build script those
 `cfg` values describe the **build host**, not Cargo's `--target`; that host-versus-target
 mismatch is the still-open half of OI-0080-001.
 
@@ -86,9 +93,9 @@ distribution packages:
 libarchive not found via pkg-config. Install libarchive development files: `sudo apt-get install libarchive-dev` (Ubuntu/Debian) or `sudo dnf install libarchive-devel` (Fedora/RHEL).
 ```
 
-**Windows host.** The script prints
+**Windows host.** The script inspects the supplied link configuration and prints
 `cargo:warning=Windows libarchive linking will be configured in future implementation`
-and emits no `rustc-link-search` and no `rustc-link-lib`. libarchive link
+only when it finds none. It emits no `rustc-link-search` or `rustc-link-lib`. libarchive link
 configuration must therefore come from outside the build script; `README.md`
 describes supplying it through `RUSTFLAGS="-L native=<path>"` over a vcpkg
 installation or vendoring a prebuilt `.lib`.
@@ -137,19 +144,24 @@ reused.
 
 ## Environment variables
 
-`build.rs` reads exactly two variables itself, both in the UnRAR step:
+`build.rs` directly reads these variables:
 
 | Variable | Effect |
 |---|---|
+| `CARGO_FEATURE_LIBARCHIVE` | presence enables the libarchive discovery or Windows warning step; tracked explicitly with `rerun-if-env-changed` |
 | `CARGO_CFG_TARGET_OS` | selects the UnRAR source list, defines, and flag set (`windows` versus everything else) and the pthread link directive (`linux` and `android` only). Read with `unwrap_or_default`, so an unset value becomes an empty string and takes the non-Windows path |
 | `CARGO_CFG_TARGET_ENV` | suppresses the GNU/clang flags when the value is `msvc`. Read with `unwrap_or_default` |
+| `CARGO_ENCODED_RUSTFLAGS` | on a Windows host with libarchive enabled, looks for a `-L` flag in Cargo's unit-separator-delimited flags |
+| `RUSTFLAGS` | fallback search for a `-L` flag when the encoded form supplies none |
+| `LIBARCHIVE_LIB_DIR`, `LIB` | on that Windows path, checks their directories for `archive.lib`, `libarchive.lib`, or `archive_static.lib` |
 
-Cargo sets both. The script reads no other environment variable, and the crate
-defines no build-time configuration variable of its own: there is no
-`UNIFIED_ARCHIVE_*` build knob anywhere in the tree.
+Cargo supplies the feature and target variables. The four Windows link variables
+affect only whether the warning is emitted: inspecting a directory does not add it
+to the linker search path. The Windows step emits `rerun-if-env-changed` for all
+four. There is no `UNIFIED_ARCHIVE_*` build-script knob.
 
 Variables consumed indirectly by the two build dependencies, which also emit their own
-`cargo:rerun-if-env-changed` directives (so `build.rs` emits none):
+`cargo:rerun-if-env-changed` directives in addition to the script's explicit ones:
 
 - `pkg-config`, through `probe_library`, which runs with `env_metadata` enabled:
   `PKG_CONFIG`, `PKG_CONFIG_PATH`, `PKG_CONFIG_LIBDIR`, `PKG_CONFIG_SYSROOT_DIR`,
@@ -164,7 +176,7 @@ Variables consumed indirectly by the two build dependencies, which also emit the
 
 | Library | Kind | Where the directive comes from | When |
 |---|---|---|---|
-| `archive` | dynamic | explicitly on the macOS Homebrew path; otherwise from the directives the `pkg-config` crate emits. Also declared by `#[link(name = "archive")]` on the extern block in `src/ffi/libarchive.rs` | every non-Windows build; nothing is contributed on Windows |
+| `archive` | dynamic on the Homebrew path; otherwise selected by supplied configuration | Homebrew or pkg-config directives on non-Windows hosts; also `#[link(name = "archive")]` in the bindings on every target | only with `libarchive`; Windows search paths must be supplied externally |
 | `unrar` | static, from `OUT_DIR` | `cargo:rustc-link-lib=static=unrar` plus the `OUT_DIR` search path from `cc`. Also declared by `#[link(name = "unrar")]` in `src/ffi/unrar.rs` | only with `rar-support` |
 | the C++ standard library | as `cc` chooses | emitted by `cc` itself because the builder sets `cpp(true)`. `build.rs` contains no per-platform C++ runtime branch at all; its comment records the mapping `cc` applies — libc++ on macOS, libstdc++ on Linux, nothing needed for MSVC | only with `rar-support` |
 | `pthread` | dynamic | `cargo:rustc-link-lib=dylib=pthread`, emitted only when `CARGO_CFG_TARGET_OS` is `linux` or `android`, for the `RAR_SMP` threadpool. macOS needs no directive because pthread lives in libSystem, and this is the only explicit per-platform link branch in the script | only with `rar-support` |
@@ -175,7 +187,9 @@ libarchive is linked dynamically, so which compression filters work is a propert
 the installed library, not of this crate. The write path calls
 `archive_write_add_filter_gzip`, `_bzip2`, `_xz`, `_zstd`, `_lz4`, and `_lzma`
 according to the requested format, and treats any return other than `ARCHIVE_OK` as a
-hard `Format` error — the check is applied to every filter arm. A libarchive built
+hard `CodecUnavailable` error naming the codec and format and including installation
+instructions plus the native diagnostic. Container-format setup failures remain
+`Format` errors. A libarchive built
 without libzstd or liblz4 registers those two filters as an external-program fallback
 and returns `ARCHIVE_WARN`, which this crate converts into that error instead of
 silently shelling out to an external compressor. Creating TAR.ZST, TAR.LZ4, and
@@ -198,11 +212,11 @@ that is not writable on your machine makes Cargo fail before it compiles anythin
 
 | Channel | Text | Condition |
 |---|---|---|
-| stderr | `unified-archive: using Homebrew libarchive from {prefix}` | macOS host, a Homebrew prefix carrying the dylib was found |
+| stderr | `unified-archive: using Homebrew libarchive from {prefix}` | `libarchive` enabled, macOS host, a Homebrew prefix carrying the dylib was found |
 | stderr | `unified-archive: building vendored UnRAR (cc) for target_os={target_os}` | `rar-support` enabled |
-| `cargo:warning` | `Windows libarchive linking will be configured in future implementation` | Windows host, **and** no libarchive link configuration was detected |
-| panic | `libarchive not found. Install it with: brew install libarchive` | macOS host, no Homebrew dylib and the pkg-config probe failed |
-| panic | `libarchive not found via pkg-config. Install libarchive development files: …` | non-macOS non-Windows host, pkg-config probe failed |
+| `cargo:warning` | `Windows libarchive linking will be configured in future implementation` | `libarchive` enabled, Windows host, no link configuration detected |
+| panic | `libarchive not found. Install it with: brew install libarchive` | `libarchive` enabled, macOS host, no Homebrew dylib and the pkg-config probe failed |
+| panic | `libarchive not found via pkg-config. Install libarchive development files: …` | `libarchive` enabled, non-macOS non-Windows host, pkg-config probe failed |
 | panic | `Failed to enumerate vendored UnRAR sources in {dir}`, `Failed to read a directory entry in vendored UnRAR sources {dir}`, or `Failed to stat vendored UnRAR source {path}` | `rar-support` enabled and the vendored tree cannot be walked |
 
 Both stderr lines are visible with `cargo build -vv`.
@@ -217,18 +231,18 @@ it is unconfigured.
 
 ## Platform support status
 
-macOS and Linux are the tested platforms. Windows support exists in the source but is
-not release-verified:
+macOS has recorded runs for specific revisions under `docs/verification/`. Linux
+and Windows have no recorded platform verification run; installation recipes and
+source branches do not establish tested support.
 
-- The vendored UnRAR half is done. `build.rs` compiles the MSVC source set natively,
+- The vendored UnRAR build selects the MSVC source set for Windows targets,
   and the earlier `make`-only build — along with the Windows `panic!` that replaced it
   as a stopgap — is gone.
-- The libarchive half is open. On Windows `build.rs` performs no libarchive discovery of
-  its own — it only reports whether link configuration appears to be present — so unless
-  you supply that configuration yourself nothing links libarchive: the libarchive-backed
-  formats (the TAR family, ISO, the
-  standalone compressed streams, and non-ZIP creation) cannot be built there without
-  externally supplied link configuration. This is OI-0065-001 in
+- The default Windows libarchive build is blocked at compilation: the writer calls
+  `libc::_open_osfhandle` and `libc::_close`, while the dependency exports
+  `open_osfhandle` and `close`. After those calls are corrected, link configuration
+  will still be required. `build.rs` only reports whether configuration appears
+  present; it does not supply it. The linking work is OI-0065-001 in
   `docs/project/open-issues.md`, whose remaining required actions are vcpkg-based
   discovery, documenting the chosen mechanism in the README, and a Windows CI job. The
   choice of discovery mechanism is recorded as an owner decision in `docs/backlog.md`.

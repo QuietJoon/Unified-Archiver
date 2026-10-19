@@ -20,8 +20,8 @@ synced_hash: 5c379854cdf75fb2dc9ddaf63bf950c4614746b293a6fe8cd0ebd4600f0fc051
 
 # How to satisfy the native build dependencies
 
-`unified-archive` 0.4.0 links two pieces of native code: the system libarchive, and a vendored
-UnRAR C++ source tree that `build.rs` compiles in place. This page gives the per-platform recipes
+The default `unified-archive` 0.4.0 feature set links two pieces of native code: system
+libarchive and a vendored UnRAR C++ source tree that `build.rs` compiles in place. This page gives the per-platform recipes
 and the two checks that catch the failures people actually hit.
 
 ## Preconditions that hold on every platform
@@ -30,8 +30,9 @@ and the two checks that catch the failures people actually hit.
 - libarchive is optional as of AD-0058 Stage 1, but it is on by default. `src/ffi.rs` declares
   its module behind `#[cfg(feature = "libarchive")]`, and `build.rs` runs its whole pkg-config
   and Homebrew probe only when `CARGO_FEATURE_LIBARCHIVE` is set, so a build that leaves the
-  `libarchive` feature out neither links `archive` nor needs it installed. Any build that keeps
-  the feature — which includes every default build — does require it.
+  resolved `libarchive` feature out neither links `archive` nor needs it installed.
+  `modify`, `v2-api`, `full`, and the defaults all enable it transitively; removing
+  only the explicit `libarchive` word does not disable it.
 - A C++ compiler is needed whenever the `rar-support` feature is on, which it is by default.
 - You do **not** need `make`. `build.rs` compiles the vendored UnRAR sources through the `cc`
   crate, which drives your C++ compiler directly.
@@ -92,14 +93,21 @@ Two consequences worth knowing:
 Windows is not release-verified for 0.4.0 and the repository has no Windows CI job. What follows
 is the current state of the build, not a supported configuration.
 
-**The libarchive half is not wired up.** The Windows arm of `build.rs` prints
-`cargo:warning=Windows libarchive linking will be configured in future implementation` and emits
-no `rustc-link-search` and no `rustc-link-lib` at all. This is tracked as OI-0065-001 in
+**The default libarchive build has a compile blocker and needs external link configuration.**
+The Windows writer currently calls `libc::_open_osfhandle` and `libc::_close`, while the Rust
+dependency exports `open_osfhandle` and `close`. Those calls must be corrected before a
+default Windows build can reach the linker. Supplying a library path alone is insufficient.
+
+With `libarchive` enabled, the Windows arm of `build.rs` prints
+`cargo:warning=Windows libarchive linking will be configured in future implementation`
+only when it finds no evidence of supplied link configuration. It emits no
+`rustc-link-search` or `rustc-link-lib`. The linking mechanism is tracked as OI-0065-001 in
 `docs/project/open-issues.md`, where the discovery mechanism (vcpkg autodetection versus explicit
 environment variables versus vendoring) is still an open owner decision.
 
 Because `src/ffi/libarchive.rs` declares `#[link(name = "archive")]`, rustc already asks the
-linker for `archive.lib` by name. You only have to supply the search path. Either:
+linker for `archive.lib` by name. After the compile blocker is fixed, a search path is still
+required. For example, a vcpkg installation can supply it with:
 
 ```cmd
 vcpkg install libarchive:x64-windows
@@ -111,16 +119,17 @@ or vendor libarchive yourself, put the resulting `archive.lib` in a directory of
 point `RUSTFLAGS` at that directory the same way. Keep `RUSTFLAGS` set for every cargo invocation
 in the session — changing it invalidates the build cache, so set it once and leave it.
 
-**The RAR half does build on Windows.** `build.rs` selects its UnRAR source list and preprocessor
+**The RAR build selects Windows sources.** `build.rs` selects its UnRAR source list and preprocessor
 defines from `CARGO_CFG_TARGET_OS` and `CARGO_CFG_TARGET_ENV`, and its Windows set mirrors
 upstream's `UnRARDll.vcxproj`, so `cc` compiles it with MSVC. The precondition is an MSVC C++
 toolchain (Visual Studio Build Tools) rather than `make`.
 
 Dropping `rar-support` is therefore a size and licence choice on Windows, not a workaround for the
-libarchive gap. Dropping the separate `libarchive` feature *is* that workaround: it removes the
-`#[link(name = "archive")]` block and the `build.rs` probe, at the cost of the TAR family, ISO, the
-standalone compressed streams, 7z writing, and `modify`. A bare `--no-default-features` is not a
-valid build in either case.
+libarchive gap. A complete selection such as `--no-default-features --features
+read,zip-read,create,zip-write` excludes both native backends and uses the legacy `Archive`
+facade. It omits the TAR family, ISO, standalone compressed streams, 7z, modification,
+and typed handles. Adding `v2-api` would enable `modify` and libarchive again.
+A bare `--no-default-features` is not a valid build.
 
 **RAR creation without the SDK.** The optional `external-rar-create` feature is unaffected by any
 of the above. It compiles only on a Windows target and shells out to a WinRAR `rar.exe` that you
@@ -135,10 +144,11 @@ read/write ZIP pair is named explicitly. This is the same set the `check-windows
 lane probes.)
 
 Its preconditions are a licensed WinRAR installation and a discoverable `rar.exe`:
-`RarCreator::new` runs `where rar.exe` against `PATH` first, then tries
-`C:\Program Files\WinRAR\rar.exe` and `C:\Program Files (x86)\WinRAR\rar.exe`. Portable or custom
-installs are not auto-detected — either add the directory to `PATH` or construct the creator with
-`RarCreator::with_rar_exe_path`, which bypasses discovery.
+`RarCreator::new` searches `PATH` in-process, skipping empty and relative entries, then tries
+`WinRAR\rar.exe` below `%ProgramFiles%` and `%ProgramFiles(x86)%`. Missing or empty variables
+fall back to `C:\Program Files` and `C:\Program Files (x86)`. For a portable or custom install,
+add an absolute directory to `PATH` or use `RarCreator::with_rar_exe_path`. The explicit path
+must be absolute and name a regular file; `.bat` and `.cmd` shims are refused.
 
 ## Check whether your libarchive can write zstd, lz4, and lzma
 
@@ -181,16 +191,17 @@ Look for `libzstd`, `liblz4`, and `liblzma` in the dependency list.
 
 ### What the failure looks like
 
-If the filter is missing, `Archive::create` fails at construction time with
-`ArchiveError::Format` carrying the target format and libarchive's own message. It does not fall
-back to an external compressor. libarchive registers an external-program fallback and returns
+If a compression filter cannot be registered, creation fails at construction time with
+`ArchiveError::CodecUnavailable`, carrying the codec, target format, and installation
+instructions that include libarchive's message. This covers gzip, bzip2, xz, zstd, lz4, and
+lzma. It does not fall back to an external compressor. libarchive registers an
+external-program fallback and returns
 `ARCHIVE_WARN` from `archive_write_add_filter_zstd` (or `_lz4`, or `_lzma`); the create path in
 `src/ffi/libarchive_wrapper/writer.rs` treats anything other than `ARCHIVE_OK` as fatal, frees the
 handle, and returns the error. So a build with an incomplete libarchive produces no archive at
 all rather than one written by a subprocess.
 
-In particular you will not see `ArchiveError::CodecUnavailable`, despite the name. That variant is
-never constructed on this path.
+Failure to configure the archive container itself still returns `ArchiveError::Format`.
 
 Reading those formats is a separate question from writing them; the per-format read and create
 columns are in
@@ -230,10 +241,16 @@ What changes:
 - `src/ffi/unrar.rs` and `src/ffi/wrapper.rs` are not compiled.
 - `Archive::open` on a RAR or RAR5 file returns `ArchiveError::Unsupported` stating that RAR/RAR5
   support is disabled in this build.
-- libarchive is still required *because the list above keeps the `libarchive` feature on*, and
-  every other format is unchanged. Drop `libarchive` from the list too and you no longer need it
-  installed at all — at the cost of the TAR family, ISO, the standalone compressed streams, 7z
-  *writing*, and `modify` (AD-0071 binds modification to libarchive for every format).
+- libarchive remains required: the list names it explicitly, and `modify` and `v2-api`
+  enable it transitively. To remove that requirement too, disable defaults and omit
+  `libarchive`, `modify`, `v2-api`, and `full`. For example:
+
+```bash
+cargo build --no-default-features --features read,integrity,create,zip-read,zip-write,zip-crypto,sevenzip,sfx
+```
+
+This retains ZIP reading/writing and 7z reading through the legacy facade, while omitting
+the TAR family, ISO, standalone compressed streams, 7z writing, modification, and typed handles.
 
 On Windows you can keep RAR *creation* while dropping the SDK, by adding
 `--features external-rar-create` as shown above: that path contains no RAR compression code and

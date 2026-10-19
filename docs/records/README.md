@@ -42,8 +42,9 @@ where the two conflict:
   its `legacy_log_split:` section resolves DD-/IG- ids cited against the retired logs.
 - Records are **content-immutable**: changes are appended as dated `## Amendment` sections; only
   IDs/paths were changed by the 2026-07-23 migration and the 2026-08-04 DD-/IG- split.
-- **A record at five `## Amendment` sections, or over 400 lines, takes no further amendment.** Its
-  next correction is a new focused record, registered in `index.yaml` with a `mentions:` link back
+- **An unpinned record must stay below five `## Amendment` sections and at or below 400 lines.**
+  The gate fails at the fifth amendment, not the sixth. Before adding a fifth amendment or
+  exceeding 400 lines, write a new focused record, registered in `index.yaml` with a `mentions:` link back
   to the parent. The parent is not rewritten, not split, not deprecated, and its `index.yaml`
   `status:` does not change — this is a rule about where the *next* correction goes, nothing else.
   It is **not** a relaxation of content-immutability and it needed no new licence: the review gate's

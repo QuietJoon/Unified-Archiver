@@ -93,6 +93,8 @@ Additional notes:
 - A C++ compiler is needed for the bundled UnRAR SDK (`rar-support`, enabled
   by default). `build.rs` compiles it through the `cc` crate.
 - The examples below use `v2-api`; include that feature when opting out of defaults.
+  It enables `modify` and therefore `libarchive`, even for a typed read handle.
+  The native-free `read,zip-read` selection uses the legacy `Archive` facade.
 - Linux and Windows have no recorded platform verification run; their setup instructions do not establish tested support. See [verification records](./verification/README.md).
 
 ## 3. Supported Workflows

@@ -25,8 +25,9 @@ its test suite, passed both lint gates, run one of its examples against an archi
 the repository, and produced a build that leaves the RAR backend out. Most of the elapsed time is
 the first compile.
 
-You need a macOS or Linux machine. Those are the two platforms the project tests, and this lesson
-is written for them. Windows can be built, but it needs a different set of steps —
+The commands cover macOS and Linux. Only macOS has recorded verification runs for specific
+revisions; Linux and Windows remain unverified. The default Windows build also has a
+known libarchive writer compile blocker and requires external link configuration —
 [How to satisfy the native build dependencies](../../../how-to/operator/en/install-native-dependencies.md)
 covers it.
 
@@ -99,7 +100,7 @@ Step 1, then run `cargo build` again.
 cargo test
 ```
 
-This is a large suite. Twenty-seven standalone test files sit directly under `tests/`, two further
+This is a large suite. Cargo discovers standalone Rust test files directly under `tests/`; two
 entry points (`tests/integration_tests.rs` and `tests/contract_tests.rs`) pull in the whole
 `tests/integration/` and `tests/contract/` trees, and on top of that cargo runs the unit tests
 compiled into `src/` and every documentation example. Plan for several minutes.
@@ -114,11 +115,20 @@ test result: ok. N passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 A green run is one where every binary ends in `test result: ok.` with `0 failed`, and the
 `cargo test` command itself exits with status `0`.
 
-Two kinds of message are normal in a green run and are not failures. Tests that shell out to
-`zip`, `unzip`, `7z`, `tar`, or `rar.exe` print a skip line when the tool is not installed. Tests
-that measure timing stay switched off unless you ask for them: the performance baselines need
-`UA_PRINT_PERF_BASELINE=1` in the environment, and the one performance assertion in the contract
-suite needs `UA_RUN_PERF_CONTRACT_TEST=1`.
+Install `gzip` and either `7zz` or `7z` before running the suite. The gzip CRC oracle in
+`tests/stream_crc_test.rs` and the directory-carrying 7z fixtures in
+`tests/integration/directory_entry_single_file.rs` and
+`tests/integration/single_entry_defense_parity.rs` fail when their CLI is absent.
+They do not silently skip.
+
+Ordinary timing assertions run without an environment opt-in.
+`UA_PRINT_PERF_BASELINE=1` only enables diagnostic printing in `tests/performance_test.rs`;
+it does not enable its assertions. The integration performance baseline has no such gate.
+The contract spot-check `contract_list_files_performance` is marked `#[ignore]` and runs with
+`cargo test --test contract_tests -- --ignored contract_list_files_performance`.
+The former `UA_RUN_PERF_CONTRACT_TEST` switch is gone. The real external-RAR contract is
+also ignored by default and requires `UA_RAR_EXE` when explicitly selected; absence then
+fails the test. An ignored test's absence from a default run is not a passed check.
 
 ## Step 5 — run just one test file
 
@@ -206,9 +216,17 @@ of `zip-read`, `zip-write`, `sevenzip`, `rar-support` or `libarchive` is named.
 This compile skips the C++ sources entirely, so it is markedly faster. In the resulting build,
 `Archive::open` on a RAR or RAR5 file returns an `Unsupported` error saying RAR/RAR5 support is
 disabled in this build; every other format behaves exactly as before. libarchive is still
-required here only because the list above keeps the `libarchive` feature on — drop it from the
-list and the system library and its `build.rs` probe go away too, at the cost of the TAR family,
-ISO, the standalone compressed streams, 7z *writing*, and `modify`.
+required: the list names it directly, and both `modify` and `v2-api` enable it transitively.
+To build without either native backend, use a complete selection that also omits those
+features and `full`, for example:
+
+```bash
+cargo build --no-default-features --features read,integrity,create,zip-read,zip-write,zip-crypto,sevenzip,sfx
+```
+
+That selection retains ZIP reading/writing and 7z reading through the legacy facade.
+It omits the TAR family, ISO, standalone compressed streams, 7z writing, modification,
+and typed handles. Adding `v2-api` enables libarchive again.
 
 You now have a working development loop. When you change something, the sequence is Step 3,
 Step 5 for the file you touched, Step 4 before you commit, then Steps 6 and 7.

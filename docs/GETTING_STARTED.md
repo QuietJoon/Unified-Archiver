@@ -56,7 +56,9 @@ needed only with the `libarchive` feature; the C++ compiler only with `rar-suppo
 build — `default-features = false, features = ["read", "zip-read"]`, adding `create` **and**
 `zip-write` to create ZIPs (`zip-write` selects the writer backend; `create` compiles the
 public creation methods) — needs neither, and is the crate's minimal supported configuration (AD-0058 `read-minimal`).
-Add `v2-api` to a custom feature selection to use the typed handles in this guide.
+The typed handles in this guide require `v2-api`, which enables `modify` and therefore
+`libarchive`. Adding it to the minimal selection restores the native libarchive requirement.
+To retain the native-free ZIP selection, use the legacy `Archive` facade instead.
 An empty feature set is *not* a valid build: `src/lib.rs` refuses it with a `compile_error!`.
 
 **Platform verification:** macOS has recorded runs for specific revisions.
