@@ -1708,6 +1708,34 @@ impl ZipArchive {
         })
     }
 
+    #[cfg(feature = "v2-api")]
+    pub(crate) fn scan_member_fingerprints(
+        &self,
+        targets: &[crate::backend::PayloadTarget<'_>],
+        sink: &mut dyn crate::member_fingerprints::FingerprintSink,
+    ) -> crate::member_fingerprints::ScanResult {
+        use crate::member_fingerprints::{OP, ScanFailure, read_member};
+        self.reject_if_collapsed(OP)?;
+        let password = self.password.as_ref().map(Password::as_str);
+        let mut result = Ok(());
+        // Hold one cached archive borrow for the entire selection; each selected
+        // central-directory record is decoded once.
+        self.with_zip(|zip| {
+            result = (|| {
+                for target in targets {
+                    sink.checkpoint()?;
+                    check_listing_drift(zip, target.id, target.validated_path)?;
+                    let mut file = open_entry_by_index(zip, target.id, password)
+                        .map_err(|error| ScanFailure::member(target.id, error))?;
+                    read_member(target, &mut file, sink)?;
+                }
+                Ok(())
+            })();
+            Ok(())
+        })?;
+        result
+    }
+
     pub(crate) fn extract_to_stream_by_listing_id(
         &self,
         id: usize,

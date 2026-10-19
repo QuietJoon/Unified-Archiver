@@ -1815,6 +1815,74 @@ impl UnrarArchive {
         }
     }
 
+    #[cfg(feature = "v2-api")]
+    pub(crate) fn scan_member_fingerprints(
+        &self,
+        targets: &[crate::backend::PayloadTarget<'_>],
+        sink: &mut dyn crate::member_fingerprints::FingerprintSink,
+    ) -> crate::member_fingerprints::ScanResult {
+        use crate::member_fingerprints::{OP, ScanFailure};
+        let mut pending: Vec<_> = targets.iter().collect();
+        pending.sort_by_key(|target| target.id);
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let fresh = self.fresh_handle(OP)?;
+        let mut index = 0;
+        let mut next = 0;
+        while next < pending.len() {
+            sink.checkpoint()?;
+            let Some((entry, flags)) = fresh.read_header_with_flags()? else {
+                return Err(listing_drift_eof(index, pending[next].id + 1).into());
+            };
+            if flags & RHDF_SPLITBEFORE != 0 && index > 0 {
+                fresh.skip_entry()?;
+                continue;
+            }
+            let id = index;
+            index += 1;
+            if id != pending[next].id {
+                fresh.skip_entry()?;
+                continue;
+            }
+            let target = pending[next];
+            if entry.path != target.validated_path {
+                return Err(listing_drift_mismatch(id, target.validated_path, &entry.path).into());
+            }
+            sink.begin(target)?;
+            {
+                let mut chunks = |bytes: &[u8]| sink.chunk(target, bytes);
+                let mut ctx = UnrarExtractContext::new(OP, None, 0, None).with_sink(&mut chunks);
+                ctx.begin_file(None);
+                let result = unsafe {
+                    let _guard = unrar_lock()?;
+                    RARSetCallback(
+                        fresh.handle,
+                        Some(unrar_process_callback),
+                        &mut ctx as *mut UnrarExtractContext<'_> as isize,
+                    );
+                    let result =
+                        RARProcessFile(fresh.handle, RAR_TEST, std::ptr::null(), std::ptr::null());
+                    RARSetCallback(fresh.handle, Some(unrar_handle_callback), 0);
+                    result
+                };
+                if let Some(error) = ctx.sink_error.take() {
+                    return Err(ScanFailure::consumer(id, error));
+                }
+                if result != ERAR_SUCCESS {
+                    if let Some(error) = ctx.take_abort_error(&self.path) {
+                        return Err(error.into());
+                    }
+                    return Err(ScanFailure::member(id, fresh.unrar_error(result)));
+                }
+            }
+            sink.finish(target)
+                .map_err(|error| ScanFailure::consumer(id, error))?;
+            next += 1;
+        }
+        Ok(())
+    }
+
     pub fn extract_to_stream_with_limit(
         &self,
         file_path: &str,

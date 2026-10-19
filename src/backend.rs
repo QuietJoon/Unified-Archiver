@@ -565,16 +565,10 @@ pub(crate) trait ReadBackend {
     /// The default returns [`ArchiveError::NotImplemented`] naming the
     /// backend; callers fall back to the per-entry
     /// [`Self::extract_to_stream_by_listing_id`] path, which is correct,
-    /// just quadratic. Only libarchive overrides this — it is the only
-    /// backend whose CRC-less entries can number in the thousands, and the
-    /// only one that must re-decompress from byte zero to reach each of
-    /// them. The ZIP backend's CRC-less set is the AE-2 AES entries, each
-    /// of which is already a random-access seek into an indexed central
-    /// directory; the 7z backend's is the entries written without the
-    /// optional kCRC digest, and sevenz-rust2 materializes the whole TOC
-    /// up front so each seek is an indexed walk rather than a fresh
-    /// decode of the container. A sequential walk would buy either of them
-    /// nothing.
+    /// potentially quadratic. This legacy digest visitor is implemented by
+    /// libarchive. A 7z table of contents does not eliminate repeated solid-block
+    /// decoding: the public fingerprint resolver uses its separate push traversal
+    /// on every backend and never falls back to per-entry reopen.
     fn visit_payloads_by_listing_id(
         &self,
         _targets: &[PayloadTarget<'_>],
@@ -588,6 +582,16 @@ pub(crate) trait ReadBackend {
             ),
         ))
     }
+
+    /// One traversal on one backend handle. Targets are unique listing IDs;
+    /// names only guard against drift. Stop immediately on the first member or
+    /// pass failure, retaining its scope. No staging or per-target reopen fallback.
+    #[cfg(feature = "v2-api")]
+    fn scan_member_fingerprints(
+        &self,
+        targets: &[PayloadTarget<'_>],
+        sink: &mut dyn crate::member_fingerprints::FingerprintSink,
+    ) -> crate::member_fingerprints::ScanResult;
 
     /// Decode `file_path` directly to disk under `dest_path`.
     ///
@@ -670,6 +674,14 @@ pub(crate) trait ReadBackend {
 // these hints help the rare direct callers, not the dyn path.
 #[cfg(feature = "zip-read")]
 impl ReadBackend for crate::ffi::zip_wrapper::ZipArchive {
+    #[cfg(feature = "v2-api")]
+    fn scan_member_fingerprints(
+        &self,
+        targets: &[PayloadTarget<'_>],
+        sink: &mut dyn crate::member_fingerprints::FingerprintSink,
+    ) -> crate::member_fingerprints::ScanResult {
+        Self::scan_member_fingerprints(self, targets, sink)
+    }
     #[cfg(feature = "v2-api")]
     fn collapsed_names(&self) -> Result<Vec<String>> {
         Self::collapsed_names(self)
@@ -793,6 +805,14 @@ impl ReadBackend for crate::ffi::zip_wrapper::ZipArchive {
 
 #[cfg(feature = "sevenzip")]
 impl ReadBackend for crate::ffi::sevenz_wrapper::SevenZArchive {
+    #[cfg(feature = "v2-api")]
+    fn scan_member_fingerprints(
+        &self,
+        targets: &[PayloadTarget<'_>],
+        sink: &mut dyn crate::member_fingerprints::FingerprintSink,
+    ) -> crate::member_fingerprints::ScanResult {
+        Self::scan_member_fingerprints(self, targets, sink)
+    }
     #[inline]
     fn list_files_budgeted(&self, budget: Option<usize>) -> Result<Arc<Vec<ArchiveEntry>>> {
         // OI-0080-003: sevenz-rust2 materializes its full TOC (`archive.files`)
@@ -906,6 +926,14 @@ impl ReadBackend for crate::ffi::sevenz_wrapper::SevenZArchive {
 
 #[cfg(feature = "libarchive")]
 impl ReadBackend for crate::ffi::libarchive_wrapper::LibarchiveArchive {
+    #[cfg(feature = "v2-api")]
+    fn scan_member_fingerprints(
+        &self,
+        targets: &[PayloadTarget<'_>],
+        sink: &mut dyn crate::member_fingerprints::FingerprintSink,
+    ) -> crate::member_fingerprints::ScanResult {
+        Self::scan_member_fingerprints(self, targets, sink)
+    }
     #[inline]
     fn list_files_budgeted(&self, budget: Option<usize>) -> Result<Arc<Vec<ArchiveEntry>>> {
         // Libarchive is metadata-only by MADR-0001; the inherent method keeps
@@ -1104,6 +1132,14 @@ impl ArchiveState {
 
 #[cfg(feature = "rar-support")]
 impl ReadBackend for crate::ffi::wrapper::UnrarArchive {
+    #[cfg(feature = "v2-api")]
+    fn scan_member_fingerprints(
+        &self,
+        targets: &[PayloadTarget<'_>],
+        sink: &mut dyn crate::member_fingerprints::FingerprintSink,
+    ) -> crate::member_fingerprints::ScanResult {
+        Self::scan_member_fingerprints(self, targets, sink)
+    }
     #[inline]
     fn list_files_budgeted(&self, budget: Option<usize>) -> Result<Arc<Vec<ArchiveEntry>>> {
         // OI-0080-003: UnRAR walks headers one at a time (`read_header` +

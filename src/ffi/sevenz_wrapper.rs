@@ -2086,6 +2086,95 @@ impl SevenZArchive {
         Ok(total)
     }
 
+    #[cfg(feature = "v2-api")]
+    pub(crate) fn scan_member_fingerprints(
+        &self,
+        targets: &[crate::backend::PayloadTarget<'_>],
+        sink: &mut dyn crate::member_fingerprints::FingerprintSink,
+    ) -> crate::member_fingerprints::ScanResult {
+        use crate::member_fingerprints::{OP, ScanFailure, ScanResult, read_member};
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let mut reader = self.open_reader(OP)?;
+        let order = self.visit_order(reader.archive())?;
+        let placements = block_placements(reader.archive());
+        let targets: std::collections::BTreeMap<_, _> =
+            targets.iter().map(|target| (target.id, target)).collect();
+        let mut remaining = targets.len();
+        let mut position = 0;
+        let mut stopped: Option<ScanResult> = None;
+        let walk = reader.for_each_entries(|entry, payload| {
+            let step = (|| -> ScanResult {
+                sink.checkpoint()?;
+                let id = *order.get(position).ok_or_else(|| {
+                    ArchiveError::corruption(
+                        self.path.display().to_string(),
+                        "7z fingerprint walk exceeds its file table",
+                    )
+                })?;
+                position += 1;
+                if let Some(target) = targets.get(&id) {
+                    if normalize_path(&entry.name) != target.validated_path {
+                        return Err(ArchiveError::corruption(
+                            self.path.display().to_string(),
+                            format!("Listing drift at entry {id}"),
+                        )
+                        .into());
+                    }
+                    read_member(target, payload, sink)?;
+                    remaining -= 1;
+                } else if placements[id].followed_in_block {
+                    // A solid block shares a decoder. Consume skipped bytes once
+                    // to align the next member, polling cancellation as we go.
+                    let mut read = 0u64;
+                    let mut buf = [0u8; 8192];
+                    loop {
+                        sink.checkpoint()?;
+                        let want = (entry.size.saturating_sub(read).saturating_add(1))
+                            .min(buf.len() as u64) as usize;
+                        let n = payload
+                            .read(&mut buf[..want])
+                            .map_err(|error| ArchiveError::io(OP, self.path.clone(), error))?;
+                        if n == 0 {
+                            break;
+                        }
+                        read = read.saturating_add(n as u64);
+                        if read > entry.size {
+                            break;
+                        }
+                    }
+                    if read != entry.size {
+                        return Err(ArchiveError::corruption(
+                            self.path.display().to_string(),
+                            format!("Cannot align solid block after skipped entry {id}"),
+                        )
+                        .into());
+                    }
+                }
+                Ok(())
+            })();
+            if step.is_err() || remaining == 0 {
+                stopped = Some(step);
+                // Ok(false) stops only the current block upstream. An error
+                // stops the entire traversal, including later decoder setup.
+                return Err(sevenz_rust2::Error::Other(
+                    "fingerprint traversal stopped".into(),
+                ));
+            }
+            Ok(true)
+        });
+        if let Some(result) = stopped {
+            return result;
+        }
+        walk.map_err(|error| ScanFailure::Pass(self.map_walk_error(error, OP)))?;
+        Err(ArchiveError::corruption(
+            self.path.display().to_string(),
+            "7z fingerprint walk did not reach every requested ID",
+        )
+        .into())
+    }
+
     pub(crate) fn extract_to_stream_by_listing_id(
         &self,
         id: usize,

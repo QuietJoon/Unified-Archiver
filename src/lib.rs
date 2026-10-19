@@ -264,6 +264,8 @@ pub(crate) mod extraction;
 /// (DCR-007 / OI-0081-001 / R0080-0061).
 pub(crate) mod fs_identity;
 pub(crate) mod inspection;
+#[cfg(feature = "v2-api")]
+pub(crate) mod member_fingerprints;
 #[cfg(feature = "modify")]
 pub(crate) mod modification;
 /// `Read + Seek` view of a byte range inside a larger file — how an SFX
@@ -346,6 +348,10 @@ pub use format::{ArchiveFormat, FormatCapabilities, Support};
 // public method returning a type the caller cannot name is not a public
 // method (OI-0001-007).
 pub use inspection::{MultipartLayout, SizedContentTotal, ValidationReport};
+#[cfg(feature = "v2-api")]
+pub use member_fingerprints::{
+    MemberFingerprint, MemberFingerprintOptions, MemberFingerprintReport,
+};
 #[cfg(feature = "modify")]
 pub use modification::ModificationOptions; // Phase 6: Archive modification
 pub use options::{

@@ -402,6 +402,48 @@ impl ReadArchive {
         self.state.calculate_archive_crc()
     }
 
+    /// Decode selected regular files once, returning measured sizes and CRC32s
+    /// keyed by listing ID. By default selects every file lacking a header CRC32.
+    ///
+    /// The operation creates no temporary files and retains only a chunk buffer
+    /// plus per-member results. Backend decoder dictionaries and metadata remain
+    /// backend allocations. Solid archives may decode unselected preceding members;
+    /// no requested member is restarted in a separate payload pass.
+    ///
+    /// Preflight failures (invalid IDs, non-files, listing or metadata policy
+    /// failures) return `Err`. Once the traversal starts, inspect the report:
+    /// member failures are ID-keyed; container failures, cancellation and runtime
+    /// limits are pass errors. The first failure stops the walk and leaves explicit
+    /// unvisited IDs. A successful selection does not validate unselected members.
+    ///
+    /// Limits cover the full listing count and selected payload sizes/ratios,
+    /// both declared and measured. Known declared sizes must match the decode.
+    /// `max_sfx_payload_size` is an opening/staging limit and is not applied
+    /// retroactively to this already-open handle. Cancellation is
+    /// checked before listing, between members and at decoded chunk boundaries;
+    /// native header/skip calls and decoder setup may not be interruptible.
+    ///
+    /// ```no_run
+    /// use unified_archive::{MemberFingerprintOptions, Result};
+    /// use unified_archive::v2::ReadArchive;
+    /// # fn example() -> Result<()> {
+    /// let archive = ReadArchive::open("backup.tar.gz")?;
+    /// let report = archive.resolve_member_fingerprints(MemberFingerprintOptions::default())?;
+    /// assert!(report.is_success(), "incomplete fingerprint report: {report:?}");
+    /// for (id, result) in report.entries() {
+    ///     let fingerprint = result.as_ref().expect("success checked above");
+    ///     println!("{id}: {:08x}, {} bytes", fingerprint.crc32(), fingerprint.size());
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn resolve_member_fingerprints(
+        &self,
+        options: crate::MemberFingerprintOptions,
+    ) -> Result<crate::MemberFingerprintReport> {
+        crate::member_fingerprints::resolve(&self.state, options)
+    }
+
     /// Content-multiset digest plus total uncompressed size (mirrors
     /// [`Archive::calculate_content_multiset_digest_and_size`]).
     ///

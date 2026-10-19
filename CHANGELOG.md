@@ -124,6 +124,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `v2::ReadArchive::resolve_member_fingerprints` resolves selected listing IDs,
+  or all regular files lacking header CRC32, in one payload traversal without
+  disk staging. Results include measured sizes, member errors, pass errors and
+  explicit unvisited IDs; caller limits and progress cancellation are honored
+  (AD-0079).
+
 - **`ReadArchive::collapsed_names() -> Result<Vec<String>>`** — sorted ambiguous
   ZIP names from the cached raw directory, without reading payloads or requiring
   a password (ticgit `2a88cd7f`, AD-0078). Metadata-only consumers can refuse a

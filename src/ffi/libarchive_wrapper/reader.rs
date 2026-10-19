@@ -3091,6 +3091,59 @@ impl LibarchiveArchive {
         Ok(())
     }
 
+    /// Push selected payloads from one bound handle, preserving failure scope.
+    #[cfg(feature = "v2-api")]
+    pub(crate) fn scan_member_fingerprints(
+        &self,
+        targets: &[crate::backend::PayloadTarget<'_>],
+        sink: &mut dyn crate::member_fingerprints::FingerprintSink,
+    ) -> crate::member_fingerprints::ScanResult {
+        use crate::member_fingerprints::{OP, read_member};
+        let mut pending: Vec<_> = targets.iter().collect();
+        pending.sort_by_key(|target| target.id);
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let c_path = path_to_cstring_checked(&self.path)?;
+        unsafe {
+            let archive = Self::bound_read_handle(&self.path, self.identity, &c_path, OP)?;
+            let _guard = ReadHandleGuard(archive);
+            let mut entry = std::ptr::null_mut();
+            let mut entry_idx = 0;
+            let mut next = 0;
+            while next < pending.len() {
+                sink.checkpoint()?;
+                match next_header_status(archive, &self.path, &mut entry)? {
+                    HeaderStatus::Eof => return Err(listing_drift_eof(pending[next].id).into()),
+                    HeaderStatus::Ok => {}
+                    HeaderStatus::Warned(message) => {
+                        self.record_backend_warning(libarchive_advisory(OP, message));
+                    }
+                }
+                if entry.is_null() || archive_entry_pathname(entry).is_null() {
+                    checked_data_skip(archive)?;
+                    continue;
+                }
+                let id = entry_idx;
+                entry_idx += 1;
+                if id != pending[next].id {
+                    checked_data_skip(archive)?;
+                    continue;
+                }
+                let target = pending[next];
+                let raw = CStr::from_ptr(archive_entry_pathname(entry)).to_string_lossy();
+                let name = raw_format_name(&raw, self.naming_path(), self.raw_format_bid);
+                if name.as_ref() != target.validated_path {
+                    return Err(listing_drift_mismatch(id, target.validated_path, &name).into());
+                }
+                read_member(target, &mut BorrowedEntryReader::new(archive), sink)?;
+                checked_data_skip(archive)?;
+                next += 1;
+            }
+        }
+        Ok(())
+    }
+
     /// Test archive integrity by verifying checksums for all files
     ///
     /// Streams each file and verifies checksums (libarchive validates during read).

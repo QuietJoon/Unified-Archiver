@@ -447,6 +447,12 @@ records:
     status: active
     file: AD-0078-zip-listing-collapse-diagnostic.md
     mentions: [DCR-009]
+  - id: AD-0079
+    type: AD
+    title: "AD 0079: One-pass member CRC32 and measured size"
+    status: active
+    file: AD-0079-one-pass-member-fingerprints.md
+    mentions: [DCR-011]
   - id: DCR-001
     type: DCR
     title: "Design Change Record"

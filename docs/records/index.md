@@ -72,6 +72,7 @@ Generated view; the authoritative catalogue is [`index.yaml`](index.yaml). See [
 - [AD-0076](AD-0076-dcr-012-version-bump-discharged.md) — AD 0076: the 0.4.0 bump DCR-012 prescribed was performed and tagged
 - [AD-0077](AD-0077-archive-method-deprecation-status.md) — AD 0077: Archive method deprecations have landed; removal remains gated
 - [AD-0078](AD-0078-zip-listing-collapse-diagnostic.md) — AD 0078: Header-only ZIP listing collapse diagnostic
+- [AD-0079](AD-0079-one-pass-member-fingerprints.md) — AD 0079: One-pass member CRC32 and measured size
 
 ## Review-gate Decisions (MADR)
 
