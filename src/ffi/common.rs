@@ -1532,6 +1532,9 @@ mod root_naming_tests {
 
         // The source root's own name is a component like any other —
         // and the one that prefixes every entry in the archive.
+        let root_only = Path::new(OsStr::from_bytes(b"tree\xFF"));
+        reject_non_utf8_relative(fs_path, root_only)
+            .expect_err("an invalid source root must be refused before any child is emitted");
         let bad_root = Path::new(OsStr::from_bytes(b"tree\xFF/fine.txt"));
         reject_non_utf8_relative(fs_path, bad_root)
             .expect_err("an invalid byte in the root component must be refused");

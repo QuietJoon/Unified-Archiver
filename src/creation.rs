@@ -1680,20 +1680,22 @@ mod tests {
     /// entry under a name that was not the source's. The owner ruled
     /// **reject**, so the two agree now.
     ///
-    /// This drives it through the *source root's own name*, which is the
-    /// only non-UTF-8 case reachable from a test on this host. The root
-    /// is walked under the spelling the caller passed in, so the bytes
-    /// survive; a child name comes back out of `read_dir` after the
-    /// filesystem has had its say, and both macOS filesystems here
-    /// refuse to store the bytes (HFS+ rewrites `\xFF` to the literal
-    /// text `%FF`). The child case is covered where it can be covered —
-    /// `ffi::common::non_utf8_relative_paths_are_refused`, on in-memory
-    /// paths.
+    /// This drives it through the *source root's own name* on a filesystem
+    /// that accepts raw byte names. macOS APFS rejects the fixture with
+    /// EILSEQ before archive code runs; HFS+ may rewrite invalid bytes.
+    /// The filesystem dependency is explicit, as in the non-UTF-8 path
+    /// integration tests. Root and child rejection remain covered on every
+    /// Unix host by `ffi::common::non_utf8_relative_paths_are_refused`,
+    /// which uses in-memory paths.
     ///
     /// The root is not a lesser case: its name becomes the top-level
     /// prefix on every entry in the archive.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "requires a filesystem accepting non-UTF-8 directory names; macOS APFS rejects the fixture with EILSEQ"
+    )]
     fn test_recursive_create_rejects_non_utf8_root_name() {
         use std::os::unix::ffi::OsStrExt;
 
