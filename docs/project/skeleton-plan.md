@@ -53,19 +53,32 @@ Additional local commands:
 
 ## Marker Plan
 
-- **STUB markers:** None. Implementation complete for in-scope scenarios; SCN-CRE-04 and SCN-SFX-08 are deferred.
-- **DEFERRED markers:** 8 items (see `docs/project/stub-manifest.md`):
-  - `open_at_offset` — SFX offset-based opening
+- **STUB markers:** None. Neither SCN-CRE-04 nor SCN-SFX-08 is deferred.
+  Creation progress wiring was resolved by OI-025-003; SCN-CRE-04's large-data
+  memory criterion remains unverified and is not core-verified. SCN-SFX-08 is
+  shipped and core-verified as Stage-1 rejection of unknown stubs.
+- **Deferral history:** the eight markers in `docs/project/stub-manifest.md`
+  include closed and accepted work; they are not eight active deferrals:
+  - `open_at_offset` — SFX offset-based opening shipped; conditional staging remains an accepted behavior.
   - `split_size` — Multi-part archive creation
-  - SecStr password migration
+  - Secure password storage — DEF-003 closed 2026-04-17; the current `Password` newtype owns `SecStr`.
   - True streaming extraction — **DEF-004 closed 2026-09-05** (AD-0035 amendment, `1f1cdd7`): every backend streams payloads to a caller-supplied sink via `stream_payload_to_sink_by_listing_id`; ZIP/7z/RAR still buffer for the separate `extract_to_stream` pull API.
   - ZIP modification reliability
-  - Creation progress callbacks (OI-025-003) — RESOLVED: per-entry progress invoked with `total=None` (AD 0021)
+  - Creation progress callbacks (OI-025-003) — RESOLVED: cumulative bytes reported during entries in 64 KiB chunks with `total=None` (AD 0021); this does not establish the large-data memory criterion.
   - Unknown-stub SFX scanning (OI-027-001) — RESOLVED, then **superseded 2026-08-16 (R0070-0076):** unknown stubs are rejected at Stage 1 rather than proceeding to the signature scan. See SCN-SFX-08 in `docs/architecture/scenario-matrix.md`.
   - `ModificationOptions` (AD 0020) — all fields honored: `create_backup`/`backup_suffix`, `preserve_metadata` (modified, accessed, and created timestamps plus Unix permissions on retained regular-file entries — OI-0065-002 resolved; retained directories keep modification time and Unix permissions when preservation is enabled, subject to source/writer support; directory access/creation times are not replayed), `compression` override
-- **Why DEFERRED (not STUB):** These items are explicitly out of MVP scope. The library is functional without them. Distinction between exposed and internal deferrals:
-  - **Exposed implementation with caveats** (shipped behavior is real but constrained): `open_at_offset` — tempfile-backed implementation (closed 2026-04-18); payloads up to the ceiling in AD 0040 are materialized to a temp copy before opening. `open_sfx()` delegates through it.
-  - **Corrected 2026-10-19:** DEF-004 is closed as above; `extract_to_stream` buffering on ZIP/7z/RAR is a documented pull API cost. Split creation (DEF-002) remains deferred, but its option is visible through the public read-only `CompressionOptions::split_size()` accessor: the field is crate-private, has no setter, and any internally constructed `Some(_)` is rejected with `OperationBlocked`. The separate SecStr migration entry is recorded in the stub manifest as DEF-003.
+- **Current scope and caveats:**
+  - `open_at_offset` first tries eligible ZIP, RAR and 7z payloads in place behind
+    executable filenames, subject to signature/offset checks. Libarchive-backed
+    payloads and declined inputs stage a temporary copy under the AD 0040 ceiling.
+    `open_sfx()` uses the same routing. The ceiling bounds only a copy, and
+    `payload_access()` reports the selected route.
+  - DEF-004 is closed as above; `extract_to_stream` buffering on ZIP/7z/RAR is a
+    documented pull API cost. Split creation (DEF-002) remains deferred, but its
+    option is visible through the public read-only `CompressionOptions::split_size()`
+    accessor: the field is crate-private, has no setter, and any internally
+    constructed `Some(_)` is rejected with `OperationBlocked`. Secure password
+    storage is implemented, not a hidden deferral.
 
 ## Risks and Mitigations
 

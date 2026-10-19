@@ -1,7 +1,7 @@
 ---
 type: Design Note
 title: "OI-0075-002 — Snapshot semantics & per-backend caching baseline: cons / pros"
-description: "Status: parked design note."
+description: "Closed: AD-0065 selected Option A, frozen view at first use, on 2026-04-30."
 tags: [design-note, R0075-0004, OI-0075-002]
 timestamp: 2026-04-29T00:00:00Z
 status: active

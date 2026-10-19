@@ -29,6 +29,7 @@ This library has **no persistent state**. It is a stateless library crate with n
 | Extracted files | Archive contents | Destination dir (caller-specified) | Files + directory structure | Caller manages | `extraction.rs` |
 | Temp dir (extract-to-memory, UnRAR) | `extract_to_memory` creates temp dir | OS temp dir | Single file extracted, then read into memory | RAII via `tempfile::TempDir`'s `Drop` (whole tree removed) | `src/ffi/wrapper.rs` |
 | Memory buffer (extract-to-memory, libarchive) | `extract_to_memory` reads directly into memory buffer (no temp dir) | In-memory | Archive data read into `Vec<u8>` | Dropped with owning scope | `src/ffi/libarchive_wrapper.rs` |
+| Per-file staging (libarchive disk extraction) | Each regular-file extraction reserves a sibling path, then libarchive creates it | Beside the destination file | Fully decoded file installed by rename | Explicit cleanup on handled errors; no path-owning drop guard | `src/ffi/libarchive_wrapper/reader.rs` |
 | Temp archive (modification) | `commit_changes` creates new archive | Same directory as source | Modified archive via copy-on-write rewrite | Atomic rename replaces original; temp removed on success | `modification.rs` |
 | Backup archive (modification) | Optional backup before commit | Same directory as source | Copy of original before modification | Caller manages (if backup requested); see [Persistence Overview](README.md#persistence-overview) for backup options and metadata preservation | `modification.rs` |
 | Created archive | `Archive::create` + `finish()` | Caller-specified path | New archive file | Caller manages | `creation.rs` |
@@ -86,18 +87,24 @@ Modification is a public `Archive` workflow (not libarchive-specific). `Archive:
 |---|---|---|
 | UnRAR extract-to-memory | `unrar_mem_` prefix + random suffix (`tempfile::TempDir`) | Collision-free creation (`tempfile` random suffix and exclusive directory creation) |
 | Modification temp | `{original_name}.tmp.{pid}.{nanos}.{counter}` | Very low (PID + wall-clock nanos + process-wide atomic counter, same directory) |
+| Libarchive disk extraction | `{stem}.ua-stage.` + random suffix | Placeholder is created exclusively, then removed before libarchive creates by name; that handoff retains a path race |
 
 ### Cleanup Guarantees
 
-- All temp artifacts use RAII, owned by concrete `tempfile` types rather than by a shared in-crate
-  guard: `tempfile::TempDir` for UnRAR extract-to-memory staging, `tempfile::TempPath` for staged
-  SFX payloads (held in `Archive::_backing_tempfile`, so it lives exactly as long as the handle) and
-  for UnRAR single-entry writes, and `tempfile::NamedTempFile` behind `AtomicOutputFile` /
-  `write_entry_atomically` for per-file extraction writes (renamed into place on commit, unlinked on
-  drop)
-- Cleanup occurs even on error paths and panics
-- Modification is the one exception: it builds its own `{original_name}.tmp.{pid}.{nanos}.{counter}`
-  sibling and removes it explicitly on failure rather than relying on a `Drop` guard
+- Several paths own artifacts through `tempfile`: `TempDir` for UnRAR memory/pull
+  staging, `TempPath` for staged SFX payloads and UnRAR per-file writes, and
+  `NamedTempFile` behind `AtomicOutputFile` for ZIP/7z extraction. Their drop
+  implementations attempt cleanup on ordinary errors and unwinding panics.
+- Libarchive disk extraction is different. `build_staging_path` creates a
+  `{stem}.ua-stage.*` placeholder, detaches its `TempPath`, and removes the
+  placeholder so libarchive can create the file at that name. Both extraction
+  routes explicitly remove staging files on handled errors. No drop guard owns
+  the path during decoding, so a panic between creation and rename can leave it.
+- Modification also builds its own `{original_name}.tmp.{pid}.{nanos}.{counter}`
+  sibling. It tracks ownership and attempts explicit cleanup on handled failure;
+  it does not gain panic cleanup from a path-owning drop guard.
+- Drop-based cleanup is best effort and does not run after an abort, forced
+  process termination or power loss. No route promises recovery from those events.
 - The `TempDirGuard` this section named previously was removed — see
   `docs/records/AD-0059-r0069-wide-modular-design-closure.md` (R0001-0094). `src/ffi/common.rs` now
   owns `AtomicOutputFile`, `write_entry_atomically`, path normalization and CRC helpers

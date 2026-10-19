@@ -11,6 +11,11 @@ status: active
 
 **Status:** research note, evaluated 2026-06-10. **Verdict: hold — no adoption path today; re-evaluate on the triggers in §7.** No code change, no dependency change.
 
+**Scope update, 2026-10-19:** `.tar.zst` creation has shipped through libarchive.
+Standalone `.zst` creation is out of scope under AD-0018, reaffirmed 2026-09-05;
+it is not pending v0.4 work. The external-library maturity observations below
+remain the dated June research snapshot, not a current reassessment.
+
 ## 1. What was evaluated
 
 - Repository: <https://github.com/trifectatechfoundation/libzstd-rs-sys>
@@ -43,7 +48,8 @@ status: active
 
 ## 4. Why there is no insertion point in unified-archive today
 
-All zstd capability in this crate (`.zst` and `.tar.zst` read/extract) flows through exactly one path:
+The crate's zstd capabilities (`.zst` and `.tar.zst` read/extract, plus
+`.tar.zst` creation) use libarchive:
 
 ```
 unified-archive ──build.rs/pkg-config──▶ system libarchive (dylib=archive)
@@ -54,14 +60,24 @@ unified-archive ──build.rs/pkg-config──▶ system libarchive (dylib=arch
 - A Cargo `[patch]` cannot help: it only redirects Rust crates in our dependency graph. The system `libarchive.dylib` was compiled and dynamically linked against C libzstd long before our build runs; nothing at the Cargo level changes that.
 - The only way to put `libzstd-rs-sys` underneath this crate is to **rebuild libarchive from source** against the Rust static `.a` — abandoning the pkg-config/Homebrew system-library model for a vendored per-platform libarchive build, all to obtain a slightly slower, not-yet-battle-tested decoder. The risk/reward is upside-down.
 
-## 5. The scenario where it becomes relevant: v0.4 zstd create
+## 5. Creation routes: shipped compound format and historical alternative
 
-`.zst` / `.tar.zst` **creation** was deferred to v0.4 (R0075-0031), planned through libarchive's `archive_write_add_filter_zstd`. **Partly shipped:** `.tar.zst` creation landed by exactly that route (`archive_write_add_filter_zstd` in `src/ffi/libarchive_wrapper/writer.rs`); standalone `.zst` creation remains unimplemented. The Route B reasoning below is kept as live analysis for the standalone case. Two routes exist for that work:
+`.tar.zst` creation shipped through `archive_write_add_filter_zstd` in
+`src/ffi/libarchive_wrapper/writer.rs`. Standalone `.zst` remains read-only by
+AD-0018's scope decision; its former creation deferral is closed. The two routes
+considered in the June evaluation therefore have different present status:
 
-- **Route A (planned):** wire `archive_write_add_filter_zstd` through the existing libarchive FFI layer. No new dependency; consistent with how every other libarchive-backed format works here.
-- **Route B (alternative):** bypass libarchive for zstd and use a pure-Rust zstd implementation directly. This is the only route in which the Trifecta work matters to this project — and even then the dependency would be the safe `zstd` crate (Trifecta's fork, once published/upstreamed), **never** the bare `-sys` crate.
+- **Route A (shipped for TAR.ZST):** the existing libarchive FFI layer selects
+  the zstd write filter. No Rust zstd dependency was added.
+- **Route B (historical alternative):** bypass libarchive with a Rust zstd
+  implementation. This is not live standalone-creation work. Any future backend
+  proposal would first need a new architecture decision; standalone creation
+  would additionally require the owner to change AD-0018's scope ruling.
 
-Route B is blocked today on exactly the immature half: creation is the **encoder** path, and the encoder is the raw-c2rust, unsafe-heavy part. Adopting it now would trade libarchive's battle-tested C encoder for an uncleaned machine translation — backwards on safety, the stated motivation.
+The June evaluation also rejected Route B on maturity grounds: creation needed
+the encoder, then described as mostly raw c2rust output. That observation is
+historical evidence to recheck if a future proposal is authorized, not a current
+claim about the external library.
 
 Existing pure-Rust alternative for comparison: `ruzstd` (decoder-focused, 1.4–3.5× slower than C, no encoder parity). Not compelling for either route.
 
@@ -72,17 +88,23 @@ Existing pure-Rust alternative for comparison: `ruzstd` (decoder-focused, 1.4–
 
 ## 7. Decision and re-evaluation triggers
 
-**Hold.** Do not adopt, do not add a dependency, keep Route A (libarchive `archive_write_add_filter_zstd`) as the v0.4 plan of record.
+**Hold.** No dependency adoption is authorized by this note. Route A already
+serves TAR.ZST creation; there is no remaining standalone-create plan of record.
 
 Re-evaluate when **both** of these become true:
 
-1. **Architecture motivation:** the project decides v0.4+ zstd create should be pure-Rust (e.g. to drop the system-libarchive dependency for zstd, enable static/portable builds, or extend the memory-safety boundary). At that point compare the safe `zstd` fork against `ruzstd` — not the `-sys` crate directly.
+1. **Architecture motivation:** the project authorizes investigation of a Rust
+   backend for an offered zstd capability. A standalone-creation proposal also
+   needs an owner change to AD-0018; technical feasibility does not reopen scope.
+   Compare the available safe APIs and their supported operations at that time.
 2. **Library maturity:** `libzstd-rs-sys` ships a tagged stable release on crates.io with a **cleaned-up encoder** (Milestone 4 done), and/or the Trifecta backend is upstreamed into the mainline `zstd` crate.
 
 Bellwether to watch: `zlib-rs` reached production via exactly this path (clean-up → crates.io → adopted as a `flate2` backend). zstd-rs is on the same trajectory but is at the start of it.
 
 ## Related
 
-- R0075-0031 / v0.4 deferral of `.zst` / `.tar.zst` create (`src/format.rs`, `TarZst` / `Zst` doc comments)
+- AD-0018 — standalone compressor creation remains out of scope; R0075-0031's
+  creation deferral closed while TAR.ZST creation shipped (`src/format.rs`,
+  `TarZst` / `Zst` docs, and `src/ffi/libarchive_wrapper/writer.rs`)
 - `build.rs` — pkg-config discovery and `dylib=archive` linkage (the sole zstd entry point)
 - OI-0058-001 — feature-first footprint split (a future facade-crate split would change where a pure-Rust zstd backend could slot in)

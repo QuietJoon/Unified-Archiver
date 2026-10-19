@@ -29,7 +29,10 @@ Dependency-ordered implementation slices with risk notes. Retrospective — all 
 **Risk notes:**
 - UnRAR sequential iterator exhaustion required entry caching (OnceCell) — AD 0004
 - CRC32 for libarchive-backed formats required on-the-fly computation (no header access)
-- Multi-part RAR handled automatically by UnRAR; ZIP read via ZipReader, 7z read via SevenZ — multi-part detection present but extraction untested for ZIP/7z
+- Multi-part RAR is handled by UnRAR. Numeric 7z sets read through `VolumeChain`;
+  `tests/sevenz_multivolume_test.rs` covers byte-for-byte extraction against an
+  unsplit archive, integrity and incomplete-set refusals. Split ZIP has filename
+  detection only; extraction across its parts is not implemented.
 
 ### Slice 3: Extraction (Phase 4)
 **Dependencies:** Slice 2
@@ -49,8 +52,13 @@ Dependency-ordered implementation slices with risk notes. Retrospective — all 
 - libarchive write API integration required careful resource management (archive_write_close + free)
 - Creation backends: libarchive for TAR variants and 7z; ZipWriter (Rust `zip` crate) for ZIP
 - RAR creation via external WinRAR CLI deferred — Windows-only, requires licensed WinRAR, behind `external-rar-create` feature flag
-- `split_size` option exists but is not honored by any writer — IG-005-08
-- Creation progress callback is invoked per-entry by both ZIP and libarchive backends with `total=None` (OI-025-003 resolved, AD 0021)
+- `split_size` is a private reserved field with a read-only accessor and no setter.
+  Public construction leaves it `None`; validation rejects any internally
+  constructed `Some(_)` before opening a writer. Split creation remains deferred.
+- Both ZIP and libarchive invoke creation progress during payload writes in
+  64 KiB chunks, reporting cumulative bytes and `total=None`; empty entries
+  still notify. OI-025-003 resolved callback wiring; large-data peak-memory
+  verification remains separate under SCN-CRE-04.
 - Creation encryption is blocked for every format per MADR-0027: `Archive::create` with `password: Some(_)` returns `ArchiveError::OperationBlocked`. Encrypted *reads* remain supported via `Archive::open_encrypted()`.
 
 ### Slice 5: Modification (Phase 6)
@@ -82,8 +90,8 @@ Dependency-ordered implementation slices with risk notes. Retrospective — all 
 | libarchive-backed `open_at_offset` stages a tempfile copy | Copy cost scales with payload size, within the staging ceiling; ZIP, RAR and 7z already have in-place routes | Accepted staging behavior (DCR-015 amendment 2026-09-05); no pending libarchive offset-opening work |
 | Modify-mode comment/xattr propagation | Comments and extended attributes still not carried through modify-mode commits on non-ZIP backends | Extend `commit_changes()` metadata pass to comments/xattrs |
 | ~~ZIP modification partially reliable~~ | ~~Some scenarios ignore-gated~~ | **Ruled** (AD 0071, owner ruling 2026-09-02): modify mode reads ZIP through libarchive permanently and the ZIP-native pipeline is not coming, so this is an accepted asymmetry rather than debt. DEF-005's caveats (ZIP64 above 4 GiB, encrypted-ZIP re-encryption, crash-recovery journaling) stand as a caveat list against the pipeline that is staying. |
-| `ZipReader::list_files_for_limits` lacks optimization | Full CRC32 computed unnecessarily | Add metadata-only listing method |
-| ~~Secure password handling not integrated~~ | ~~Passwords stored as `Option<String>` on heap; secstr crate imported but not wired into password fields~~ | **Resolved** (OI-0057-003, 2026-04-17): `ExtractionOptions.password` and `CompressionOptions.password` are `Option<SecStr>`; UnRAR/WinRAR wrappers intern passwords as `SecStr` and decode only at the FFI boundary. |
-| `split_size` public but unused | API advertises non-functional feature | Implement or narrow API surface |
-| Creation progress callbacks (OI-025-003 resolved) | Per-entry progress now invoked during creation with `total=None` (AD 0021) | Resolved |
+| ZIP listing optimization claim discharged | `ZipArchive::list_files_budgeted` reads CRC32 from central-directory metadata and memoises its listing; no payload hashing occurs | No new metadata-only method is needed. `ZipReader` is a backend enum variant, not a type with `list_files_for_limits`. |
+| ~~Secure password handling not integrated~~ | ~~Passwords stored as `Option<String>` on heap; secstr crate imported but not wired into password fields~~ | **Resolved** (OI-0057-003, 2026-04-17): options and UnRAR/WinRAR wrappers store `Option<Password>`. The crate's `Password` newtype owns a `SecStr`, zeroizes on drop and redacts diagnostics; `SecStr` is an implementation detail. |
+| Split archive creation | No writer implements it; the API exposes only the reserved value's getter | DEF-002 remains deferred. The private field has no setter, and `Some(_)` is actively rejected; narrowing the public options surface is already done. |
+| Creation progress callbacks (OI-025-003 resolved) | Chunked cumulative-byte progress during creation with `total=None` (AD 0021) | Wiring resolved; SCN-CRE-04 peak-memory measurement remains separate |
 | `ModificationOptions` wired (AD 0020) | `create_backup`/`backup_suffix` honored; `preserve_metadata` preserves modified, accessed, and created timestamps plus Unix permissions on retained regular-file entries (OI-0065-002 resolved). With preservation enabled, retained directories keep modification time and Unix permissions subject to source/writer support; ZIP archive-level comments are preserved. Directory access/creation times, per-entry comments and arbitrary xattrs are not replayed. | See `Limitations.md` §2 for the current preservation inventory and accepted caveats |
