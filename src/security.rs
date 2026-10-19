@@ -1688,42 +1688,39 @@ mod tests {
 
     #[test]
     fn test_sanitize_normal_path() -> std::io::Result<()> {
-        let dest = PathBuf::from("/tmp/test_unified_archive_normal");
-        std::fs::create_dir_all(&dest)?;
+        let temp = tempfile::tempdir()?;
+        let dest = temp.path().canonicalize()?;
 
         let result =
             sanitize_entry_path("subdir/file.txt", &dest).expect("Sanitization should succeed");
         assert_eq!(result, dest.join("subdir/file.txt"));
 
-        let _ = std::fs::remove_dir_all(&dest);
         Ok(())
     }
 
     #[test]
     fn test_sanitize_path_traversal() -> std::io::Result<()> {
-        let dest = PathBuf::from("/tmp/test_unified_archive_traversal");
-        std::fs::create_dir_all(&dest)?;
+        let temp = tempfile::tempdir()?;
+        let dest = temp.path().canonicalize()?;
 
         // Parent directory references should be removed
         let result =
             sanitize_entry_path("../../etc/passwd", &dest).expect("Sanitization should succeed");
         assert_eq!(result, dest.join("etc/passwd"));
 
-        let _ = std::fs::remove_dir_all(&dest);
         Ok(())
     }
 
     #[test]
     fn test_sanitize_absolute_path() -> std::io::Result<()> {
-        let dest = PathBuf::from("/tmp/test_unified_archive_absolute");
-        std::fs::create_dir_all(&dest)?;
+        let temp = tempfile::tempdir()?;
+        let dest = temp.path().canonicalize()?;
 
         // Absolute path should be converted to relative
         let result =
             sanitize_entry_path("/etc/passwd", &dest).expect("Sanitization should succeed");
         assert_eq!(result, dest.join("etc/passwd"));
 
-        let _ = std::fs::remove_dir_all(&dest);
         Ok(())
     }
 
