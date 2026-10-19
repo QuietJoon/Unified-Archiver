@@ -104,3 +104,36 @@ should be decided in an amendment.
 
 Nothing in the tree changes today. `docs/CAPABILITY_MATRIX.md` records the
 per-format difference so a caller can see it rather than discover it under load.
+
+## Amendment (2026-10-19, error state survives individual calls)
+
+The source audit and damaged-payload regression for ticket `6830d822` correct
+two premises above. The vendored SDK has a process-global `ErrHandler` and
+lazily initialized Rijndael and RAR3 decoding tables. The claimed file-pointer
+registry was not found: `File::RemoveCreated` is only declared. Individual
+FFI calls are not self-contained. `ErrHandler` retains errors until
+`RAROpenArchiveEx` resets it, and a handle's `Cmd.DllError` survives into its
+next header read. The mutex serializes native access; it does not isolate
+those errors between operations. The earlier unconditional no-contamination
+claim is withdrawn.
+
+For non-solid integrity scans, the selected repair reopens through
+`fresh_handle` after a damaged member and seeks past the completed listing
+positions, folding split continuations. This preserves password and identity
+checks and tests each remaining member once. Calling `RAR_SKIP` on the failed
+handle cannot recover: the error is sticky and `RAR_TEST` has already advanced
+past the tested member. A damaged solid scan returns `IntegrityScanAborted`
+because later members depend on shared decoder state.
+
+Two alternatives were considered. Resetting errors in vendored `dll.cpp`
+would require a maintained SDK patch and a wider error-semantics audit.
+Holding an operation-wide lock alone cannot reset a single-thread failure.
+Reopening is therefore the bounded wrapper repair for this ticket; it costs
+one header walk per damaged member and leaves the vendored SDK unchanged.
+
+Cross-thread error isolation remains ticket `b614375a`. Its preferred route is
+an explicit operation guard passed to internal FFI helpers, while public
+callback re-entry retains its refusal. A generally reentrant mutex would also
+admit the callbacks this record deliberately rejects; a worker process offers
+stronger isolation but requires a separate protocol and lifecycle design.
+This amendment does not claim that either has been implemented.

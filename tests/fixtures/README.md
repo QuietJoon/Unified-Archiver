@@ -4,6 +4,29 @@ Test archives for validating CRC32 extraction and unified interface.
 
 ## Files
 
+### RAR integrity fixtures
+
+`integrity_{stored,compressed,solid}.rar` contain `a.txt` through `d.txt`,
+each holding 128 repetitions of `integrity payload for <name>\n`.
+The matching `_damaged.rar` files flip exactly one byte in the second file's
+payload, preserving every header. Generate them manually with
+`TMPDIR=<project scratch directory> python3 scripts/generate-rar-integrity-fixtures.py`;
+the generator requires RARLAB `rar` and is never part of the build or test pipeline.
+
+Verified with `unrar t` 7.23: all healthy variants pass; the stored and compressed
+damaged variants report only `b.txt`; the solid damaged variant reports `c.txt`
+and `d.txt` because the changed compressed state carries into later members.
+The tests require a complete per-file report for non-solid damage and an
+`IntegrityScanAborted` result at the backend's first observed solid failure.
+Solid coverage exercises the backend directly.
+
+`integrity_split_damaged.part{1,2,3}.rar` copy the committed
+`test_multivol_tail` set, with one flipped payload byte in volume 1.
+`unrar t` reports only `volume_payload.bin` as damaged and validates
+`tail_marker.txt`. The same Python generator reproduces this variant from
+the healthy set. Its integrity report must contain one failure and one pass,
+even when recovery exposes the split file's continuation headers.
+
 ### test_file.txt
 - **Content**: `Hello, RAR World!\n`
 - **Size**: 18 bytes

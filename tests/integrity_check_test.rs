@@ -2,6 +2,123 @@
 // cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 mod common;
 
+#[cfg(all(feature = "integrity", feature = "rar-support"))]
+#[test]
+#[serial_test::file_serial(rar)]
+fn test_integrity_check_rar_recovers_after_damaged_payload() {
+    for mode in ["stored", "compressed"] {
+        for damaged in [false, true] {
+            let suffix = if damaged { "_damaged" } else { "" };
+            let path = format!("tests/fixtures/integrity_{mode}{suffix}.rar");
+            let archive = Archive::open(&path).expect("open integrity fixture");
+            let report = archive.validate_integrity().expect("complete RAR scan");
+            assert_eq!(report.total_files(), 4, "{path}");
+            assert_eq!(report.validated(), if damaged { 3 } else { 4 }, "{path}");
+            assert_eq!(
+                report.failed(),
+                if damaged { vec!["b.txt"] } else { vec![] },
+                "{path}"
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "integrity", feature = "rar-support"))]
+#[test]
+#[serial_test::file_serial(rar)]
+fn test_integrity_check_rar_recovers_at_each_position() {
+    // Independent payload markers let this test damage each stored file,
+    // including consecutive failures and the last file, without editing headers.
+    let original = std::fs::read("tests/fixtures/integrity_stored.rar").unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    for mask in 1u8..16 {
+        let mut bytes = original.clone();
+        let mut expected = Vec::new();
+        for (index, letter) in "abcd".chars().enumerate() {
+            if mask & (1 << index) != 0 {
+                let name = format!("{letter}.txt");
+                let marker = format!("integrity payload for {name}\n");
+                let offset = bytes
+                    .windows(marker.len())
+                    .position(|w| w == marker.as_bytes())
+                    .unwrap();
+                bytes[offset] ^= 1;
+                expected.push(name);
+            }
+        }
+        let path = temp.path().join(format!("damaged-{mask}.rar"));
+        std::fs::write(&path, bytes).unwrap();
+        let archive = Archive::open(&path).unwrap();
+        let report = archive.validate_integrity().expect("complete RAR scan");
+        assert_eq!(report.failed(), expected, "mask {mask}");
+        assert_eq!(report.validated(), 4 - expected.len(), "mask {mask}");
+    }
+}
+
+#[cfg(all(feature = "integrity", feature = "rar-support"))]
+#[test]
+#[serial_test::file_serial(rar)]
+fn test_integrity_check_damaged_solid_rar_is_incomplete() {
+    let healthy = Archive::open("tests/fixtures/integrity_solid.rar").unwrap();
+    assert_eq!(healthy.validate_integrity().unwrap().validated(), 4);
+    // Exercise the backend scan's own incomplete-scan outcome.
+    let archive = unified_archive::ffi::wrapper::UnrarArchive::open(
+        "tests/fixtures/integrity_solid_damaged.rar",
+    )
+    .unwrap();
+    match archive.test_integrity() {
+        Err(ArchiveError::IntegrityScanAborted {
+            entry,
+            failed_before_abort,
+            ..
+        }) => {
+            // `unrar t` independently reports c.txt and d.txt as damaged.
+            // Shared solid state means we stop at the first failing member.
+            assert_eq!(entry, "c.txt");
+            assert_eq!(failed_before_abort, ["c.txt"]);
+        }
+        other => panic!("expected incomplete scan, got {other:?}"),
+    }
+}
+
+#[cfg(all(feature = "integrity", feature = "rar-support"))]
+#[test]
+#[serial_test::file_serial(rar)]
+fn test_integrity_check_damaged_split_rar_counts_each_file_once() {
+    let temp = tempfile::tempdir().unwrap();
+    for damage_tail in [false, true] {
+        for part in 1..=3 {
+            let name = format!("integrity_split_damaged.part{part}.rar");
+            let mut bytes = std::fs::read(format!("tests/fixtures/{name}")).unwrap();
+            if damage_tail && part == 3 {
+                let marker = b"tail marker after the split file\n";
+                let offset = bytes
+                    .windows(marker.len())
+                    .position(|w| w == marker)
+                    .unwrap();
+                bytes[offset] ^= 1;
+            }
+            std::fs::write(temp.path().join(name), bytes).unwrap();
+        }
+        let archive = Archive::open(temp.path().join("integrity_split_damaged.part1.rar")).unwrap();
+        let report = archive
+            .validate_integrity()
+            .expect("resume beyond split damage");
+        let expected = if damage_tail {
+            vec!["volume_payload.bin", "tail_marker.txt"]
+        } else {
+            vec!["volume_payload.bin"]
+        };
+        assert_eq!(report.total_entries(), 2);
+        assert_eq!(report.failed(), expected);
+        assert_eq!(report.validated(), usize::from(!damage_tail));
+        assert_eq!(
+            report.validated() + report.failed().len(),
+            report.total_entries()
+        );
+    }
+}
+
 // Test archive integrity checking with validate_integrity()
 
 #[cfg_attr(not(feature = "integrity"), allow(unused_imports))]

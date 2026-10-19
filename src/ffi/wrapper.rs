@@ -48,17 +48,17 @@ fn filetime_to_system_time(low: u32, high: u32) -> Option<SystemTime> {
 
 /// Process-wide serialization lock for UnRAR FFI calls.
 ///
-/// The UnRAR C library maintains mutable global state (parser buffers,
-/// encryption tables, error codes) that is not safe to touch from multiple
+/// The UnRAR C library maintains mutable global state (encryption tables and
+/// error codes) that is not safe to touch from multiple
 /// threads even when the threads operate on *different* archive handles.
 /// Guard every FFI entry point with this mutex to prevent the cross-thread
 /// CRC / header corruption observed in concurrent-use testing.
 ///
 /// The lock is acquired at small scopes (one `unsafe { ffi_call() }` each),
 /// so throughput is only affected when multiple threads actually contend.
-/// Poisoning is recovered by reading past the poison — each FFI call is
-/// stateless with respect to the poisoned thread's archive handle, so there
-/// is no cross-contamination risk.
+/// Poisoning is recovered by reading past the poison. This serializes native
+/// access but does not isolate error state across calls: ErrHandler is sticky
+/// until the next open. Whole-operation isolation is tracked by b614375a.
 static UNRAR_LOCK: Mutex<()> = Mutex::new(());
 
 thread_local! {
@@ -1787,92 +1787,107 @@ impl UnrarArchive {
     ///
     /// Uses RAR's test mode to verify CRC32 checksums for all files.
     /// Returns a list of file paths that failed verification.
+    /// Non-solid archives resume on a fresh handle after a damaged member.
+    /// Damage in a solid archive returns [`ArchiveError::IntegrityScanAborted`]:
+    /// later members depend on decoder state that can no longer be trusted.
     pub fn test_integrity(&self) -> Result<Vec<String>> {
         let mut failed_files = Vec::new();
+        // Only non-solid recovery needs a listing to replay. A solid scan
+        // stops at the first damaged member without replaying a prefix.
+        let listing = if self.is_solid()? {
+            None
+        } else {
+            Some(self.list_files()?)
+        };
+        let mut fresh = self.fresh_handle(crate::error::ops::VALIDATE_INTEGRITY)?;
+        let mut entry_idx = 0;
+        // Logical listing position after the last tested entry. On recovery,
+        // seek past this prefix without testing any member a second time.
+        let mut resume_from = 0;
 
-        // Open a fresh handle for testing (preserves password for encrypted archives)
-        let fresh = self.fresh_handle(crate::error::ops::VALIDATE_INTEGRITY)?;
+        while let Some((entry, flags)) = fresh.read_header_with_flags()? {
+            // A recovery walk uses RAR_SKIP, which exposes continuation
+            // headers that RAR_TEST normally consumes internally. Fold them
+            // exactly as the listing and extraction walks do.
+            if flags & RHDF_SPLITBEFORE != 0 && entry_idx > 0 {
+                fresh.skip_entry()?;
+                continue;
+            }
+            let current_idx = entry_idx;
+            entry_idx += 1;
+            if let Some(listing) = &listing {
+                match listing.get(current_idx) {
+                    Some(expected) if expected.path == entry.path => {}
+                    Some(expected) => {
+                        return Err(listing_drift_mismatch(
+                            current_idx,
+                            &expected.path,
+                            &entry.path,
+                        ));
+                    }
+                    None => return Err(listing_drift_extra(current_idx, listing.len())),
+                }
+            }
 
-        // Count of entries actually submitted to RAR_TEST, for the
-        // partial-progress error if cursor recovery later fails (R0080-0020).
-        let mut tested: usize = 0;
-
-        while let Some(entry) = fresh.read_header()? {
             // R0070-0053: directories and link entries are not part of
             // the regular-file payload, and extraction policy skips
             // them. Including them in the integrity walk would
             // exercise RAR's link-target metadata path instead of the
             // payload CRC32.
-            if entry.is_directory()
+            if current_idx < resume_from
+                || entry.is_directory()
                 || matches!(entry.entry_type, EntryType::Symlink | EntryType::HardLink)
             {
                 fresh.skip_entry()?;
                 continue;
             }
-            tested += 1;
-
             // Test the file using RAR_TEST mode
-            unsafe {
+            let result = unsafe {
                 // Serialize UnRAR FFI calls (global state is not thread-safe).
                 let _guard = unrar_lock()?;
-                let result = RARProcessFile(
+                RARProcessFile(
                     fresh.handle,
                     RAR_TEST, // Test mode - verifies CRC32 without extracting
                     std::ptr::null(),
                     std::ptr::null(),
-                );
-
-                if result != ERAR_SUCCESS {
-                    // R0080-0021: classify the RAR_TEST failure through the
-                    // shared error map instead of treating every non-success
-                    // as a damaged file. A wrong/missing password or an
-                    // I/O-shaped SDK fault is a whole-operation error, not
-                    // per-entry CRC corruption, so surface it immediately and
-                    // let the caller retry/diagnose. Only a data- or
-                    // archive-integrity failure counts as a damaged entry we
-                    // record and keep walking past.
-                    //
-                    // The test ran on `fresh`, so an abort its callback
-                    // recorded — a volume UnRAR asked for and could not open —
-                    // is in `fresh`'s context, not this handle's (ticgit
-                    // f8a4c499: asking `self` turned it into a bare
-                    // `ERAR_EOPEN` I/O error).
-                    match result {
-                        ERAR_BAD_DATA | ERAR_BAD_ARCHIVE => {
-                            failed_files.push(entry.path.clone());
-                        }
-                        _ => return Err(fresh.unrar_error(result)),
-                    }
-
-                    // R0075-0060: force an explicit RAR_SKIP so the next
-                    // `read_header` lands on the following entry rather than
-                    // re-reading or stalling on this one.
-                    let skip_result =
-                        RARProcessFile(fresh.handle, RAR_SKIP, std::ptr::null(), std::ptr::null());
-                    if skip_result != ERAR_SUCCESS {
-                        // R0080-0020: the recovery skip failed, so the handle
-                        // can no longer be advanced and the remaining entries
-                        // cannot be tested. Return a typed error carrying how
-                        // many entries were tested and the damaged files found
-                        // so far — never an `Ok` list the caller would read as
-                        // a complete integrity result.
-                        return Err(ArchiveError::operation_blocked(
-                            crate::error::ops::VALIDATE_INTEGRITY,
-                            format!(
-                                "RAR integrity walk could not advance past a damaged entry in {} after testing {} entr{} (recovery skip failed: {}); damaged files found so far: [{}]",
-                                self.path.display(),
-                                tested,
-                                if tested == 1 { "y" } else { "ies" },
-                                map_unrar_error(skip_result, &self.path),
-                                failed_files.join(", ")
-                            ),
+                )
+            };
+            resume_from = entry_idx;
+            match result {
+                ERAR_SUCCESS => {}
+                ERAR_BAD_DATA | ERAR_BAD_ARCHIVE => {
+                    failed_files.push(entry.path.clone());
+                    if fresh.is_solid()? {
+                        return Err(ArchiveError::integrity_scan_aborted(
+                            self.path.display().to_string(),
+                            entry.path,
+                            "RAR solid decoder state cannot be trusted after a damaged member",
+                            failed_files,
                         ));
                     }
-                    continue;
+                    // UnRAR's process-global ErrHandler and per-handle
+                    // DllError survive a failed test. Only opening a new
+                    // handle clears both. RAR_TEST has also already advanced
+                    // the cursor, so skipping on the failed handle would
+                    // skip the *next* file (6830d822).
+                    //
+                    // Drop outside the FFI lock, then reopen with the password
+                    // and identity checks intact. Non-solid RAR_SKIP seeks
+                    // over payloads without decoding the damaged prefix.
+                    drop(fresh);
+                    fresh = self.fresh_handle(crate::error::ops::VALIDATE_INTEGRITY)?;
+                    entry_idx = 0;
                 }
+                // Password, volume and I/O failures remain operation errors.
+                // The callback's missing-volume record belongs to `fresh`.
+                _ => return Err(fresh.unrar_error(result)),
             }
         }
-
+        if let Some(listing) = listing
+            && entry_idx != listing.len()
+        {
+            return Err(listing_drift_eof(entry_idx, listing.len()));
+        }
         Ok(failed_files)
     }
 }
