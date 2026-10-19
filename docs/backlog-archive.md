@@ -5,7 +5,7 @@ description: "Discharged backlog entries moved verbatim out of docs/backlog.md, 
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T06:07:52Z
+  at: 2026-10-19T06:35:17Z
 status: deprecated
 ---
 
@@ -5568,3 +5568,190 @@ SCN-CRE-03 is one of the 27 mandatory scenarios in the project's scenario set; i
 - commit 9a27f0a (2026-10-09) edited only the matrix's flag-column note for SCN-CRE-03
 - docs/records/MADR-0027-reject-encrypted-archive-creation.md
 - TicGit ticket fb7c4dc0-7e90-4563-aeeb-69b388517735
+
+# Resolution update 2026-10-19 — RAR missing-volume fix
+
+Closed e487def0 in 312c1ba after seven red/green regressions and 26 passing component tests.
+
+## Single-entry RAR extraction reports a volume removed after listing as a plain I/O error instead of a missing volume
+
+- **Type:** 1
+- **Sources:** ticgit:e487def0-bc33-438e-90b9-ed605b763fda
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Since commit 4c0705c (2026-10-18) the crate has a typed error, `ArchiveError::MissingVolume { archive, volume, reason }`, for a multi-volume archive whose next part cannot be found. For RAR it is raised at listing time, by the integrity test, and by the extraction routes that hand UnRAR an extract context: `extract_all` and the capped memory and stream extractions. The single-entry routes that pass no extract context still report a volume that disappeared after the listing as `ArchiveError::Io` carrying UnRAR's generic `ERAR_EOPEN` ("cannot open archive at …"), because nothing records which volume UnRAR was trying to open. The same late removal therefore surfaces as two different error variants depending on which extraction call a caller used.
+
+### Background
+
+RAR archives can be split across volumes (`name.part1.rar`, `name.part2.rar`, …); the crate reads them through the vendored UnRAR library, which opens each continuation volume itself and reports volume changes to a callback the crate installs. Ticket f8a4c499, a request from the downstream AdvancedDeduplicator project, asked the crate to report which volumes an archive actually consumed and to type a missing volume; commit 4c0705c landed that work on 2026-10-18 and closed the ticket. That commit records each volume UnRAR reports opening in the handle's callback context, and the extract context (`UnrarExtractContext` in `src/ffi/wrapper.rs`) records the volume UnRAR asks for and cannot get, so the error can name it. A route that installs no extract context has no such record, so when UnRAR fails to open a continuation volume during extraction the only thing that reaches the crate is the return code `ERAR_EOPEN`, which the general error mapping turns into an `Io` error naming the first volume. The listing walk already handles the equivalent case without a record: `walk_error` in `src/ffi/wrapper.rs` maps `ERAR_EOPEN` on a volume archive to `MissingVolume` with `volume: None`, because in the walk calls that code has exactly one source. The gap is documented rather than hidden: the `MissingVolume` rustdoc in `src/error.rs` says the single-entry routes "still report that late case as an `Io` error (`ERAR_EOPEN`)", and the commit message lists it as a known gap. The case only arises when a volume is removed between a successful listing and the extraction, because a volume missing from the start makes the listing itself fail with the typed error first. Callers that match on `MissingVolume` to tell a user which part to supply get an I/O error from these routes instead, which reads as a disk or permission problem. Ticket cba8dddc (filed 2026-10-16, second-reader verdict on 2026-10-18) described the same loss of the missing-volume diagnostic on context-less single-entry extraction; this ticket is the narrower follow-up written after 4c0705c, so the two overlap on that half. It is ready work (type 1): the ticket names the fix and the test, and the alternative it mentions is a fallback for when no record exists rather than a competing design. Done means every single-entry RAR extraction route reports a volume removed after listing as `MissingVolume`, a test proves it for each route, and the rustdoc sentence describing the gap is removed.
+
+### Options
+
+**Method (source: ticket e487def0).** First write the failing test: list a multi-volume RAR set (the committed `tests/fixtures/test_multivol_boundary.part*.rar` set added by 4c0705c is one candidate), remove part 2, then extract a member that spans it through each single-entry route — `extract_file_with_options` and the uncapped memory and stream extractions — and assert `ArchiveError::MissingVolume`. Then give those routes the volume-recording context the other extraction routes already install, so the error can name the volume UnRAR asked for. Finally remove the "single-entry routes that install none" sentence from the `MissingVolume` rustdoc and the matching known-gap notes.
+
+**Fallback the ticket names (source: ticket e487def0).** Where a route genuinely cannot carry a context, map `ERAR_EOPEN` during a multi-volume entry read to `MissingVolume` with `volume: None`, as `walk_error` already does for the listing walk. This loses the volume name but keeps the variant consistent; it is a fallback for that case, not a different design.
+
+### Evidence
+
+- src/error.rs, `MissingVolume` rustdoc: "the single-entry routes that install none still report that late case as an `Io` error (`ERAR_EOPEN`)"
+- src/ffi/wrapper.rs `walk_error`: maps `ERAR_EOPEN` on a volume archive (`ROADF_VOLUME`) to `ArchiveError::missing_volume(&self.path, None, …)`
+- src/ffi/wrapper.rs: `ERAR_EOPEN => ArchiveError::io(` … "UnRAR ERAR_EOPEN: cannot open archive at {}" in the general mapping
+- commit 4c0705c (2026-10-18) message: "Known gap (documented): a RAR volume removed after listing is still Io (ERAR_EOPEN) on single-entry extraction routes that install no extract context."
+- ticket f8a4c499 (resolved by 4c0705c); ticket cba8dddc (overlapping missing-volume half)
+
+
+# Superseded entry 2026-10-19 — recovery fixture promoted to Type 1
+
+## Close the RAR recovery-percentage ticket now that the return type was widened, or first add a real archive fixture for large percentages
+
+- **Type:** 2
+- **Verified:** yes — 2026-08-26, from the vendored SDK's own comment in `arcread.cpp`
+- **Sources:** ticgit:7ca20895-d409-43f1-8493-e26f8e14c907
+- **First seen:** 2026-08-26
+- **Last seen:** 2026-10-19
+
+### Description
+
+A RAR archive can carry a recovery record, extra redundancy used to repair damage, sized as a percentage of the archive. Since RAR 6.10 that percentage can go up to 1000%, but this crate's `recovery_percentage()` used to return an 8-bit value and answered 'cannot be determined' for anything above 255%. The owner ruled on 2026-09-03 to widen the return type to `Option<u16>`, and that change is in the tree with tests built from synthetic RAR5 headers. The ticket is still open; the one thing it asked for that has not been done is a test against a real archive created with a large recovery record.
+
+### Background
+
+The question came from the vendored UnRAR source, `src/ffi/native/unrar/arcread.cpp`, whose comment says the recovery percentage "is stored as a single byte up to RAR 6.02 and as vint since 6.10, where we extended the maximum RR size from 99% to 1000%." The crate parses that field itself, and until September 2026 the public accessor returned `Option<u8>`, so a percentage of 256 or more failed `u8::try_from` and reached callers as `Ok(None)`, which the documentation defines as "percentage cannot be determined". Ticket 7ca20895 was filed on 2026-08-26 asking for a choice between widening the type, which breaks the public signature, and keeping it with a distinguishable outcome. Ruling 6 (commit 5246582, 2026-09-03) chose to widen: `recovery_percentage()` now returns `Result<Option<u16>>` on the legacy `Archive` facade (`src/archive/facade.rs`), on the v2 `ReadArchive` handle (`src/archive/mode_split.rs`) and on the UnRAR backend (`src/ffi/wrapper.rs`). The widening is bounded: a value above `u16::MAX` is treated as a malformed record and stays on the `None` branch, and RAR4 archives gain nothing because they store no percentage field and the value is derived from block counts. `CHANGELOG.md` records it as the one signature change of the release window. The ticket's second criterion is met: the `FIXTURE_RECOVERY` table in `tests/recovery_percentage_edge_cases.rs` is typed `Option<u16>`, and `recovery_percentage_is_typed_wide_enough_for_rar_6_10` makes narrowing the type again a compile error. Large values are covered by unit tests over synthetic RAR5 blocks in `src/ffi/wrapper/tests.rs` (`rar5_recovery_carries_percentages_above_a_byte` for 256, 300, 999 and 1000, and `rar5_recovery_still_rejects_a_percentage_past_u16`). The third criterion, a fixture built with `rar -rr300p` or similar, is not met: every committed RAR fixture was made with `-rr5p` or no record, and the test file says RAR creation is not permitted in the suite. Committed RAR fixtures come from `scripts/generate-rar-fixtures.sh`, a script run by hand outside any build, which needs the third-party `rar` tool and has no line for a large recovery record. No scanned register lists the item. It is type 2 only in that someone must say whether synthetic coverage satisfies the fixture criterion; done means the ticket closed, with or without a real large-record fixture.
+
+### Options
+
+- **Close on the synthetic coverage** (proposed by reopen). The widened type, the type-pinning test and the synthetic RAR5 tests at 256, 300, 999, 1000 and past `u16::MAX` are taken as meeting the intent of the fixture criterion, since the property under test is the parse and the type, not RAR's encoder. Effort: one ticket closure citing commit 5246582 and the test names. No record needed. A change in how real `rar` output encodes the field would not be caught.
+- **Add a real large-record fixture, then close** (source: ticket 7ca20895 acceptance criteria and Verification). Add a `-rr300p` (or `-rr1000p`) line to `scripts/generate-rar-fixtures.sh`, run it by hand with the `rar` tool, commit the archive, and add its row to `FIXTURE_RECOVERY`. Small effort where `rar` is installed; adds one binary fixture to the repository and one more input to a hand-run script. Fully reversible.
+
+Open question for the owner: does synthetic-header coverage satisfy the ticket's fixture criterion, or must a real archive built with a large recovery record be committed before it closes?
+
+### Evidence
+
+- src/ffi/native/unrar/arcread.cpp comment: "It is stored as a single byte up to RAR 6.02 and as vint since 6.10, where we extended the maximum RR size from 99% to 1000%."
+- src/archive/facade.rs, src/archive/mode_split.rs, src/ffi/wrapper.rs: `pub fn recovery_percentage(&self) -> Result<Option<u16>>`
+- commit 5246582 (2026-09-03): "RULING 6 — `recovery_percentage()` returns `Option<u16>`."
+- CHANGELOG.md: "**`Archive::recovery_percentage()` returns `Option<u16>`, not `Option<u8>`.**"
+- tests/recovery_percentage_edge_cases.rs: `const FIXTURE_RECOVERY: &[(&str, bool, Option<u16>)]` and "No committed fixture exercises the widened band — that would take `rar -rr256p` and RAR creation is not permitted in this suite."
+- tests/recovery_percentage_edge_cases.rs: `fn recovery_percentage_is_typed_wide_enough_for_rar_6_10()`
+- src/ffi/wrapper/tests.rs: `fn rar5_recovery_carries_percentages_above_a_byte()` (`for percent in [256u64, 300, 999, 1000]`) and `fn rar5_recovery_still_rejects_a_percentage_past_u16()`
+- scripts/generate-rar-fixtures.sh: recovery fixtures are built only with `-rr5p` (`test_recovery.rar`, `test_encrypted_recovery.rar`, `test_encrypted_data_recovery.rar`)
+- ticket 7ca20895 (state new) acceptance criterion: "A fixture built with `rar -rr300p` (or similar) covers the case."
+
+
+# Resolution update 2026-10-19 — real wide recovery fixture
+
+Closed 7ca20895 in 60887d4 after a verified 300% RAR fixture and 35 passing all-features recovery tests; original Type 2 body and its promotion are preserved above.
+
+## Complete real-archive coverage for recovery percentages above 255%
+
+- **Type:** 1
+- **Verified:** yes — owner ruling 6 in 5246582 and original fixture acceptance criterion re-read on 2026-10-19
+- **Sources:** ticgit:7ca20895-d409-43f1-8493-e26f8e14c907
+- **First seen:** 2026-08-26
+- **Last seen:** 2026-10-19
+
+### Description
+
+The approved `Option<u16>` change is implemented on the backend, legacy facade and v2 read handle. Complete the remaining original criterion with a real 300% recovery archive generated outside the build and consumed by a regression test.
+
+### Background
+
+RAR 6.10 permits recovery percentages through 1000%. Owner ruling 6 (5246582) widened the API and the fixture oracle; synthetic unit tests cover 256, 300, 999, 1000 and values beyond `u16::MAX`. The original ticket also requires an archive built with `rar -rr300p`. The manual generator already provides the authorized creation workflow, and both `rar` and `unrar` are installed on this host. Creation during tests remains prohibited.
+
+### Options
+
+- Close using synthetic coverage alone: smallest change, but requires waiving the original real-fixture criterion and cannot test an actual encoder's output.
+- Add a real fixture and retain synthetic boundary tests: satisfies every criterion, exercises both encoder interoperability and malformed/boundary values, and adds only a small committed archive plus generator/test documentation. Selected mixed method.
+
+No new owner decision is needed to fulfill the existing criterion. Promoted from Type 2 after manual review of Jev's ready 0.78/review result; the previous entry is preserved in the archive.
+
+### Evidence
+
+- Ticket 7ca20895 explicitly requires a real large-recovery-record fixture generated through `scripts/generate-rar-fixtures.sh`.
+- Commit 5246582 records the widening decision; `FIXTURE_RECOVERY` is already `Option<u16>`.
+- `src/ffi/wrapper/tests.rs` supplies synthetic wide-value and out-of-range parser tests.
+- `rar` and `unrar` resolve under `/opt/homebrew/bin`; the generator keeps CLI creation outside builds/tests.
+
+
+# Superseded entry 2026-10-19 — requested collapse diagnostic is ready
+
+## Give a listing-only caller a cheap way to learn that a ZIP's listing collapsed duplicate names
+
+- **Type:** 2
+- **Sources:** ticgit:2a88cd7f-07dd-4a0b-a09f-6a7560a753ce
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+When a ZIP's central directory holds two or more records with byte-identical names, the `zip` crate keeps only one of them, so `list_files()` shows fewer entries than the file carries. If the crate can attribute the collapse to specific names, the listing succeeds silently with the deduplicated view; only operations that read data (bulk extraction, the integrity walk, the id-addressed stream, a by-name read of the duplicated name) refuse. A caller that works from the listing alone (names, sizes, header CRC32s) has no public way to learn that the listing it was handed is incomplete, and the ticket asks for one that reads no entry data.
+
+### Background
+
+The ZIP backend is the `zip` crate (the only ZIP reader since DCR-009, the design change record that collapsed the former dual ZIP backend into one). That crate indexes entries by name, so records with byte-identical names collapse into the last one. To compensate, `src/ffi/zip_wrapper/raw_directory.rs` walks the raw central directory once and builds a `RawCentralDirectory` index with a set of `duplicate_names` and an `any_undetected` flag for collapses it could not pin to a name; its `is_collapsed()` is `pub(super)`, visible only inside the ZIP wrapper. Three guards in `src/ffi/zip_wrapper.rs` consume that index: `reject_if_duplicate` refuses a by-name read of a duplicated name, `reject_if_collapsed` refuses whole-view operations (`extract_all`, `validate_integrity`, `extract_to_stream` by listing id), and `reject_if_unlocalizable` refuses `list_files()` itself only when the collapse cannot be attributed. The narrow listing gate is deliberate: the rustdoc on `reject_if_unlocalizable` says an archive carrying one ambiguous name must keep listing so its unambiguous entries stay reachable, and the cross-backend single-entry parity suite (`tests/integration/single_entry_defense_parity.rs`) pins that contract. That work closed OI-0001-003 (an open-issues entry, archived as resolved on 2026-09-02). The gap was found from outside the crate: AdvancedDeduplicator (ADD), a downstream consumer, takes per-member evidence from the listing's header CRC32 and size and never reads data, so it never meets any of the refusals and can account for an archive as if the collapsed listing were complete; the consequence for ADD is described in the ticket. ADD has said it will treat a non-empty answer as an archive it cannot account for and register the file as a loose file instead. Nothing public exposes the index today: `v2::ReadArchive::list_files()` returns `&[ArchiveEntry]`, a bare slice with no room for a flag, while `ArchiveEntry` is `#[non_exhaustive]`, so a field could be added to it without breaking callers. Only ZIP produces a collapse; 7z and the libarchive formats list every header record, so the signal would be empty for them. It is type 2 because it adds public API and the shape is open: the ticket offers a names-returning method or a flag, and the project has treated new public surface as an owner decision before (ticket 7dd69d12 and ticket 81f344c0). Done means one public, data-free signal across all backends, plus tests for the ticket's three acceptance cases: a ZIP with two byte-identical `a.txt` records whose payloads differ reports the collapse without a password, distinct names report none, and an unattributable collapse still fails `list_files()`.
+
+### Options
+
+- **A method on the read handle returning the collapsed names** (source: ticket). Add `collapsed_names(&self) -> Result<Vec<String>>` (or similar) to `v2::ReadArchive` and the `Archive` facade, with a `ReadBackend` default that returns an empty list and a ZIP override that reads `RawCentralDirectory` (`ambiguous_names()` already sorts the names). Effort: small, because the index and its sorted accessor already exist. Blast radius: additive only; no existing signature changes. Reversibility: an added public method can only be removed in a breaking release. Record: a new AD (architecture decision record) or a DCR amendment for the public addition.
+- **A collapse flag on the listing snapshot** (source: ticket, "an `is_collapsed()` flag on the listing snapshot"). Today the listing is a bare `&[ArchiveEntry]`, so a snapshot-level flag needs either a new listing type returned by `list_files()`, which breaks every caller, or a second accessor next to it, which amounts to the first option with a boolean answer. Effort: medium if the return type changes. Blast radius: every `list_files()` caller in the crate, its tests and the manual. Record: a new AD, and a version bump if the return type changes.
+- **A per-entry field on `ArchiveEntry`** (proposed by reopen). Because `ArchiveEntry` is `#[non_exhaustive]`, a field such as a count of shadowed records under this name can be added without breaking callers, and it arrives with the listing the caller already reads. Effort: small to medium (the ZIP listing must join the raw index during listing, and every backend must leave the field at zero). Blast radius: the entry type, its builder and the documentation of its fields. Record: a new AD.
+- **Decline, and have the consumer probe through an existing refusal** (proposed by reopen). Today the collapse is observable only as `OperationBlocked` from an operation that `reject_if_collapsed` guards: `extract_all()`, `validate_integrity()`, or the id-addressed `extract_to_stream`. The cheapest of these is a by-id stream request for any one entry, which is refused before any payload is read; on an archive that is not collapsed, though, the same call extracts that entry, so the header-only caller pays for one entry's data it must discard, and an extraction call stands in for a listing signal. Effort: none here. Record: a dated note on the ticket.
+
+Open question: which public shape, if any, should carry the collapse signal? The owner answers it.
+
+### Evidence
+
+- ticket 2a88cd7f (description; no comments)
+- src/ffi/zip_wrapper.rs: `fn reject_if_unlocalizable` rustdoc, "Listing is deliberately the *narrow* gate"
+- src/ffi/zip_wrapper.rs: `fn reject_if_collapsed`, called from `extract_all`, `validate_integrity` and both `extract_to_stream` paths
+- src/ffi/zip_wrapper/raw_directory.rs: `pub(super) fn is_collapsed(&self) -> bool { self.any_undetected || !self.duplicate_names.is_empty() }`
+- src/archive/mode_split.rs: `pub fn list_files(&self) -> Result<&[ArchiveEntry]>`
+- src/entry.rs: `#[non_exhaustive] pub struct ArchiveEntry`
+- src/ffi/zip_wrapper/tests.rs: `test_zip_collapsed_duplicate_refused_outside_the_by_name_paths` asserts `entries.len() == 2` for three raw records
+- tests/integration/single_entry_defense_parity.rs: `zip_backend_duplicate_name_rejected`
+- docs/project/open-issues-archive.md: `## OI-0001-003: ZIP duplicate-collapse guard is neither source-atomic nor applied across the API`
+
+
+# Resolution update 2026-10-19 — facade deprecation status corrected
+
+Closed d0c6d813 in f652e12 through AD-0077; AD-0053 is unchanged, documentation hygiene is clean, and all 13 citation tests pass.
+
+## Correct AD-0053's stale claim that `Archive` is not yet deprecated, through a new focused record
+
+- **Type:** 1
+- **Sources:** ticgit:d0c6d813-cdbc-41b4-8860-98b54946adf9
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+The last amendment of AD-0053 ends by saying the facade removal (its "Step 4") is deliberately not taken because "`Archive` carries no `#[deprecated]` yet". That reason stopped being true one hour after it was written: commit `a4c51db` put `#[deprecated(since = "0.5.0", ...)]` on 65 of `Archive`'s 70 public methods the same evening. The governing record for the facade migration therefore tells anyone planning the removal that the deprecation has not shipped. AD-0053 is over the amendment cap and pinned, so the correction has to be a new focused record that names the real blocker.
+
+### Background
+
+AD-0053 is an architecture decision record (AD) under `docs/records/`, titled "Review 0068 Group D — design baseline for the remaining architectural pass", and its status line calls it the "governing baseline for the unexecuted remainder" of the migration from the legacy `Archive` facade to the typed v2 handles (`v2::ReadArchive`, `WriteArchive`, `ModifyArchive`). Its fourth and final `## Amendment`, dated 2026-09-10 and written for ticket 9448d81e (the now-resolved ticket that gave the v2 handles a real backend), closes under "What remains of the migration." with: "Step 4 is now *possible* and is deliberately not taken here: `Archive` carries no `#[deprecated]` yet, and the ticket is explicit that the deprecation and the removal must not ride one release." That amendment landed in commit `015ad6c` at 21:48 on 2026-09-10, and commit `a4c51db` ("feat(api)!: deprecate Archive's methods in favour of the v2 handles") landed at 22:48 the same evening, on the same ticket, by the same author. At HEAD `src/archive/facade.rs` carries 65 attributes reading `since = "0.5.0"`, and its module docs, under "# Deprecation (0.5.0)", say "Sixty-five of the seventy methods carry `#[deprecated]` naming the v2 handle". The clause is false in the sense it is used — as the reason the removal waits — but literally true of the type: `pub struct Archive` itself carries no attribute, deliberately, because a type-level attribute cannot name a per-method replacement, so the correcting text has to say which of the two senses it means. The conclusion still stands for a different reason: five methods have no v2 counterpart to point a deprecation at (`open_sfx_with_limits`, `open_at_offset_with_limits`, `open_with_sfx_progress_and_limits`, `payload_access`, `commit_changes_with_warnings`), which is ticket 7dd69d12 and its own Type 2 backlog entry. The deprecations are dated 0.5.0 while `Cargo.toml` reads `version = "0.4.0"`, which is ordinary forward-dating for an unreleased version, but the new record should name the release the deprecation belongs to so the removal can be sequenced against a real number. The correction cannot be a fifth amendment: AD-0053 is 512 lines with four amendments, over the 400-line cap in `docs/records/README.md`, and is pinned shrink-only in `scripts/doc-hygiene.sh`, whose R2 rule fails the release gate's `doc-hygiene` lane if a pinned record grows. That README rule sends the next correction to a new focused record registered in `docs/records/index.yaml` with a `mentions:` link to the parent, which is not rewritten and keeps its `status:`; AD-0076 (2026-10-16), written to correct the over-cap DCR-012 (DCR = design change record), is a recent record of exactly this shape. While this stays open, an agent planning the facade removal reads a governing record saying the deprecation has not shipped, and could redo it or put deprecation and removal into one release. It is Type 1 because the README rule leaves one legal channel and the ticket's acceptance criteria fix the content; nothing about the crate is being decided. Done means a new record exists and is registered with `mentions: [AD-0053]`, it distinguishes the two senses and names ticket 7dd69d12 as the real blocker, AD-0053's body and `index.yaml` status are untouched, and `./scripts/doc-hygiene.sh` and `cargo test --test record_citations_test -- --test-threads=2` both pass.
+
+### Options
+
+**Method (source: ticket d0c6d813 acceptance criteria; `docs/records/README.md` amendment cap):**
+1. Draft a new AD under `docs/records/` with the next free number (AD-0076 is the highest at HEAD), on the AD-0076 pattern: a Status section saying it is the focused successor for one correction to AD-0053 and that AD-0053's ruling and status are unchanged.
+2. Quote the AD-0053 clause verbatim; state the operative sense (false since `a4c51db`: 65 of 70 methods deprecated, per the `src/archive/facade.rs` module docs) and the literal sense (true: the struct carries no attribute, by design).
+3. State the real blocker for Step 4 — the five methods with no v2 counterpart, ticket 7dd69d12 — and the release the deprecation is from (0.5.0, against the current 0.4.0 in `Cargo.toml`).
+4. Register it in `docs/records/index.yaml` with `mentions: [AD-0053]`; leave AD-0053's entry alone.
+5. Run `./scripts/doc-hygiene.sh` and `cargo test --test record_citations_test -- --test-threads=2` and record both native exit statuses.
+
+**Ruled out by the evidence:** a fifth amendment on AD-0053 (the R2 pin in `scripts/doc-hygiene.sh` fails the gate); editing the sentence in place (record bodies are content-immutable); changing AD-0053's `status:` (the README rule forbids it); and folding the correction into ticket 7dd69d12's work, which is a Type 2 decision about new v2 surface and would make a one-file documentation fix wait on an unrelated owner ruling.
+
+### Evidence
+
+- docs/records/AD-0053-r0068-group-d-architectural-pass-design-baseline.md — final `## Amendment` (dated 2026-09-10, written for ticket 9448d81e, headed "D2's reshape landed, and it needed a second half D2 did not name"): "`Archive` carries no `#[deprecated]` yet, and the ticket is explicit that the deprecation and the removal must not ride one release."
+- src/archive/facade.rs — module doc "# Deprecation (0.5.0)": "Sixty-five of the seventy methods carry `#[deprecated]` naming the v2"; `grep -c 'since = "0.5.0"'` returns 65
+- commit 015ad6c (2026-09-10 21:48 +0900) — the amendment; commit a4c51db (2026-09-10 22:48 +0900) — "feat(api)!: deprecate Archive's methods in favour of the v2 handles"
+- Cargo.toml — `version = "0.4.0"`
+- AD-0053 is 512 lines with 4 `## Amendment` sections; scripts/doc-hygiene.sh pins it at 4 amendments and 512 lines
+- docs/records/README.md — "A record at five `## Amendment` sections, or over 400 lines, takes no further amendment."
+- docs/records/AD-0076-dcr-012-version-bump-discharged.md — precedent focused record for an over-cap parent
+- ticket 7dd69d12 — five `Archive` methods with no v2 counterpart (the real blocker); ticket 9448d81e — resolved parent work
