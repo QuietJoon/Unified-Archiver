@@ -933,9 +933,11 @@ External RAR archives can:
 - **Status:** RESOLVED (2026-10-19; regression verification); code resolved 2026-07-06. Backend-matrix verification remains open.
 - **Resolution:** ticgit:788159fe-eafa-459e-9f3e-9235e2e98b2a (regression coverage only).
   All 22 sub-items have the test, not-applicable or moot disposition recorded below.
-  **Backend-matrix verification remains outstanding** under ticgit `24b6c1e6`,
-  after the feature-profile repair in ticket `ca2ac0c8`. The default and
-  all-features workspace runs do not cover every isolated feature profile.
+  **Backend-matrix verification remains outstanding** under ticgit `24b6c1e6`.
+  The feature-profile repair in ticket `ca2ac0c8` is committed as `5ef0a5c`;
+  all 13 native-profile Clippy checks and five focused test commands passed.
+  The default and all-features workspace runs do not cover every isolated
+  feature profile; the separate native matrix is now in progress.
   Per-item disposition:
   - **0009 / 0062** — cap honoured *before* buffering via the new
     `ffi::common::read_entry_to_memory_capped` (declared > cap rejected up
