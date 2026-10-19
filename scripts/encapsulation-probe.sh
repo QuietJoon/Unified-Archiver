@@ -18,8 +18,8 @@
 #   TMPDIR=/Volumes/Temp/claude scripts/encapsulation-probe.sh
 #
 # Exit 0 = every probe was rejected with the expected error code.
-# Exit 1 = a probe TYPE-CHECKED, which means that field is still reachable.
-# Exit 2 = setup failure (cargo missing, scratch dir unusable).
+# Exit 1 = a probe lacked the expected rejection; inspect its diagnostics.
+# Exit 2 = setup failure (cargo, scratch directory, or dependency build).
 
 set -u
 
@@ -35,7 +35,7 @@ SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/ua-encapsulation-probe.XXXXXX")" || {
 trap 'rm -rf "$SCRATCH"' EXIT
 
 command -v cargo >/dev/null 2>&1 || { echo "cargo not on PATH" >&2; exit 2; }
-mkdir -p "$SCRATCH/src" || { echo "cannot create $SCRATCH/src" >&2; exit 2; }
+mkdir -p "$SCRATCH/src/bin" || { echo "cannot create $SCRATCH/src/bin" >&2; exit 2; }
 
 cat > "$SCRATCH/Cargo.toml" <<EOF
 [package]
@@ -111,7 +111,23 @@ for probe in "${PROBES[@]}"; do
 done
 printf 'fn main() {}\n' >> "$SCRATCH/src/main.rs"
 
-out="$(cd "$SCRATCH" && cargo check --message-format=short 2>&1)"
+# First prove that an ordinary consumer builds. A dependency failure cannot
+# establish that any field is public. Use a separate target/file, rather than
+# overwriting main.rs and risking the same-second freshness bug described above.
+cat > "$SCRATCH/src/bin/setup.rs" <<'EOF'
+fn main() {
+    let entry = unified_archive::ArchiveEntry::file("a", 0).build().unwrap();
+    let _ = entry.path();
+}
+EOF
+if ! setup_out="$(cd "$SCRATCH" && cargo check --bin setup --message-format=short 2>&1)"; then
+    printf 'SETUP FAILED: the consumer or its dependencies did not compile. No encapsulation verdict.\n%s\n' "$setup_out" >&2
+    exit 2
+fi
+echo "setup consumer compiled"
+
+out="$(cd "$SCRATCH" && cargo check --bin encapsulation-probe --message-format=short 2>&1)"
+checker_status=$?
 
 pass=0; fail=0; idx=0
 for probe in "${PROBES[@]}"; do
@@ -120,8 +136,8 @@ for probe in "${PROBES[@]}"; do
     idx=$((idx + 1))
     diag="$(printf '%s' "$out" | grep "src/main\.rs:${lineno}:" || true)"
     if [ -z "$diag" ]; then
-        printf 'FAIL  %-40s no diagnostic on line %s — it type-checked, so the field is still reachable\n' \
-            "$label" "$lineno"
+        printf 'FAIL  %-40s missing expected diagnostic on line %s (checker exit %s)\n' \
+            "$label" "$lineno" "$checker_status"
         fail=$((fail + 1))
     elif printf '%s' "$diag" | grep -q "$code"; then
         printf 'ok    %-40s rejected with %s\n' "$label" "$code"

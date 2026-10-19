@@ -164,6 +164,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fresh ZIP dependency resolution builds against the supported API.** Both
+  ZIP requirements now select the 2.4 patch line (`~2.4.2`); the former `2.2`
+  range admitted 2.6.1, whose required `ZipFile` reader parameter broke this
+  wrapper. The external encapsulation probe now checks a valid consumer first
+  and reports dependency failures as setup errors, without claiming that fields
+  are public (ticgit `f008ed5a`).
+
 - **A split 7z set reads only the volumes its start header says the archive spans** (ticgit
   `f8a4c499`). The chain used to join every numbered sibling, so a `.005` left by an older run was
   opened and appended — harmless to the bytes read, since the end header is reached from the start
