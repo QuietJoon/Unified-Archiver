@@ -7,6 +7,9 @@
 //! - Setting compression levels
 //! - Encrypted-archive creation is NOT supported (see MADR-0027) —
 //!   use the demo below to see how the API rejects such requests.
+//!
+//! The opt-in `--memory-case` mode is driven by
+//! `python3 scripts/measure-creation-memory.py`. It never runs in the default demo.
 
 #![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::path::Path;
@@ -15,6 +18,10 @@ use unified_archive::{
 };
 
 fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--memory-case") {
+        return memory_case(&args[1..]);
+    }
     println!("unified-archive creation examples");
     println!("==================================\n");
 
@@ -36,6 +43,67 @@ fn main() -> Result<()> {
     example_create_maximum_compression(base)?;
 
     println!("\nAll examples completed successfully!");
+    Ok(())
+}
+
+/// One creation operation per process, with no input generation or archive reading.
+/// The driver measures this process externally, including native allocations.
+fn memory_case(args: &[std::ffi::OsString]) -> Result<()> {
+    use std::ops::ControlFlow;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let invalid = |message: &str| {
+        ArchiveError::io(
+            "measure_creation_memory",
+            Path::new(""),
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, message),
+        )
+    };
+    if cfg!(debug_assertions) {
+        return Err(invalid("memory measurement requires a release build"));
+    }
+    if !cfg!(all(feature = "zip-write", feature = "libarchive")) {
+        return Err(invalid(
+            "memory measurement requires zip-write and libarchive",
+        ));
+    }
+    if args.len() != 4 {
+        return Err(invalid("expected FORMAT SHAPE SOURCE OUTPUT"));
+    }
+    let format = match args[0].to_str() {
+        Some("zip") => WritableFormat::ZIP,
+        Some("tar") => WritableFormat::TAR,
+        _ => return Err(invalid("format must be zip or tar")),
+    };
+    let shape = args[1].to_str().ok_or_else(|| invalid("invalid shape"))?;
+    if !matches!(shape, "single" | "many" | "empty") {
+        return Err(invalid("shape must be single, many or empty"));
+    }
+    let processed = Arc::new(AtomicU64::new(0));
+    let calls = Arc::new(AtomicU64::new(0));
+    let (progress_bytes, progress_calls) = (Arc::clone(&processed), Arc::clone(&calls));
+    let options = CompressionOptions::for_writable(format).with_progress(
+        move |bytes: u64, total: Option<u64>| {
+            assert!(total.is_none(), "creation progress has no total");
+            progress_bytes.store(bytes, Ordering::Relaxed);
+            progress_calls.fetch_add(1, Ordering::Relaxed);
+            ControlFlow::Continue(())
+        },
+    );
+    let mut archive = Archive::create(Path::new(&args[3]), options)?;
+    match shape {
+        "single" => archive.add_file_from_path(Path::new(&args[2]))?,
+        "many" => archive.add_directory_recursive(Path::new(&args[2]))?,
+        "empty" => {}
+        _ => unreachable!(),
+    }
+    archive.finish()?;
+    println!(
+        "processed_bytes={} callback_count={}",
+        processed.load(Ordering::Relaxed),
+        calls.load(Ordering::Relaxed)
+    );
     Ok(())
 }
 
