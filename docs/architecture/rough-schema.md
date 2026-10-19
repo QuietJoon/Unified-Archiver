@@ -13,13 +13,14 @@ In-memory entity structure for unified-archive. This library has no database —
 
 ## Archive
 
-> Selected fields. `Archive` also carries staging/locking state — the payload source backing an
-> SFX open, the advisory lock file, and the write-poisoned / finalized flags — whose contracts are
-> documented on the methods that own them rather than here.
+> Selected fields of the crate-private `ArchiveState`. The public `Archive` facade has one field,
+> `state: ArchiveState`; the typed v2 handles also own an `ArchiveState`. That state additionally
+> carries the payload source backing an SFX open, the advisory lock file, and the write-poisoned /
+> finalized flags, whose contracts are documented on the methods that own them rather than here.
 
 | Field | Type | Notes |
 |---|---|---|
-| backend | `ArchiveBackend` (enum) | Unrar (behind `rar-support`), SevenZ, ZipReader, ZipWriter, Libarchive variants |
+| backend | `ArchiveBackend` (enum) | `Read(ReadArchiveBackend)` or `Write(WriteArchiveBackend)`. Read arms: `Unrar`, `SevenZ`, `ZipReader`, `Libarchive`; write arms: `ZipWriter`, `Libarchive`, each feature-gated. For example: `ArchiveBackend::Read(ReadArchiveBackend::ZipReader(...))`. `Libarchive` appears in both halves because its wrapper has read and write constructors; Modify mode holds a read backend and builds its writer at commit time. |
 | entry_cache | `OnceCell<Arc<Vec<ArchiveEntry>>>` | Lazy cache, populated on first `list_files()`; shares storage with the backend listing cache via `Arc` (OI-0065-003) |
 | format | `ArchiveFormat` | Eagerly detected from magic bytes at open time |
 | path | `PathBuf` | Path to archive file on disk |

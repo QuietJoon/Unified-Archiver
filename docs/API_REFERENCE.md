@@ -30,7 +30,11 @@ not because they are part of the supported API:
 through its module path.
 
 These types are exposed for crate-internal composition and may change without notice.
-Use the `Archive` facade for all archive operations; backend selection is automatic.
+Prefer the typed `v2::ReadArchive`, `v2::WriteArchive`, and `v2::ModifyArchive` handles;
+backend selection is automatic. Since 0.5.0, 65 of the legacy `Archive` facade's 70 methods
+are deprecated in favor of these handles. `Archive` remains the route for five methods
+with no v2 counterpart: `open_sfx_with_limits`, `open_at_offset_with_limits`,
+`open_with_sfx_progress_and_limits`, `payload_access`, and `commit_changes_with_warnings`.
 
 ## Table of Contents
 

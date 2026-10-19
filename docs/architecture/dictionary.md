@@ -16,9 +16,10 @@ Project terminology for unified-archive. Started in Phase 0, updated throughout.
 | Term | Project Meaning | Common Meaning | Defined In |
 |---|---|---|---|
 | Archive | Handle to an opened archive file providing inspection, extraction, creation, and modification operations via a format-agnostic API | A compressed file containing other files | `src/archive/facade.rs` |
+| ArchiveState | Crate-private implementation state owned by the `Archive` facade and each typed v2 handle; holds the backend, path, mode, format, entry cache, and staging/locking state | N/A | `src/archive.rs` |
 | ArchiveEntry | Metadata for a single file or directory within an archive, normalized across all formats (path, size, compressed size, timestamps, CRC32, encryption status) | A file inside a compressed archive | `src/entry.rs` |
 | ArchiveFormat | Enumeration of the supported archive and stream format variants, with capability queries (compression, encryption, multipart, modification). Standalone `Gzip`/`Bzip2`/`Xz`/`Zst`/`Lz4`/`Lzma` are independently openable via `Archive::open()` per MADR-0019; only *creation* of standalone raw streams is out of scope per AD 0018. | The type of compression used | `src/format.rs` |
-| ArchiveBackend | Internal enum dispatching operations to the correct native library (UnRAR, SevenZ, Libarchive, ZipReader) | N/A | `src/archive.rs` |
+| ArchiveBackend | Crate-private sum: `Read(ReadArchiveBackend)` or `Write(WriteArchiveBackend)`. Read arms are `Unrar`, `SevenZ`, `ZipReader`, `Libarchive`; write arms are `ZipWriter`, `Libarchive`, each feature-gated. Example: `ArchiveBackend::Read(ReadArchiveBackend::ZipReader(...))`. `Libarchive` appears in both halves because its wrapper has read and write constructors. | N/A | `src/archive.rs` |
 | ArchiveMode | Access mode of an archive handle: Read, Write, or Modify | N/A | `src/archive.rs` |
 | EntryType | Classification of archive entries: File, Directory, Symlink, HardLink, Other | N/A | `src/entry.rs` |
 | SfxDetectionResult | Result of SFX scan: is_sfx flag, archive_format, data_offset, stub_type, confidence (`SfxConfidence` tri-state: `NotSfx`/`Probable`/`Confirmed`; production `detect_sfx()` emits only `NotSfx`/`Probable`), evidence (`Vec<String>`) | N/A | `src/sfx/result.rs` |

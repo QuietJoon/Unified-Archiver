@@ -28,7 +28,7 @@ status: active
 - Synced baseline ID: BL-001-retroactive
 - Sync status: synced
 - Blocked slices: none
-- Allowed parallel slices: all (implementation done)
+- Allowed parallel slices: none listed (`allowed_parallel_slices: []` in `phase-state.yaml`; no open change records)
 - Summary: All five user stories implemented. DCR-001 closed Phases A+B on 2026-04-13:
   - **OI-027-001 RESOLVED** (Phase A.1): unknown-stub SFX scanning proceeded to the signature scan instead of bailing at Stage 1. SCN-SFX-08 → Covered. **Superseded 2026-08-16 (R0070-0076):** the decision was reversed — an `Unknown` stub is now rejected at Stage 1 and `detect_sfx` returns `not_sfx()` before the scan. SCN-SFX-08 is now the *rejection* scenario and remains Covered; see `docs/architecture/scenario-matrix.md` and `docs/records/AD-0060-r0070-broad-modular-triage-closure.md`.
   - **RAR concurrency serialization RESOLVED** (Phase A.2): UnRAR FFI calls serialized behind a process-wide `UNRAR_LOCK` mutex (AD 0019). Concurrent RAR access from caller threads is now safe.

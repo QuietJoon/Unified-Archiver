@@ -30,7 +30,7 @@ This library has **no persistent state**. It is a stateless library crate with n
 | Temp dir (extract-to-memory, UnRAR) | `extract_to_memory` creates temp dir | OS temp dir | Single file extracted, then read into memory | RAII via `tempfile::TempDir`'s `Drop` (whole tree removed) | `src/ffi/wrapper.rs` |
 | Memory buffer (extract-to-memory, libarchive) | `extract_to_memory` reads directly into memory buffer (no temp dir) | In-memory | Archive data read into `Vec<u8>` | Dropped with owning scope | `src/ffi/libarchive_wrapper.rs` |
 | Temp archive (modification) | `commit_changes` creates new archive | Same directory as source | Modified archive via copy-on-write rewrite | Atomic rename replaces original; temp removed on success | `modification.rs` |
-| Backup archive (modification) | Optional backup before commit | Same directory as source | Copy of original before modification | Caller manages (if backup requested) | `modification.rs` | `commit_changes()` honors `create_backup` + `backup_suffix` via `modify_with_options()` (OI-025-003 resolved, AD 0020). `preserve_metadata` preserves modification time and Unix permissions via metadata-aware add helpers (OI-025-002 resolved 2026-04-14). |
+| Backup archive (modification) | Optional backup before commit | Same directory as source | Copy of original before modification | Caller manages (if backup requested); see [Persistence Overview](README.md#persistence-overview) for backup options and metadata preservation | `modification.rs` |
 | Created archive | `Archive::create` + `finish()` | Caller-specified path | New archive file | Caller manages | `creation.rs` |
 | SFX stub bytes | `extract_stub` extracts prefix | In-memory | Returns `Vec<u8>` (does not write to file) | Dropped with owning scope | `archive.rs` |
 
@@ -84,7 +84,7 @@ Modification is a public `Archive` workflow (not libarchive-specific). `Archive:
 
 | Backend | Naming Pattern | Collision Risk |
 |---|---|---|
-| UnRAR extract-to-memory | `unrar_mem_{pid}_{timestamp}` | Low (PID + timestamp) |
+| UnRAR extract-to-memory | `unrar_mem_` prefix + random suffix (`tempfile::TempDir`) | Collision-free creation (`tempfile` random suffix and exclusive directory creation) |
 | Modification temp | `{original_name}.tmp.{pid}.{nanos}.{counter}` | Very low (PID + wall-clock nanos + process-wide atomic counter, same directory) |
 
 ### Cleanup Guarantees

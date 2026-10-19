@@ -19,7 +19,7 @@ End-to-end architectural walkthroughs for mandatory scenarios.
 
 1. `Archive::open` reads first 512 bytes for magic byte detection (ordinary format detection; SFX detection uses a separate two-stage read pattern — see SCN-SFX-01)
 2. `ArchiveFormat::detect` matches `PK\x03\x04` -> `ArchiveFormat::Zip`
-3. Backend selection: ZIP -> `ArchiveBackend::ZipReader` (the sole ZIP backend since DCR-009)
+3. Backend selection: ZIP -> `ArchiveBackend::Read(ReadArchiveBackend::ZipReader(...))` (the sole ZIP read backend since DCR-009)
 4. `ZipArchive` stores path only (stateless reopen per operation)
 5. `list_files()` checks `entry_cache` (OnceCell) — empty on first call
 6. `ZipArchive::list_files` opens the file with `std::fs::File`, iterates the central directory, reads each entry's stored CRC32, and memoises the listing
