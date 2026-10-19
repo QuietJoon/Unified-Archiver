@@ -1,7 +1,7 @@
 ---
 type: Design Analysis
 title: "Why UnRAR's `File` class bridges the knowledge graph, and what that coupling means for the RAR wrapper"
-description: "Graph-insight trace (2026-10-15). The `File` bridge graphify reports is mostly a graph artifact; the live coupling it stands for is by-name archive and volume opens, UnRAR-written staging files, and a process-global error channel. Source reading turned up five correctness findings for the wrapper; none was executed."
+description: "Graph-insight trace (2026-10-15) of UnRAR file opens, staging and global errors. The original five findings came from source reading; a dated F5 update records the executed timestamp probes and the listing repair."
 tags: [design-analysis, architecture, insight, unrar, ffi, ADR-0019, ADR-0039, DCR-014]
 timestamp: 2026-10-16T00:00:00Z
 status: advisory
@@ -342,6 +342,26 @@ findings gives the smallest probe that would confirm each.
   wraps for years before 1980 (1969 lists as 2097), while the extracted file gets the true time.
   Sub-second precision depends on `UNIX_TIME_NS`, which needs `_POSIX_C_SOURCE` or Apple arm64; Intel
   macOS plausibly gets whole seconds. Neither was checked by building.
+
+**Executed update, 2026-10-19 (ticgit `5ac89b21`).** The original inference above
+was partly wrong. A valid RAR5 member storing 1969-06-15 03:30:45.5 UTC listed a
+2042 date; a member without mtime listed a 2057 date. Removing the DOS fallback
+makes both list `None`, as the existing FILETIME policy requires. The real-archive
+regressions fail before the change and pass after it; a post-epoch half-second
+control remains exact. The SDK populates the FILETIME fields for every supported
+RAR generation, including DOS-based RAR4 headers.
+
+Extraction did not preserve the true historical time either: the stock 7.23
+tool produced a 2554 date on the Temp volume, while the library's Scratch-volume
+probe reached the signed-nanosecond ceiling. `RarTime::GetUnixNS` subtracts the
+epoch offset unsigned. Ticket `b8767f9b` owns this separate filesystem metadata
+repair; it is not fixed by the listing change.
+
+Preprocessing `rar.hpp` with the actual build defines confirms `UNIX_TIME_NS` on
+arm64 macOS and its absence on x86_64 macOS. This is a compile-time observation:
+the current host rejects x86_64 execution. Ticket `b81fcef0` retains the Intel
+runtime/precision check pending a suitable execution environment. The tests and
+fixture layout are in `tests/rar_timestamp_test.rs`.
 
 ### Windows-specific observations (deferred)
 

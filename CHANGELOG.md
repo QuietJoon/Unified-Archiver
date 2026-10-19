@@ -171,6 +171,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **RAR listings preserve absent/pre-1970 modification times as `None`**
+  (ticgit `5ac89b21`). The SDK supplies FILETIME fields for every supported RAR
+  generation; falling back to its DOS encoding turned missing or pre-epoch
+  values into plausible future dates. Post-epoch fractional seconds remain
+  intact. UnRAR's independent on-disk timestamp conversion is outside this
+  listing repair.
+
 - **Fresh ZIP dependency resolution builds against the supported API.** Both
   ZIP requirements now select the 2.4 patch line (`~2.4.2`); the former `2.2`
   range admitted 2.6.1, whose required `ZipFile` reader parameter broke this

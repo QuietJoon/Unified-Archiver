@@ -9,14 +9,6 @@ fn test_unrar_archive_is_send() {
     assert_send::<UnrarArchive>();
 }
 
-#[test]
-fn test_dos_time_conversion() {
-    // Test a known DOS timestamp: 2024-01-15 14:30:00
-    let dos_time = (2024 - 1980) << 25 | 1 << 21 | 15 << 16 | 14 << 11 | 30 << 5;
-    let sys_time = dos_time_to_system_time(dos_time);
-    assert!(sys_time.is_some());
-}
-
 /// R0076-0069: FILETIME conversion must keep the 100-ns sub-second
 /// ticks instead of truncating to whole seconds.
 #[test]

@@ -2038,13 +2038,11 @@ fn parse_header_named(header: &RARHeaderDataEx, file_name: String) -> Result<Arc
     let unp_size = ((header.unp_size_high as u64) << 32) | (header.unp_size as u64);
     let pack_size = ((header.pack_size_high as u64) << 32) | (header.pack_size as u64);
 
-    // Convert DOS timestamp to SystemTime
-    let modified = dos_time_to_system_time(header.file_time);
-
-    // Use high-resolution mtime if available, otherwise fall back to the
-    // DOS-format file_time. `filetime_to_system_time` returns None for
-    // pre-1970 FILETIMEs instead of collapsing them to UNIX_EPOCH.
-    let modified = filetime_to_system_time(header.mtime_low, header.mtime_high).or(modified);
+    // dll.cpp populates MtimeLow/High from RarTime::GetWin for every RAR
+    // generation, including DOS-based RAR4 headers. Preserve the established
+    // None policy for missing/pre-1970 FILETIMEs. Falling back to FileTime
+    // would decode GetDos's wrapped year as a plausible future date.
+    let modified = filetime_to_system_time(header.mtime_low, header.mtime_high);
 
     let mut entry = ArchiveEntry::file(normalized_path, 0).build_unchecked();
     entry.entry_type = entry_type;
@@ -2146,24 +2144,6 @@ fn parse_header_named(header: &RARHeaderDataEx, file_name: String) -> Result<Arc
     });
 
     Ok(entry)
-}
-
-/// Convert DOS timestamp to SystemTime
-fn dos_time_to_system_time(dos_time: u32) -> Option<SystemTime> {
-    if dos_time == 0 {
-        return None;
-    }
-
-    // DOS time format: bits 0-4=seconds/2, 5-10=minutes, 11-15=hours
-    // DOS date format: bits 16-20=day, 21-24=month, 25-31=year-1980
-    let seconds = ((dos_time & 0x1F) * 2) as u64;
-    let minutes = ((dos_time >> 5) & 0x3F) as u64;
-    let hours = ((dos_time >> 11) & 0x1F) as u64;
-    let day = ((dos_time >> 16) & 0x1F) as u64;
-    let month = ((dos_time >> 21) & 0x0F) as u64;
-    let year = (((dos_time >> 25) & 0x7F) + 1980) as u64;
-
-    super::common::ymd_hms_to_system_time(year, month, day, hours, minutes, seconds)
 }
 
 /// Convert dest_path to an absolute path (thread-safe, avoids changing cwd)
