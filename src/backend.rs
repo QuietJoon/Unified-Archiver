@@ -274,6 +274,15 @@ pub(crate) trait ReadBackend {
         self.list_files_budgeted(None)
     }
 
+    /// Names affected by a lossy directory listing, without reading payloads.
+    /// Backends preserving every record have nothing to report. ZIP overrides
+    /// this with its cached raw-directory attribution and refuses unknown
+    /// attribution instead of returning a partial answer.
+    #[cfg(feature = "v2-api")]
+    fn collapsed_names(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     /// Force the archive's first-operation parse and report whether the
     /// input is a usable archive (AD 0052 / D8).
     ///
@@ -661,6 +670,11 @@ pub(crate) trait ReadBackend {
 // these hints help the rare direct callers, not the dyn path.
 #[cfg(feature = "zip-read")]
 impl ReadBackend for crate::ffi::zip_wrapper::ZipArchive {
+    #[cfg(feature = "v2-api")]
+    fn collapsed_names(&self) -> Result<Vec<String>> {
+        Self::collapsed_names(self)
+    }
+
     #[inline]
     fn list_files_budgeted(&self, budget: Option<usize>) -> Result<Arc<Vec<ArchiveEntry>>> {
         // OI-0080-003: the `zip` crate reads the whole central directory when

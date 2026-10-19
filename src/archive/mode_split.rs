@@ -111,6 +111,30 @@ impl ReadArchive {
         self.state.list_files()
     }
 
+    /// Names whose raw ZIP records make listing coverage ambiguous.
+    ///
+    /// Returns sorted, unique normalized paths. A nonempty result means that
+    /// callers cannot rely on [`Self::list_files`] for complete member coverage
+    /// and must reject that listing if they need it. Distinct raw names that merely
+    /// normalize to the same path remain separate listing entries and are
+    /// not reported here. Other backends preserve their records and return
+    /// an empty vector.
+    ///
+    /// ZIP inspection reads directory/local-header metadata only, never
+    /// payload bytes, and needs no password. It reuses the handle's cached
+    /// directory index; the first call costs O(directory records), subsequent
+    /// calls only copy and sort the affected names. This is not an integrity
+    /// check or a general archive-validity check.
+    ///
+    /// # Errors
+    ///
+    /// ZIP metadata errors propagate. If omitted records cannot be attributed
+    /// to listed names, returns [`ArchiveError::OperationBlocked`] rather than
+    /// an incomplete answer; `list_files()` also refuses that archive.
+    pub fn collapsed_names(&self) -> Result<Vec<String>> {
+        self.state.collapsed_names()
+    }
+
     /// Extract every file to `options.destination`.
     pub fn extract_all(&self, options: ExtractionOptions) -> Result<ResultWithWarnings<()>> {
         self.state.extract_all(options)

@@ -226,6 +226,15 @@ impl std::fmt::Display for SizedContentTotal {
 }
 
 impl ArchiveState {
+    #[cfg(feature = "v2-api")]
+    pub(crate) fn collapsed_names(&self) -> Result<Vec<String>> {
+        crate::backend::dispatch_read_archive(
+            self,
+            crate::error::Operation::CollapsedNames.as_str(),
+            |backend| backend.collapsed_names(),
+        )
+    }
+
     pub(crate) fn list_files(&self) -> Result<&[ArchiveEntry]> {
         self.entry_cache
             .get_or_try_init(|| self.list_entries(ops::LIST_FILES))

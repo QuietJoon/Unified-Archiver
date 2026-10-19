@@ -71,6 +71,7 @@ Generated view; the authoritative catalogue is [`index.yaml`](index.yaml). See [
 - [AD-0075](AD-0075-change-records-carry-their-own-impact.md) — AD 0075: design-change effect is recorded in the change records themselves, not in a numbered impact-report series
 - [AD-0076](AD-0076-dcr-012-version-bump-discharged.md) — AD 0076: the 0.4.0 bump DCR-012 prescribed was performed and tagged
 - [AD-0077](AD-0077-archive-method-deprecation-status.md) — AD 0077: Archive method deprecations have landed; removal remains gated
+- [AD-0078](AD-0078-zip-listing-collapse-diagnostic.md) — AD 0078: Header-only ZIP listing collapse diagnostic
 
 ## Review-gate Decisions (MADR)
 

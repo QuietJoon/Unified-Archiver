@@ -303,6 +303,8 @@ pub enum Operation {
     ListFiles,
     /// `Archive::list_files_for_limits`
     ListFilesForLimits,
+    /// `v2::ReadArchive::collapsed_names`
+    CollapsedNames,
     /// `Archive::validate_integrity`
     ValidateIntegrity,
     /// `Archive::modify` / `modify_with_options`
@@ -354,6 +356,7 @@ impl Operation {
             Self::ExtractSome => "extract_some",
             Self::ListFiles => "list_files",
             Self::ListFilesForLimits => "list_files_for_limits",
+            Self::CollapsedNames => "collapsed_names",
             Self::ValidateIntegrity => "validate_integrity",
             Self::Modify => "modify",
             Self::AddEntry => "add_entry",

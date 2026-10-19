@@ -736,6 +736,18 @@ impl ZipArchive {
             .get_or_try_init(|| self.scan_raw_central_directory(budget))
     }
 
+    /// Header-only diagnostic for callers requiring complete listing coverage.
+    #[cfg(feature = "v2-api")]
+    pub(crate) fn collapsed_names(&self) -> Result<Vec<String>> {
+        self.reject_if_unlocalizable(crate::error::Operation::CollapsedNames.as_str(), None)?;
+        Ok(self
+            .raw_central_directory(None)?
+            .ambiguous_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Refuse a by-name single-entry extraction when the requested
     /// normalized path is ambiguous in the RAW central directory
     /// (R0079-0026 / DCR-009). Runs immediately after

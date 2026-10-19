@@ -124,6 +124,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ReadArchive::collapsed_names() -> Result<Vec<String>>`** — sorted ambiguous
+  ZIP names from the cached raw directory, without reading payloads or requiring
+  a password (ticgit `2a88cd7f`, AD-0078). Metadata-only consumers can refuse a
+  listing whose member coverage is incomplete. Unattributable collapse returns
+  an error; other backends return an empty vector. Existing listing and extraction
+  guards retain their behavior. Available on the v2 read handle.
+
 - **`ReadArchive::consumed_volumes() -> Vec<PathBuf>`** — the volume files an archive actually
   read, open member first (ticgit `f8a4c499`, requested by AdvancedDeduplicator as U1). The name
   report cannot answer this: today's `backup.part1..3.rar` beside a `backup.part4.rar` left by an

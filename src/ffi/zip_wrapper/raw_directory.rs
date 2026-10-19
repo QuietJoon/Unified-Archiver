@@ -12,9 +12,8 @@
 //! descriptor — which is why the struct fields are `pub(super)` rather than
 //! private: the parent constructs these values.
 //!
-//! `unaddressable_records` and `ambiguous_names` are used only from inside this
-//! file and are private to it now, where before they were visible across a
-//! 1700-line module. `raw_len` is `pub(super)` rather than private because the
+//! `unaddressable_records` stays private. `ambiguous_names` also serves the
+//! parent's header-only collapse diagnostic. `raw_len` is `pub(super)` because the
 //! sibling `tests` child asserts on it — `pub(super)` reaches the whole
 //! `zip_wrapper` subtree, which is exactly the reach it had before the move.
 
@@ -132,7 +131,7 @@ impl RawCentralDirectory {
     }
 
     /// The ambiguous listed paths, sorted so a refusal message is stable.
-    fn ambiguous_names(&self) -> Vec<&str> {
+    pub(super) fn ambiguous_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self.duplicate_names.iter().map(String::as_str).collect();
         names.sort_unstable();
         names

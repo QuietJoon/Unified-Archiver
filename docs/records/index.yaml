@@ -441,6 +441,12 @@ records:
     status: active
     file: AD-0077-archive-method-deprecation-status.md
     mentions: [AD-0053]
+  - id: AD-0078
+    type: AD
+    title: "AD 0078: Header-only ZIP listing collapse diagnostic"
+    status: active
+    file: AD-0078-zip-listing-collapse-diagnostic.md
+    mentions: [DCR-009]
   - id: DCR-001
     type: DCR
     title: "Design Change Record"
