@@ -97,9 +97,11 @@ TAR.ZST, TAR.LZ4, TAR.LZMA (via libarchive).
   SDK, which decompresses only. Its licence forbids using the source to build a
   RAR-compatible archiver, so no in-process RAR writer can exist. A Windows-only,
   opt-in `external::RarCreator` shells out to a licensed WinRAR `rar.exe` — but it
-  is `platform`-gated, is not part of the uniform facade, and **is not reachable
-  today because the Windows build is broken**. RAR creation currently works on no
-  platform.
+   is `platform`-gated and is not part of the uniform facade. **Its reduced Windows
+   configuration is unverified**; the default Windows build failure does not
+   establish that this configuration fails. The owner-invoked `check-windows-cfg`
+   lane checks that build configuration; runtime creation additionally needs a
+   licensed `rar.exe`. The creator is absent by design on other platforms.
 - **GZIP / BZIP2 / XZ / ZST / LZ4 / LZMA — ❌ `scope`.** Standalone single-file
   compressor creation is out of scope and stays out (AD 0018, re-affirmed
   2026-09-05 under AD 0072). libarchive *could* emit these via

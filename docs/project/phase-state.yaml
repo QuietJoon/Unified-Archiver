@@ -39,7 +39,7 @@ artifacts:
   status: docs/project/status.md
   design_baseline: docs/project/design-baseline.md
   # DCR records live in the unified store; catalogue at docs/records/index.yaml.
-  # Consolidated 2026-07-23 — the old path below is a redirect stub only.
+  # Consolidated 2026-07-23 — docs/project/design-change-records/ is the old redirect stub.
   design_change_records: docs/records/
   stub_manifest: docs/project/stub-manifest.md
   implementation_impact_report: docs/project/implementation-impact-report.md

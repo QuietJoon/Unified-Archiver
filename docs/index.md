@@ -65,7 +65,7 @@ rather than copying an outdated frontmatter description.
 * [AD: Hybrid Backend Selection](records/AD-0002-hybrid-backend-selection.md) - Accepted
 * [AD: Safety Gates Before Extraction](records/AD-0003-safety-gates-before-extraction.md) - Accepted
 * [AD: Entry Metadata Caching](records/AD-0004-entry-metadata-caching.md) - Accepted; superseded in part by AD 0065 / OI-0065-003 — the OnceCell listing cache still governs but now holds an Arc shared with per-backend memoisation, and list_files_for_limits' CRC-avoidance premise died with MADR-0001 (amended 2026-08-05, §B).
-* [AD: Per-Entry Reopen for Parallel Extraction](records/AD-0005-per-entry-reopen-for-parallel-extraction.md) - Accepted
+* [AD: Per-Entry Reopen for Parallel Extraction](records/AD-0005-per-entry-reopen-for-parallel-extraction.md) - Accepted; batch-parallelism claim superseded in part by AD 0029 (2026-07-20).
 * [AD: Staged SFX Detection Pipeline](records/AD-0006-staged-sfx-detection-pipeline.md) - Accepted
 * [AD: Dual ZIP Backend Strategy](records/AD-0007-dual-zip-backend-strategy.md) - Superseded by its own 2026-07-23 collapse amendment (DCR-009) — the dual piz/zip strategy is retired and the zip crate is the sole ZIP backend.
 * [AD: Split Archive Behavior Across Modules](records/AD-0008-split-archive-behavior-across-modules.md) - Accepted

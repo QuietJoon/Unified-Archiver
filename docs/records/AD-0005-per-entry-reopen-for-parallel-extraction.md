@@ -1,7 +1,7 @@
 ---
 type: ADR
 title: "AD: Per-Entry Reopen for Parallel Extraction"
-description: "Accepted"
+description: "Accepted; batch-parallelism claim superseded in part by AD 0029 (2026-07-20)."
 tags: [decision, ADR-0005]
 timestamp: 2026-04-12T00:00:00Z
 status: active
@@ -9,7 +9,7 @@ status: active
 
 # AD: Per-Entry Reopen for Parallel Extraction
 
-Status: Accepted
+Status: Accepted; the batch-parallelism claim is superseded in part by AD 0029 (2026-07-20). Caller-managed concurrency with one handle per thread remains the design; see the amendment below.
 
 ## Context and Problem Statement
 Safe shared mutable access to backend handles is hard across FFI and native libraries. Archive handles are not `Send`/`Sync` and wrapping them in synchronization primitives introduces complexity and deadlock risk, especially for FFI-backed handles.

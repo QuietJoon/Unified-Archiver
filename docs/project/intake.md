@@ -27,7 +27,7 @@ status: active
 | ID | Scenario | Trigger/Input | Expected Output | Critical? |
 |---|---|---|---|---|
 | SCN-INS-01 | Inspect archive contents (unified API) | Archive file (ZIP, 7z, RAR, RAR5, TAR/.tar.gz/.tar.bz2/.tar.xz, ISO — see support matrix in specs/) | List of entries with path, size, compressed size, dates, CRC32 (format-dependent — available for ZIP, 7z, RAR; not available for TAR/ISO) | Yes |
-| SCN-INS-02 | Inspect password-protected archive metadata | Encrypted archive without password | Filenames and metadata accessible; content protected | Yes |
+| SCN-INS-02 | Inspect password-protected archive metadata | Encrypted archive without password | Metadata is accessible when only entry data is encrypted. **Corrected 2026-10-19:** header encryption can prevent listing; header-encrypted RAR5 requires a password (`ArchiveError::Password`), and 7z header encryption can also hide metadata. Availability depends on format and encryption mode, as in the scenario matrix. | Yes |
 | SCN-INS-03 | Validate archive integrity via CRC32 | Archive file | Corruption detected and reported per-file | Yes |
 | SCN-INS-04 | Inspect multi-part archive (RAR/RAR5 multipart) | First part of split RAR/RAR5 archive | Complete file list from all parts. **Updated 2026-09-05 (OI-0080-004):** a 7z numeric volume set (`.001`, `.002`, …) is read as the concatenation of its members through `VolumeChain`, so "other multipart formats not supported" no longer holds for 7z *reading*. Whether such a set is *grouped* by the volume-set parser is the open routing question R0080-0093. ZIP `.z01` split extraction remains unsupported. | No |
 | SCN-INS-05 | Filter large archive listings | Archive with 1000+ files + filter predicate | Filtered entries with metadata preserved | No |
@@ -39,7 +39,7 @@ status: active
 | SCN-CRE-01 | Create archive in multiple formats | Files + format selection | Valid archive readable by standard tools | Yes |
 | SCN-CRE-02 | Create with max compression | Files + Maximum compression level | Optimal compression ratio per format | No |
 | SCN-CRE-03 | Create password-protected archive (rejected) | Files + password | `OperationBlocked` for every format per MADR-0027; encrypted reads remain supported via `open_encrypted()` | Yes |
-| SCN-CRE-04 | Create from large dataset | 10GB+ data + callback | Bounded memory usage, per-entry progress with `total=None` | Resolved (OI-025-003, AD 0021) |
+| SCN-CRE-04 | Create from large dataset | 10GB+ data + callback | Bounded memory usage, per-entry progress with `total=None`. **Corrected 2026-10-19:** OI-025-003 / AD 0021 resolve the progress half only; bounded memory during creation remains unverified and is tracked by ticket `6cab97fa`. | No |
 | SCN-CRE-05 | Create with compression level control | Pre-compressed files + level adjustment | Adjustable compression overhead | No |
 | SCN-MOD-01 | Add files to existing archive | Archive + new files | Archive contains original + new entries | Yes |
 | SCN-MOD-02 | Remove entries from archive | Archive + entry names | Entries removed, archive size reduced | Yes |

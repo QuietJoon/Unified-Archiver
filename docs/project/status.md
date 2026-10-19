@@ -42,7 +42,7 @@ status: active
   - DEF-002 (split creation), DEF-004 (true streaming for non-libarchive backends), ~~DEF-005 (some ZIP modify edge cases)~~ — out-of-MVP-scope and tracked as DEFERRED. **DEF-005 struck 2026-09-03 (owner ruling):** its three remaining caveats are decided rather than pending — ZIP64 above 4 GiB is an accepted permanent caveat, encrypted-ZIP re-encryption is rejected, and crash-recovery journaling is settled by the tempfile + atomic-rename design — so the remainder is a standing caveat list against the libarchive rewriter (AD-0071) rather than out-of-scope work; see `docs/project/stub-manifest.md` and `Limitations.md` §2. DEF-001 (`open_at_offset`) closed 2026-04-18 (tempfile-backed implementation; see AD 0040) — **superseded 2026-09-01 (DCR-015):** ZIP, RAR and 7z now read the payload in place; only the TAR/ISO arms stage a copy. DEF-003 (SecStr migration) closed 2026-04-17 (OI-0057-003).
 
 ## Immediate Next Actions
-- No critical Phase C gaps remain. Focus shifts to polish, test coverage, and deferred items for v0.2.0.
+- No critical Phase C gaps remain. Current follow-up work is tracked in TicGit and [`docs/backlog.md`](../backlog.md); release scope and version planning follow `CHANGELOG.md`'s Unreleased section.
 
 ## Supporting Artifacts
 - Local run / bootstrap notes: `docs/architecture/bootstrap-config.md`

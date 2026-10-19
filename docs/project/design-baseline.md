@@ -111,7 +111,7 @@ status: active
   - `open_at_offset` -- RESOLVED 2026-04-18 (DEF-001): `Archive::open_at_offset()` ships a tempfile-backed implementation (16 GiB payload ceiling per AD 0040). ~~A backend-native in-place offset-aware opening path that avoids the tempfile copy is still a future item.~~ — **Superseded 2026-09-01 (DCR-015):** that path shipped for ZIP (2026-08-21), RAR and 7z (2026-09-01), which open in place with no copy and no AD 0040 ceiling. Only libarchive-backed payloads still stage, and per DCR-015's 2026-09-05 amendment that is the decision, not a future item.
   - `split_size` -- split archive creation not yet implemented; field exists but no writer honors it.
   - SecStr migration -- RESOLVED 2026-04-17 (OI-0057-003): password fields are `Option<SecStr>` across `ExtractionOptions`, `CompressionOptions`, and the UnRAR/WinRAR wrappers.
-  - True streaming -- non-libarchive backends buffer then wrap in Cursor.
+  - True streaming -- **DEF-004 closed 2026-09-05** (AD-0035 amendment): every backend delivers payload bytes to a caller-supplied sink without a full-entry buffer or tempfile, satisfying the revised criterion. The non-libarchive pull API still buffers and wraps in `Cursor`; that is its documented cost, not an open deferral.
   - ZIP modification reliability -- OI-025-001/OI-025-002 resolved 2026-04-14 (metadata and compression settings preserved via `ModificationOptions`); DEF-005's residual caveats were accepted on 2026-09-03 (see `Limitations.md` §2).
   - Creation progress callbacks (OI-025-003) -- RESOLVED: per-entry progress invoked with `total=None` (AD 0021).
   - Unknown-stub SFX scanning (OI-027-001) -- RESOLVED, then **superseded 2026-08-16 (R0070-0076):** unknown stubs are rejected at Stage 1 rather than proceeding to the signature scan. See SCN-SFX-08 in `docs/architecture/scenario-matrix.md`.
@@ -122,10 +122,10 @@ status: active
 - [x] Structural skeleton compiles and tests pass (`cargo test`)
 - [x] Local smoke path runs (full test suite, 867+ tests)
 - [x] Examples exist (`examples/` -- 8 examples)
-- [x] Benchmarks exist (`benches/` -- 3 benchmark suites)
+- [x] Benchmarks exist (`benches/` -- 4 registered benchmark suites, checked 2026-10-19)
 - [x] API documentation available (`cargo doc --open`)
 - [x] Contract documents exist (6 files at `specs/001-unified-archive/contracts/`: archive, inspection, extraction, progress, streaming, errors). Archive-level integrity coverage added 2026-04-13 (`calculate_archive_crc`, `calculate_manifest_digest`, `calculate_manifest_summary`); other content reconciled in IIR-001.
-- [x] Stub manifest complete (8 DEFERRED entries documented; DEF-007 closed 2026-04-13)
+- [x] Stub manifest complete (**Updated 2026-10-19:** 8 entries documented; 7 closed — DEF-001 and DEF-003 through DEF-008 — with only DEF-002 open)
 - [x] Implementation slice checklists cover all mandatory scenarios
 - [x] Phase-state and status synchronized to this baseline (synced 2026-04-13 — see IIR-001 closure notes)
 

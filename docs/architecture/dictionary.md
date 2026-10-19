@@ -33,7 +33,7 @@ Project terminology for unified-archive. Started in Phase 0, updated throughout.
 | ProgressCallback | Trait defining a single `on_progress` method with ControlFlow-based cancellation. The trait itself does not enforce throttling; ~60 Hz rate-limiting is an implementation-level behavior provided by `RateLimiter`. | N/A | `src/options.rs` |
 | RateLimiter | Time-based throttling gate that limits progress callback frequency | N/A | `src/options.rs` |
 | StreamingExtractor | Read-trait wrapper for file extraction with progress tracking. True streaming for libarchive-backed formats; SevenZ, UnRAR, and ZipReader buffer full entries. | N/A | `src/streaming.rs` |
-| StreamChecksum | Parsed checksum from compression stream headers/trailers. Fields: `crc32` (GZIP), `crc64` (XZ), `uncompressed_size`, `check_type`. | N/A | `src/stream_crc.rs` |
+| StreamChecksum | Parsed checksum from compression stream headers/trailers. Fields: `crc32` (GZIP), `crc64` (XZ), `uncompressed_size`, `check_type`. | N/A | `src/stream_crc/digest.rs` |
 | FileAttributes | Platform-specific file attributes (Windows flags, Unix xattr) | N/A | `src/entry.rs` |
 
 ## Infrastructure & Protocol Terms

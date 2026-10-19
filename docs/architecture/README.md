@@ -61,7 +61,7 @@ Single library crate (`unified-archive`). No bundled CLI or service. Consumers a
 - **`options.rs`** owns `ExtractionOptions`, `CompressionOptions`, `ProgressCallback`, `RateLimiter`
 - **`security.rs`** owns `ExtractionLimits`, `sanitize_entry_path`
 - **`modification.rs`** owns `ModificationTracker`, `ModificationOptions`
-- Each `ffi/*_wrapper.rs` owns its backend struct (`UnrarArchive`, `LibarchiveArchive`, `SevenZArchive`, `ZipArchive`, `ZipWriter`)
+- Backend structs are owned by `src/ffi/wrapper.rs` (`UnrarArchive`), `src/ffi/libarchive_wrapper.rs` (`LibarchiveArchive`), `src/ffi/sevenz_wrapper.rs` (`SevenZArchive`), `src/ffi/zip_wrapper.rs` (`ZipArchive`), and `src/ffi/zip_writer.rs` (`ZipWriter`).
 - **`sfx.rs`** is the public module root; re-exports types from `sfx/*`
 - **`sfx/*`** owns `SfxDetectionResult`, `StubType`, signature tables
 
