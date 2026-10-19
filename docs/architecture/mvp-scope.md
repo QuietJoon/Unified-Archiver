@@ -34,8 +34,8 @@ Scenario identifiers link each bullet to the corresponding row in the
 - `SCN-CRE-01` — Create archives in multiple formats (ZIP, 7z, TAR variants)
 - `SCN-CRE-02` — Create with configurable compression levels (Store through Ultra)
 - `SCN-CRE-03` — ~~Create password-protected archives (ZIP)~~ — **Rejected per MADR-0027:** `Archive::create` with a password returns `OperationBlocked` for every format; encrypted *reading* remains supported via `open_encrypted()`.
-- `SCN-CRE-04` — Create from large datasets. Implementation note: bounded-memory streaming is backend-dependent — ZIP (zip crate) and TAR (libarchive) support streaming writes; 7z creation via libarchive may buffer internally. Bounded-memory behavior for ZIP/TAR creation has not been independently verified via benchmarks.
-  - **Resolved:** creation progress callbacks invoked per-entry with `total=None` (OI-025-003, AD 0021)
+- `SCN-CRE-04` — Create from large datasets. ZIP and TAR stream file payloads, but recursive creation memory grows with entry count. The [2026-10-19 release measurement](../implementation/creation-memory-measurement.md) found flat RSS for one 1/4 GiB file and higher RSS for 16,384/65,536 small files in both formats. Entry-count-independent memory remains unmet; ticket `4ef67d2e` tracks the remedy decision. 7z creation was not measured.
+  - **Resolved:** cumulative creation progress callbacks with `total=None` (OI-025-003, AD 0021); current writers notify at chunk boundaries.
 - `SCN-CRE-05` — Create with compression level control for pre-compressed content
 
 ### User Story 4 — Archive Modification (P4)

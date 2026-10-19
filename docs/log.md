@@ -1,5 +1,15 @@
 # Documentation Log
 
+## 2026-10-19 — creation memory measured by input bytes and file count
+
+Registered [Creation memory measurements](implementation/creation-memory-measurement.md)
+and its per-sample JSON evidence in the bundle index. Thirty release-built ZIP/TAR
+samples completed with independent payload verification. Single-file peak RSS stayed
+flat from 1 to 4 GiB; recursive creation memory grew with file count. The scope,
+scenario, verification and intake pages now cite that result, and the live backlog
+records the remedy decision as ticket `4ef67d2e`. No whole-scenario completion or
+new creation-memory ceiling is asserted.
+
 ## 2026-10-16 — `docs/architecture/insight/`, and a graph bridge that was mostly artifact
 
 * **New directory, first document.** `docs/architecture/insight/` holds traces that start from a

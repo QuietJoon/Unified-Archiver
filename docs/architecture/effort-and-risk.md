@@ -57,8 +57,10 @@ Dependency-ordered implementation slices with risk notes. Retrospective — all 
   constructed `Some(_)` before opening a writer. Split creation remains deferred.
 - Both ZIP and libarchive invoke creation progress during payload writes in
   64 KiB chunks, reporting cumulative bytes and `total=None`; empty entries
-  still notify. OI-025-003 resolved callback wiring; large-data peak-memory
-  verification remains separate under SCN-CRE-04.
+  still notify. OI-025-003 resolved callback wiring. SCN-CRE-04's
+  [release measurement](../implementation/creation-memory-measurement.md) found
+  flat single-file RSS but memory growth with recursive entry count; ticket
+  `4ef67d2e` tracks the remedy decision.
 - Creation encryption is blocked for every format per MADR-0027: `Archive::create` with `password: Some(_)` returns `ArchiveError::OperationBlocked`. Encrypted *reads* remain supported via `Archive::open_encrypted()`.
 
 ### Slice 5: Modification (Phase 6)
@@ -93,5 +95,5 @@ Dependency-ordered implementation slices with risk notes. Retrospective — all 
 | ZIP listing optimization claim discharged | `ZipArchive::list_files_budgeted` reads CRC32 from central-directory metadata and memoises its listing; no payload hashing occurs | No new metadata-only method is needed. `ZipReader` is a backend enum variant, not a type with `list_files_for_limits`. |
 | ~~Secure password handling not integrated~~ | ~~Passwords stored as `Option<String>` on heap; secstr crate imported but not wired into password fields~~ | **Resolved** (OI-0057-003, 2026-04-17): options and UnRAR/WinRAR wrappers store `Option<Password>`. The crate's `Password` newtype owns a `SecStr`, zeroizes on drop and redacts diagnostics; `SecStr` is an implementation detail. |
 | Split archive creation | No writer implements it; the API exposes only the reserved value's getter | DEF-002 remains deferred. The private field has no setter, and `Some(_)` is actively rejected; narrowing the public options surface is already done. |
-| Creation progress callbacks (OI-025-003 resolved) | Chunked cumulative-byte progress during creation with `total=None` (AD 0021) | Wiring resolved; SCN-CRE-04 peak-memory measurement remains separate |
+| Creation progress callbacks (OI-025-003 resolved) | Chunked cumulative-byte progress during creation with `total=None` (AD 0021) | Wiring resolved; [memory measurements](../implementation/creation-memory-measurement.md) found recursive entry-count growth, tracked by ticket `4ef67d2e` |
 | `ModificationOptions` wired (AD 0020) | `create_backup`/`backup_suffix` honored; `preserve_metadata` preserves modified, accessed, and created timestamps plus Unix permissions on retained regular-file entries (OI-0065-002 resolved). With preservation enabled, retained directories keep modification time and Unix permissions subject to source/writer support; ZIP archive-level comments are preserved. Directory access/creation times, per-entry comments and arbitrary xattrs are not replayed. | See `Limitations.md` §2 for the current preservation inventory and accepted caveats |

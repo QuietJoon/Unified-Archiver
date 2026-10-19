@@ -57,6 +57,7 @@ rather than copying an outdated frontmatter description.
 * [ZIP backend comparison: piz vs the `zip` crate (dual-backend revert input)](architecture/zip-piz-backend-comparison.md) - Historical. Read-only investigation that fed the AD 0007 dual-ZIP-backend revert decision; the collapse landed 2026-07-23 as DCR-009, so the dual-backend tree it describes no longer exists.
 
 ## Implementation design
+* [Creation memory measurements](implementation/creation-memory-measurement.md) - Release measurements distinguish bounded file-payload buffering from entry-count-dependent creation metadata.
 * [Module Map](implementation/module-map.md) - Ownership and placement of key structural pieces.
 * [Workspace Topology](implementation/workspace-topology.md) - Repo layout, package members, and structural conventions.
 

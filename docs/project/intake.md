@@ -39,7 +39,7 @@ status: active
 | SCN-CRE-01 | Create archive in multiple formats | Files + format selection | Valid archive readable by standard tools | Yes |
 | SCN-CRE-02 | Create with max compression | Files + Maximum compression level | Optimal compression ratio per format | No |
 | SCN-CRE-03 | Create password-protected archive (rejected) | Files + password | `OperationBlocked` for every format per MADR-0027; encrypted reads remain supported via `open_encrypted()` | Yes |
-| SCN-CRE-04 | Create from large dataset | 10GB+ data + callback | Bounded memory usage, per-entry progress with `total=None`. **Corrected 2026-10-19:** OI-025-003 / AD 0021 resolve the progress half only; bounded memory during creation remains unverified and is tracked by ticket `6cab97fa`. | No |
+| SCN-CRE-04 | Create from large dataset | 10GB+ data + callback | Bounded memory usage and creation progress with `total=None`. OI-025-003 / AD 0021 resolve the progress half. The [2026-10-19 measurement](../implementation/creation-memory-measurement.md) found flat single-file RSS at 1/4 GiB but entry-count-dependent memory for recursive ZIP/TAR creation; the memory requirement remains unmet, with remedy decision in ticket `4ef67d2e`. Literal 10GB+ and 7z creation remain unmeasured. | No |
 | SCN-CRE-05 | Create with compression level control | Pre-compressed files + level adjustment | Adjustable compression overhead | No |
 | SCN-MOD-01 | Add files to existing archive | Archive + new files | Archive contains original + new entries | Yes |
 | SCN-MOD-02 | Remove entries from archive | Archive + entry names | Entries removed, archive size reduced | Yes |

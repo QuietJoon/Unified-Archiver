@@ -54,9 +54,11 @@ Additional local commands:
 ## Marker Plan
 
 - **STUB markers:** None. Neither SCN-CRE-04 nor SCN-SFX-08 is deferred.
-  Creation progress wiring was resolved by OI-025-003; SCN-CRE-04's large-data
-  memory criterion remains unverified and is not core-verified. SCN-SFX-08 is
-  shipped and core-verified as Stage-1 rejection of unknown stubs.
+  Creation progress wiring was resolved by OI-025-003. SCN-CRE-04's
+  [memory measurement](../implementation/creation-memory-measurement.md) found
+  recursive ZIP/TAR memory growth with entry count; the general memory criterion
+  remains unmet (ticket `4ef67d2e`) and is not core-verified. SCN-SFX-08 is shipped
+  and core-verified as Stage-1 rejection of unknown stubs.
 - **Deferral history:** the eight markers in `docs/project/stub-manifest.md`
   include closed and accepted work; they are not eight active deferrals:
   - `open_at_offset` — SFX offset-based opening shipped; conditional staging remains an accepted behavior.

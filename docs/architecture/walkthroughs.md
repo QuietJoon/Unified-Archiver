@@ -340,8 +340,10 @@ documents' verification flags for this ID.
 4. On success, `finish()` finalizes the container and reports its terminal result.
 
 **Ownership/limit:** file-backed inputs avoid a caller-built payload buffer, whereas
-`add_file_from_data` starts with one. Peak process memory for a 10 GB dataset remains
-a measurement obligation; chunked copying alone does not prove an overall bound.
+`add_file_from_data` starts with one. [Release measurements](../implementation/creation-memory-measurement.md)
+found flat single-file RSS at 1/4 GiB but growth with recursive entry count for ZIP
+and TAR (ticket `4ef67d2e`). Chunked copying does not bound retained metadata; the
+literal 10GB+ case remains unmeasured.
 
 ### SCN-CRE-05 — Control compression overhead
 
