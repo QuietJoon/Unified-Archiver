@@ -36,7 +36,7 @@ The repository ships runnable examples in [`examples/`](../examples/):
   `.part` file and renames it into place only after a clean EOF, and refuses to
   overwrite an existing destination unless `--force` is passed
 - `create_archive.rs` - create ZIP / 7z / TAR-family archives
-- `modify_archive.rs` - queue and commit ZIP / 7z modifications
+- `modify_archive.rs` - create a sample ZIP, then queue and commit additions, removals, and replacements in that ZIP
 - `detect_sfx.rs` - detect and open self-extracting archives
 - `archive_crc.rs` - archive-level checksum: the wrapping sum of the listing's
   per-entry CRC32s, plus an opt-in `--digest` cross-format content-multiset digest

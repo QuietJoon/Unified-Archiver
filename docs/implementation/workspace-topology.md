@@ -13,6 +13,9 @@ Repo layout, package members, and structural conventions.
 
 ## Repo Layout
 
+Selected source and documentation paths; test children and smaller helpers are omitted.
+The entries marked local-only are ignored by Git and need not exist in a fresh checkout.
+
 ```
 unified-archive/
 ├── src/
@@ -21,14 +24,28 @@ unified-archive/
 │   ├── entry.rs                    # ArchiveEntry, EntryType, FileAttributes
 │   ├── error.rs                    # ArchiveError enum
 │   ├── format.rs                   # ArchiveFormat detection + capabilities
+│   ├── format/
+│   │   └── multipart.rs            # Public volume naming and VolumeSetReport API
 │   ├── options.rs                  # ExtractionOptions, CompressionOptions, ProgressCallback
+│   ├── options/
+│   │   └── writable_format.rs      # WritableFormat, re-exported by options and the crate root
 │   ├── security.rs                 # Path sanitization, ExtractionLimits
 │   ├── inspection.rs               # list_files, find_entry, validate, multi-part
 │   ├── extraction.rs               # extract_all, extract_file, shared sequential selective extraction, progress
-│   ├── creation.rs                 # Archive::create, add_file_from_data, add_file_from_path, add_file_from_path_as, add_directory, add_directory_recursive
-│   ├── modification.rs             # Archive::modify, commit_changes
+│   ├── creation.rs                 # ArchiveState creation/add methods and WriteBackend
+│   ├── creation/
+│   │   └── manifest.rs             # Single-walk recursive source manifest and revalidation
+│   ├── modification.rs             # ArchiveState modify/commit implementation
 │   ├── streaming.rs                # StreamingExtractor (Read trait wrapper)
-│   ├── stream_crc.rs               # GZIP/BZIP2/XZ checksum parsing
+│   ├── stream_crc.rs               # Module declarations and public checksum re-exports
+│   ├── stream_crc/
+│   │   ├── codec.rs                # Shared framing-error classification
+│   │   ├── codec/
+│   │   │   ├── gzip.rs             # GZIP checksum parsing
+│   │   │   ├── bzip2.rs            # BZIP2 checksum parsing
+│   │   │   └── xz.rs               # XZ check parsing
+│   │   ├── detect.rs               # Format probe and dispatch
+│   │   └── digest.rs               # Checksum types and bit-level BZIP2 EOS search
 │   ├── password.rs                 # Password newtype over secstr::SecStr
 │   ├── fs_identity.rs              # Read-handle file-identity binding (DCR-014)
 │   ├── payload_window.rs           # In-place SFX payload window (DCR-015)
@@ -47,8 +64,9 @@ unified-archive/
 │   │   ├── libarchive.rs           # Raw libarchive C FFI bindings
 │   │   ├── libarchive_wrapper.rs   # Safe libarchive adapter (root; reader.rs / writer.rs children)
 │   │   ├── sevenz_wrapper.rs       # Native Rust 7z backend
-│   │   ├── zip_wrapper.rs          # Native Rust ZIP backend — the sole ZIP reader, encrypted and unencrypted (DCR-009 retired the second backend)
-│   │   └── zip_writer.rs           # Native Rust ZIP creation
+│   │   ├── zip_wrapper.rs          # Ordinary ZIP read/extract; modify source reads use libarchive
+│   │   ├── zip_writer.rs           # Native Rust ZIP creation
+│   │   └── native/unrar/           # Vendored UnRAR C++ sources compiled by build.rs
 │   ├── sfx.rs                     # SFX module root (re-exports submodules)
 │   ├── sfx/
 │   │   ├── detection.rs            # SFX detection pipeline
@@ -83,16 +101,17 @@ unified-archive/
 │   ├── modify_archive.rs
 │   ├── streaming_extract.rs
 │   └── ...
-├── benches/                        # Criterion benchmarks
+├── benches/                        # Three Criterion benchmarks and one standalone ratio runner
 │   ├── archive_operations.rs
 │   ├── integrity_validation_bench.rs
-│   └── sfx_detection.rs
+│   ├── sfx_detection.rs
+│   └── extraction_ratio.rs         # SC-010: extraction time ratio against 7-Zip; own main()
 ├── specs/001-unified-archive/      # Feature specification
 │   ├── spec.md
 │   ├── plan.md
 │   ├── data-model.md
 │   ├── tasks.md
-│   ├── contracts/                  # API contracts (canonical location)
+│   ├── contracts/                  # Six historical API contract documents; signatures have drifted
 │   │   ├── archive.md
 │   │   ├── inspection.md
 │   │   ├── extraction.md
@@ -103,13 +122,17 @@ unified-archive/
 ├── docs/                           # Design-first-architecture docs
 │   ├── architecture/
 │   ├── implementation/
-│   └── project/
-├── reviews/                        # Decision log and reviewed items
-├── issues/                         # Historical issue tracking
+│   ├── project/
+│   ├── records/                    # Unified AD / MADR / DCR / DD / IG decision store
+│   ├── verification/               # Per-platform release-gate evidence
+│   ├── log.md                      # Documentation change log
+│   └── ...
+├── reviews/                        # Local-only incoming and completed review slots
+├── issues/                         # Local-only historical issue tracking
 ├── Cargo.toml
 ├── build.rs
 ├── README.md
-├── CLAUDE.md
+├── CLAUDE.md                       # Local-only agent instructions
 ├── CONTRIBUTING.md
 └── SECURITY.md
 ```
@@ -132,12 +155,13 @@ Not applicable (single crate).
 
 | Location | Content |
 |---|---|
-| `specs/001-unified-archive/contracts/` | Canonical API contract documents (6 files) |
+| `specs/001-unified-archive/contracts/` | Six historical API contract documents; consult current Rust definitions and `docs/API_REFERENCE.md` for supported signatures and behavior |
 | `src/lib.rs` | Public API re-exports (the actual Rust contract surface) |
+| `src/archive/facade.rs`, `src/archive/mode_split.rs`, `src/error.rs` | Legacy and typed public handles, method signatures, and current error variants |
 
 ## Build Artifacts
 
 | Artifact | Source | Notes |
 |---|---|---|
-| `build.rs` | Native link orchestration | Compiles/links the UnRAR SDK (static) only under `rar-support`; runs the libarchive pkg-config probe and dynamic link only under `libarchive`. Neither runs in the `read-minimal` profile (`--no-default-features --features read,zip-read`), which needs no system C library at build time. |
-| `CARGO_TARGET_DIR` | `/Volumes/Scratch/cargo_target` | External target dir (do not modify) |
+| `build.rs` | Native link orchestration | Compiles/links the UnRAR SDK (static) only under `rar-support`; discovers and links libarchive only under `libarchive` (Homebrew first on macOS, then optional pkg-config). Neither runs in the `read-minimal` profile (`--no-default-features --features read,zip-read`), which needs no system C library at build time. |
+| Cargo target directory | `/Volumes/Scratch/cargo_target/ua` | Set by `.cargo/config.toml`; preserve the operator-managed target configuration |

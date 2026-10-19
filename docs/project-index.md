@@ -9,7 +9,7 @@ status: active
 
 # Project Index — Start Here
 
-Curated entry point for the `unified-archive` written record. This is the opinionated "where do I start" guide, organised by what you're trying to do. For the exhaustive file-by-file listing, see [`docs/index.md`](./index.md).
+Curated entry point for the `unified-archive` written record, organised by what you're trying to do. The [bundle index](./index.md) groups indexed documents by directory. It is not an exhaustive filesystem listing; verification records and the documentation log have separate entry points below.
 
 ## New to the project?
 
@@ -23,7 +23,7 @@ Curated entry point for the `unified-archive` written record. This is the opinio
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — contribution conventions
 - [AGENTS.md](../AGENTS.md) — repository guidelines for agents (build/test/style)
-- [CLAUDE.md](../CLAUDE.md) — Claude Code working guidelines for this repo
+- `CLAUDE.md` — local, Git-ignored Claude Code guidelines when present; not supplied by a fresh checkout
 - [implementation/module-map](./implementation/module-map.md) — module graph
 - [implementation/workspace-topology](./implementation/workspace-topology.md) — crate / directory topology
 
@@ -39,10 +39,11 @@ Curated entry point for the `unified-archive` written record. This is the opinio
 - [project/status](./project/status.md) — current workstream status
 - [project/open-issues](./project/open-issues.md) — active accepted issues (`OI-####-###`)
 - [project/taxonomy](./project/taxonomy.md) — approved OKF v0.2 vocabulary and directory governance
-- [verification/](./verification/) — recorded per-platform verification runs (AD-0070)
+- [Verification records policy](./verification/README.md) and [record directory](./verification/) — recorded per-platform verification runs (AD-0070)
+- [Documentation log](./log.md) — dated documentation changes
 - [backlog](./backlog.md) — shared open-work register (ready / needs-decision / blocked)
 - [`reviews/`](../reviews/) — incoming review slots; completed reviews land in `reviews/reviewed/`. The historical archive was moved out of the repo to `../reviews-cold-archive-2026-08-07/` on 2026-08-07.
 
-## Full documentation index
+## Bundle documentation index
 
-- [docs/index.md](./index.md) — every document under `docs/`, by directory
+- [docs/index.md](./index.md) — indexed bundle documents, grouped by directory; excludes the verification records, documentation log and regenerable investigation tree
