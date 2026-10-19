@@ -79,31 +79,23 @@
 //!   `tests/manual_conformance.rs`. A `!is_empty()` check passes with one
 //!   surviving snippet, so an allowlist that quietly grew to cover the rest
 //!   of the bundle would still have reported success.
-//! * **Scratch files go under `/Volumes/Temp/claude/<checkout dir>/`**,
-//!   never `/tmp`, never `$TMPDIR`, and never the shared
-//!   `/Volumes/Temp/claude/` root that other projects' sessions also write
-//!   into. `<checkout dir>` is the basename of `CARGO_MANIFEST_DIR`.
+//! * **Each compiled test gets a unique directory from `common::temp_test_dir`.**
+//!   Set `UNIFIED_ARCHIVE_TEMP_DIR` to the project's scratch directory to override
+//!   machine-local config, and set `TMPDIR` to the same directory for compiler
+//!   temporary files. Generated snippets remain there for inspection.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[allow(dead_code)]
+mod common;
+
 #[path = "common/manual_pages.rs"]
 mod manual_pages;
 
 use manual_pages::{Page, bundle_root, concept_pages, fences, load_page, repo_root};
-
-/// `/Volumes/Temp/claude/<checkout dir>/manual-snippets`.
-fn scratch() -> PathBuf {
-    let project = repo_root()
-        .file_name()
-        .map(|n| n.to_os_string())
-        .expect("CARGO_MANIFEST_DIR has no final component");
-    Path::new("/Volumes/Temp/claude")
-        .join(project)
-        .join("manual-snippets")
-}
 
 /// Assert the manual bundle is present.
 ///
@@ -377,7 +369,7 @@ fn compile(source: &Path, profile: &Path, rlib: &Path) -> (bool, String) {
     }
 }
 
-fn prepare() -> (PathBuf, PathBuf) {
+fn prepare() -> (PathBuf, PathBuf, PathBuf) {
     let profile = profile_dir().expect(
         "could not derive the target profile directory from current_exe(); \
          CARGO_TARGET_DIR is deliberately never consulted",
@@ -404,10 +396,10 @@ fn prepare() -> (PathBuf, PathBuf) {
             path.display()
         );
     }
-    let dir = scratch();
+    let dir = common::temp_test_dir().join("manual-snippets");
     fs::create_dir_all(&dir)
         .unwrap_or_else(|e| panic!("cannot create the scratch directory {}: {e}", dir.display()));
-    (profile, lib)
+    (profile, lib, dir)
 }
 
 /// The most recently modified file among the library's own build inputs:
@@ -451,11 +443,11 @@ fn newest_library_input() -> Option<(std::time::SystemTime, PathBuf)> {
 /// A free function rather than a test body so [`checked_snippets_type_check`]
 /// can run it too. Both callers are `#[ignore]`d, so a control that lived only
 /// in its own test could be filtered out of the very run it is meant to guard.
-fn positive_control(profile: &Path, lib: &Path) {
+fn positive_control(profile: &Path, lib: &Path, scratch: &Path) {
     let c = control_fixture();
     assert_control_shape(&c);
 
-    let path = scratch().join("control.rs");
+    let path = scratch.join("control.rs");
     fs::write(&path, wrap(0, &c.checked[0])).expect("cannot write the control snippet");
     let (ok, err) = compile(&path, profile, lib);
     assert!(
@@ -473,11 +465,11 @@ fn positive_control(profile: &Path, lib: &Path) {
             release gate's `manual-snippets` lane runs it as `cargo build && cargo test --test \
             manual_snippets -- --ignored --test-threads=2`"]
 fn checked_snippets_type_check() {
-    let (profile, lib) = prepare();
+    let (profile, lib, scratch) = prepare();
     // Prove the compile step can still go red before believing anything it
     // says below. The control reads a repo fixture, not the bundle, so it
     // runs even in a checkout that has no `manual/`.
-    positive_control(&profile, &lib);
+    positive_control(&profile, &lib, &scratch);
 
     require_bundle();
     let pages = concept_pages();
@@ -504,7 +496,7 @@ fn checked_snippets_type_check() {
         batch.push_str(&wrap(i, s));
         spans.push((start, batch.lines().count(), i));
     }
-    let batch_path = scratch().join("batch.rs");
+    let batch_path = scratch.join("batch.rs");
     fs::write(&batch_path, &batch).expect("cannot write the batched snippet crate");
 
     let (ok, err) = compile(&batch_path, &profile, &lib);
@@ -597,8 +589,8 @@ fn broken_snippet_fixture_is_rejected() {
     // "the control is broken" rather than "a manual snippet is broken".
     // [`checked_snippets_type_check`] runs the same body, so the guarantee
     // does not depend on anyone selecting this test.
-    let (profile, lib) = prepare();
-    positive_control(&profile, &lib);
+    let (profile, lib, scratch) = prepare();
+    positive_control(&profile, &lib, &scratch);
 }
 
 /// Never `#[ignore]`d: it only parses fences and never starts a compiler, so
