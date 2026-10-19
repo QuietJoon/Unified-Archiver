@@ -367,11 +367,11 @@ documentation defects, and they need an owner decision to close.
 1. **ISO creation and modification.** The linked libarchive declares and exports
    `archive_write_set_format_iso9660`; this crate does not bind it. The reason for
    excluding ISO writing is not recorded. `can_create()`'s rustdoc, README,
-   `docs/API_REFERENCE.md` and the manual's format-support matrix already state
-   this limitation without blaming upstream. The unsupported upstream explanation
-   remains in `docs/USER_MANUAL.md` and the manual pages `modification-is-a-rewrite`
-   and `one-api-many-backends`; the scope documents `docs/architecture/mvp-scope.md`
-   and `docs/project/intake.md` also retain read-only-via-libarchive wording.
+   `docs/API_REFERENCE.md`, `docs/USER_MANUAL.md`, the manual's format-support matrix,
+   `modification-is-a-rewrite` and `one-api-many-backends` now state this limitation
+   without blaming upstream. The scope documents `docs/architecture/mvp-scope.md`
+   and `docs/project/intake.md` retain read-only-via-libarchive wording; that describes
+   this crate's coverage, not the upstream writer's capabilities.
 2. **Split reading for the TAR family, the standalone streams, and ISO.** All carry
    `multipart_read: Support::None` with no comment, no record and no backlog entry.
    It is demonstrably **not** an upstream block: libarchive exposes
@@ -389,8 +389,10 @@ documentation defects, and they need an owner decision to close.
 
 Found while assembling this file; listed so they are fixed rather than rediscovered.
 
-- **README says RAR creation "continues to work" on Windows.** The Windows build does
-  not compile in its default feature set, so RAR creation is reachable on no platform.
+- **Windows RAR creation wording corrected on 2026-10-19.** README now separates the
+  known libarchive-enabled compile failure from the optional libarchive-free WinRAR
+  helper. The helper's Windows build and runtime remain unverified; the default-build
+  failure does not establish that this separate configuration is broken.
 
 **Six of the seven entries this list carried were re-checked on 2026-09-08 and are
 resolved; they are struck rather than left to be rediscovered as still-open.** README's
