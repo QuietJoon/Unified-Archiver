@@ -950,8 +950,12 @@ rename. The suffix is normalized so a leading dot is optional —
 Disable metadata preservation during the copy phase. When enabled
 (default), `commit_changes()` preserves modified, accessed, and created
 timestamps plus Unix permissions on retained regular-file entries
-(where the backend supports the timestamp). Directory metadata still
-uses backend defaults.
+(where the source listing and writer support the timestamp). Retained directories
+keep modification time and Unix permissions; their access/creation times are not
+replayed. Disabling preservation uses writer defaults for both entry kinds and
+the recreation settings for retained ZIP compression methods. See
+[the preservation inventory](../Limitations.md#2-modification-is-rewrite-based-and-limited-to-zip--7z)
+for ZIP timestamp and platform limits.
 
 #### `compression: Option<CompressionOptions>`
 

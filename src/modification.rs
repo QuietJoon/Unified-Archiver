@@ -50,12 +50,13 @@ pub struct ModificationOptions {
     /// the ZIP writer attaches a 0x5455 ("Universal Time") extra-field
     /// block so atime/btime survive the rewrite (OI-0065-002).
     ///
-    /// Applies to **regular file entries only**. Retained directory
-    /// entries are re-emitted with backend-default permissions
-    /// (`0o755` on libarchive) and the rewrite's wall-clock time
-    /// regardless of this flag (R0071-0021); directory-metadata
-    /// preservation needs metadata-aware directory-add helpers in
-    /// both writers and is still tracked separately.
+    /// Retained directories also keep their modification time and Unix
+    /// permissions through the metadata-aware directory helpers (R0002-0028).
+    /// Directory access/creation times are not replayed. Preservation depends
+    /// on source metadata and writer support; ZIP directory times have DOS
+    /// timestamp range/precision, and ZIP directory modes are applied on Unix.
+    /// Disabling this option uses writer defaults for retained files and
+    /// directories and does not carry retained ZIP compression methods forward.
     pub(crate) preserve_metadata: bool,
 
     /// Whether to create a backup of the original archive

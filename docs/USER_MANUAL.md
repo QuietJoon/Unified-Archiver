@@ -352,11 +352,15 @@ archive.commit_changes()?;
 Important caveat:
 
 - modification is **rewrite-based**, not in-place
-- `modify_with_options()` preserves modified, accessed, and created
-  timestamps plus Unix permissions on retained regular-file entries,
-  where the backend supports the timestamp; directory metadata still
-  uses backend defaults
-- ZIP rewrites preserve archive comments and per-entry stored/deflated method
+- With metadata preservation enabled (the default), `modify_with_options()`
+  preserves modified, accessed, and created timestamps plus Unix permissions on
+  retained regular files where the source listing and writer support them.
+  Retained directories keep modification time and Unix permissions; directory
+  access/creation times are not replayed. Disabling preservation uses writer defaults.
+- ZIP rewrites preserve the archive comment; retained Stored/Deflated methods
+  are preserved when metadata preservation is enabled. See the
+  [preservation inventory](../Limitations.md#2-modification-is-rewrite-based-and-limited-to-zip--7z)
+  for timestamp and platform limits
 - modification of an encrypted archive is refused: `Archive::modify` probes the
   source and returns `OperationBlocked` labelled `modify` with the reason
   "Encrypted archives cannot be modified (password-aware modification not yet

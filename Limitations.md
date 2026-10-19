@@ -41,11 +41,20 @@ This is not part of the `Archive::create()` facade and should be treated as a se
 
 Modification is implemented by recreating the archive and swapping the result into place. It is not an in-place editor.
 
-Current behavior:
+Current preservation behavior (checked against the replay and writer helpers on 2026-10-19):
 
-- `modify_with_options()` can create a backup before commit
-- `modify_with_options()` can preserve timestamps and Unix permissions on retained entries
-- ZIP rewrites preserve the archive comment and stored/deflated compression method
+| Item | What survives a rewrite |
+|---|---|
+| Retained regular files | Payload and entry path; with `preserve_metadata` enabled (the default), modification/access/creation times and Unix permissions where the source listing and writer support them |
+| Retained directories | Directory entries; with preservation enabled, modification time and Unix permissions. Directory access/creation times are not replayed. ZIP directory times have DOS range and two-second precision, and ZIP directory permissions are applied on Unix |
+| ZIP archive comment | Raw archive-level comment bytes, including when metadata preservation is disabled |
+| Retained ZIP compression method | The source method is passed to the writer when preservation is enabled; Stored/Deflated round trips are supported. Disabling preservation uses the recreation settings instead; original compressed bytes and compression level are not preserved |
+| Other entry metadata | Per-entry comments, arbitrary source extra fields, ownership, ACLs and xattrs are not copied wholesale; the writers regenerate their supported metadata fields |
+| Backup | Optional copy before commit via `modify_with_options()`; the archive-file metadata limits below also apply to that copy |
+
+Disabling metadata preservation uses writer defaults for retained files and directories.
+New or replaced entries use their addition source and creation options, rather than inheriting
+the removed entry's metadata.
 
 Current caveats:
 

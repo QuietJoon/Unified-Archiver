@@ -97,12 +97,14 @@ timestamp extra field; the libarchive writer (used for 7z) sets them on the entr
 Entries queued with `add_entry_from_path` pick up their times and permissions from the
 source file on disk.
 
-Two things fall back to backend defaults regardless of the flag:
+**Retained directory entries** also keep their modification time and Unix permissions when
+preservation is enabled. Directory access/creation times are not replayed. ZIP directory
+timestamps have DOS range and two-second precision, and ZIP directory permissions are applied
+on Unix. Disabling preservation uses writer defaults for retained files and directories.
 
-- **Retained directory entries** get the writer's default permissions (`0o755` on the
-  libarchive path) and the rewrite's wall-clock time.
-- **Entries queued from bytes or from a reader** have no source metadata to carry, so the
-  writer's defaults apply.
+**Entries queued from bytes or from a reader** have no source metadata to carry, so the
+writer's defaults apply regardless of the flag. ZIP archive comments survive either setting;
+retained Stored/Deflated methods survive only when metadata preservation is enabled.
 
 The archive *file* itself is a separate matter — see [What the commit does not carry
 across](#what-the-commit-does-not-carry-across).

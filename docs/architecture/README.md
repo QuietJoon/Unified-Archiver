@@ -77,7 +77,7 @@ Single library crate (`unified-archive`). No bundled CLI or service. Consumers a
 | Staged SFX payload | `tempfile::TempPath` held in `Archive::_backing_tempfile` (`src/archive.rs`) | Created by `Archive::open_at_offset`; lives exactly as long as the returned `Archive` handle and is unlinked when that handle drops |
 | Modification rewrite target | Hand-named sibling path, not a `tempfile` type (`src/modification.rs`) | `commit_changes` builds `<archive>.tmp.<pid>.<nanos>.<counter>`, hands it to the creation API, and either consumes it via the atomic rename or removes it explicitly on every failure path |
 
-Backup archive creation during modification: `create_backup` and `backup_suffix` are honored via `modify_with_options()` (AD 0020); `preserve_metadata` preserves modified, accessed, and created timestamps plus Unix permissions on retained regular-file entries (where the backend supports the timestamp), per OI-0065-002. Directory metadata still uses backend defaults.
+Backup archive creation during modification: `create_backup` and `backup_suffix` are honored via `modify_with_options()` (AD 0020); `preserve_metadata` preserves modified, accessed, and created timestamps plus Unix permissions on retained regular-file entries (where the backend supports the timestamp), per OI-0065-002. With preservation enabled, retained directories keep modification time and Unix permissions where the source listing and writer support them; directory access/creation times are not replayed. See `Limitations.md` §2 for ZIP timestamp and platform limits.
 
 ## File-Handling Overview
 

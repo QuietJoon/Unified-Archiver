@@ -234,13 +234,19 @@ of modify mode.
 `preserve_metadata` on, which is the default — the modification, access, and creation times
 plus Unix permissions of retained regular files. AD 0020 is what made those options actually
 reach the commit; before it, `ModificationOptions` was a struct in the public surface that no
-code read. ZIP rewrites additionally carry the archive-level comment and each retained entry's
-stored-versus-deflated method, which the modify path obtains through a side-car read of the
+code read. With the same flag enabled, retained directories keep their modification time and
+Unix permissions; directory access/creation times are not replayed. Metadata must be exposed
+by the source listing and supported by the writer. ZIP directory timestamps have DOS range
+and two-second precision, and ZIP directory permissions are applied on Unix.
+
+ZIP rewrites carry the archive-level comment regardless of the flag. Each retained file's
+stored-versus-deflated method is carried only with preservation enabled; disabling it uses
+the recreation settings. The modify path obtains these values through a side-car read of the
 source central directory because the libarchive-backed source reader does not surface them.
 
-Regenerated or dropped, regardless of the flag: retained *directory* entries get the writer's
-default permissions and the rewrite's wall-clock time (metadata-aware directory helpers are
-tracked separately); symlink, hard link, and other special entries are dropped entirely; 7z
+With preservation disabled, retained files and directories use writer defaults.
+Regenerated or dropped regardless of the flag: symlink, hard link, and other special entries
+are dropped entirely; arbitrary source extra fields and per-entry comments are not replayed; 7z
 solid-block grouping and 7z-specific metadata are whatever the creation writer produces; and
 every byte offset and the physical layout belong to the new writer. Entry order is not
 preserved so much as reconstructed: retained entries are replayed in source-listing order, then
