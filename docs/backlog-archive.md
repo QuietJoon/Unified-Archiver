@@ -5,7 +5,7 @@ description: "Discharged backlog entries moved verbatim out of docs/backlog.md, 
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T05:08:06Z
+  at: 2026-10-19T05:12:54Z
 status: deprecated
 ---
 
@@ -4551,3 +4551,142 @@ Withdraw or narrow the 65 deprecations so the sentence becomes true. Ruled out a
 - docs/API_REFERENCE.md, Typed Handle API section: 'legacy `Archive` facade'
 - commit a4c51db (2026-09-10): deprecate Archive's methods in favour of the v2 handles
 - ticket da508515
+
+---
+
+# Resolved 2026-10-19 — migrated references and completion chronology
+
+Four tickets resolved in `53d5548`. Type 2 items `4ad2c177` and `b9d85d42` became ready after method comparison: a shared DCR amendment and an index-only summary following its existing policy. Original entry bodies below retain their pre-resolution classifications.
+
+## State that three-digit open-issue ids like OI-025-003 are the same issues as the four-digit register ids like OI-0025-003
+
+- **Type:** 1
+- **Verified:** yes, in part — reopen 2026-10-18 reproduced only part of the claim at HEAD 4cadcef, and this entry describes that part alone; the rest is in the verdict comment on the ticket
+- **Sources:** ticgit:7a5b478b-26be-4b13-b83e-b5ab6ae369c6
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Sixteen documents under docs/ still cite open issues from the April 2026 batch with a three-digit review number, for example 'OI-025-003'. The registers that hold those issues spell them with four digits, 'OI-0025-003'. Searching a register for the id as cited therefore finds nothing, and no document says the two spellings name the same issue. Only DCR-001, whose own amendment now maps its ids explicitly, is already covered.
+
+### Background
+
+Open issues (OI entries) are this project's tracked defects and gaps. Each id combines the review that found it and a sequence number, so OI-0025-003 is the third issue from Review 0025. Early documents wrote the review number with three digits (OI-025-003). When the ledger was cleaned up on 2026-04-16, resolved entries moved from the old reviews/Open_Issues.md file to docs/project/open-issues-resolved.md under four-digit headings. That file now holds the April batch as one-line-per-entry headings such as '## OI-0025-003: CompressionOptions.progress and ModificationOptions are dead API'. Design change record DCR-001 cites five of these ids in three-digit form in its list of impacted files. The reconcile-docs run of 2026-09-20 filed this ticket about that mismatch, noting that no crosswalk existed and that 17 documents used the three-digit form. On 2026-10-09 commit 6bab013 appended an amendment to DCR-001 that names the four-digit entries for its ids and records that OI-0026-004 has no entry in any register, so the DCR-001 part is now settled. The wider part is unchanged. Sixteen non-record documents under docs/ still use seven distinct three-digit ids: architecture documents such as effort-and-risk.md, mvp-scope.md and verification-matrix.md, and project documents such as design-baseline.md, implementation-impact-report.md, status.md, stub-manifest.md, intake.md and phase-state.yaml. So do the historical specs/ tree and two test files (tests/creation_progress_test.rs and tests/modification_options_test.rs). Six of the seven resolve by adding a zero (OI-0026-004 resolves only through DCR-001 and AD-0019, as the register's 'Gap recorded' note says). Nothing in the registers' preambles, docs/records/README.md or elsewhere states that rule, so a reader who greps the cited id gets no hit and may conclude the issue was lost. This is type 1 because the four-digit spelling is clearly authoritative and the mapping is mechanical. Done means a reader can get from any three-digit citation to its register entry by a rule written down where the entries live.
+
+### Options
+
+Method (proposed by reopen): add one or two sentences to the preamble of docs/project/open-issues-resolved.md, where six of the seven ids resolve to headings and the seventh, OI-0026-004, resolves through the file's own 'Gap recorded' note to AD-0019 and DCR-001. They should say that documents written before the 2026-04-16 ledger cleanup cite this batch with a three-digit review number (OI-025-003), that this is the same id as the four-digit heading (OI-0025-003), and that a search should use the four-digit form. This must come first because it is the only fix that reaches sources that cannot or should not be rewritten: the body of DCR-001 (content-immutable), the historical specs/ tree, and the two test files. A second step is optional and genuinely separate: rewrite the three-digit ids to four digits in the sixteen live, hand-maintained documents under docs/ (about 50 lines). That makes direct searches work, but it is a wide sweep through retrospective documents, several of which keep struck-through historical text where the old spelling is part of the quotation. Doing only the sweep, without the note, is ruled out by the immutable sources. No record needs an amendment, because DCR-001's own ids are already mapped by its 2026-10-09 amendment.
+
+### Evidence
+
+- docs/records/DCR-001-in-flight-gap-remediation.md, Impacted artifacts row: 'OI-026-004 and OI-027-001 → RESOLVED; OI-025-003 → RESOLVED (2026-04-13) for wiring portion; OI-025-001/OI-025-002 → RESOLVED (2026-04-14)'
+- docs/records/DCR-001-in-flight-gap-remediation.md, '## Amendment (2026-10-09, … the open-issues row's register, and the missing OI-0026-004 entry)': 'Four of the five are there, condensed one line per entry: OI-0025-001, OI-0025-002, OI-0025-003 and OI-0027-001.' (commit 6bab013)
+- docs/project/open-issues-resolved.md headings: '## OI-0010-001', '## OI-0025-001', '## OI-0025-002', '## OI-0025-003', '## OI-0026-003', '## OI-0027-001'; preamble: 'Resolved entries moved from `Open_Issues.md` on 2026-04-16 during ledger cleanup.' and 'Gap recorded 2026-10-09 … `OI-0026-004` (RAR concurrent-call serialization) has no entry here'
+- grep -rlE 'OI-0[0-9]{2}-[0-9]{3}\b' docs (excluding *.ko.md and docs/investigation): 17 files, DCR-001 plus 16 under docs/architecture/ and docs/project/; 51 matching lines across the 16; seven distinct ids
+- Outside docs/: 14 tracked files under specs/001-unified-archive/, tests/creation_progress_test.rs, tests/modification_options_test.rs
+- No register preamble or README states the three-digit to four-digit equivalence (searches for 'three-digit', 'four-digit', 'zero-pad', 'crosswalk' return none)
+- ticket 7a5b478b
+
+
+## Change record DCR-001 names its three new decision records by filenames that no longer exist
+
+- **Type:** 1
+- **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
+- **Sources:** ticgit:e9fe0f07-c9c5-4a93-9c53-93aaaa716a81
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+DCR-001, the project's first design change record (it covers the April 2026 remediation of in-flight gaps), lists its impacted files in a table. One row names the three decision records it created as 'docs/records/0019-…/0020-…/0021-…'. That spelling joins today's directory to the old numeric filenames, and no file in docs/records/ carries such a name; the bare numbers could also mean either the architecture-decision or the review-gate series. The records meant are AD-0019, AD-0020 and AD-0021, as the same DCR states a few paragraphs earlier.
+
+### Background
+
+Design change records (DCRs) in this repository are short records that say what a design change touched and point at the architecture decisions (ADs) that carry the substance; DCR-001 is dated 2026-04-13 and its Decision line reads Approved. Its 'Classification' section says three new ADs were required and names them by their current filenames: AD-0019-unrar-process-wide-mutex.md, AD-0020-additive-modification-options-extension.md and AD-0021-per-entry-creation-progress.md. Its 'Impacted artifacts' table, a two-column list of every file the change touched, has a row whose first cell is 'docs/records/0019-…/0020-…/0021-…'. On 2026-07-23 four record stores were consolidated into docs/records/, and the migration rewrote directory prefixes but left this cell's numeric stems, which matched the old docs/architecture/decisions/ filenames, in place. In the consolidated store every architecture decision is prefixed AD- and every former gate decision is prefixed MADR-, and docs/records/redirects.yaml shows that old files numbered 0019, 0020 and 0021 exist in both series, so the bare numbers are ambiguous as well as unresolvable. The catalogue docs/records/index.yaml already records the link correctly as 'mentions: [AD-0019, AD-0020, AD-0021]', so tools that read the catalogue are unaffected; only a human reading the table meets the dead spelling. Record bodies in docs/records/ are content-immutable, so the cell cannot be edited; a correction must be a dated Amendment section appended to DCR-001. docs/records/README.md caps that channel at five amendments or 400 lines, after which the next correction must be a new focused record. DCR-001 took three amendments on 2026-10-09 (its closure status, a void impact-report checkbox, and the register its open-issues row names) and now has 161 lines, so two slots remain. Two other open tickets, 4ad2c177 and 7a5b478b, describe defects in the same table and section, so spending one slot on each would exhaust the cap. The /reconcile-docs command filed this on 2026-09-20, and an independent reviewer narrowed it to a stale spelling rather than a missed re-sync. While it stays open the harm is small, because the correct names sit in the same record, but the table is the part a reviewer scans when tracing what a change touched. This is type 1 because the intended targets are not in doubt and the amendment route is open. Done means DCR-001 carries a dated note resolving the row to the three AD files, without editing the row itself.
+
+### Options
+
+- Append one amendment covering this row alone (proposed by reopen): add '## Amendment (<date>, naming note)' to DCR-001 stating that the Impacted artifacts row 'docs/records/0019-…/0020-…/0021-…' means AD-0019, AD-0020 and AD-0021, as the Classification section and index.yaml already say. Smallest change; uses the fourth of five amendment slots, leaving one for the two sibling tickets.
+- Append one combined amendment for all three open findings on this table (proposed by reopen): resolve this row, the docs/records/README.md row (ticket 4ad2c177) and the three-digit open-issues (OI) id spelling (ticket 7a5b478b) in a single dated section. Uses one slot instead of up to three and keeps the last slot free, at the cost of waiting until all three findings are confirmed.
+- Close without an edit (proposed by reopen): treat the Classification section and the index.yaml mentions: link as sufficient disambiguation. No change and no slot spent; the dead spelling stays in the table for readers who do not look elsewhere in the record.
+
+### Evidence
+
+- docs/records/DCR-001-in-flight-gap-remediation.md Impacted artifacts row: '| `docs/records/0019-…/0020-…/0021-…` | New ADRs |'
+- same record, Classification: '`AD-0019-unrar-process-wide-mutex.md`', '`AD-0020-additive-modification-options-extension.md`', '`AD-0021-per-entry-creation-progress.md`'
+- ls docs/records/ | grep -c '^0019' -> 0
+- docs/records/redirects.yaml: docs/architecture/decisions/0019-unrar-process-wide-mutex.md -> AD-0019-unrar-process-wide-mutex.md; docs/decisions/0019-r0003-raw-format-verification-and-entry-name-normalization.md -> MADR-0019-r0003-...
+- docs/records/index.yaml DCR-001 entry: 'mentions: [AD-0019, AD-0020, AD-0021]'
+- DCR-001 amendments added by commits 7dcbbc5, 858f9e5, 6bab013 (2026-10-09); none addresses this row
+- docs/records/README.md: 'A record at five ## Amendment sections, or over 400 lines, takes no further amendment.'
+- TicGit tickets e9fe0f07-c9c5-4a93-9c53-93aaaa716a81, 4ad2c177, 7a5b478b
+
+
+## Point DCR-001's 'index entries' row at the real record catalogue instead of the records README
+
+- **Type:** 2
+- **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
+- **Sources:** ticgit:4ad2c177-cc80-40d5-8bb0-a2f49329a5d9
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+Design change record DCR-001 lists, among the files it changed, 'docs/records/README.md' as the place where index entries for three new architecture decisions (AD-0019, AD-0020 and AD-0021) were added. That README holds no per-record index at all. The entries live in docs/records/index.md, the human-readable list, and docs/records/index.yaml, the authoritative catalogue. A reader following the row finds nothing.
+
+### Background
+
+DCR-001, 'In-flight gap remediation', is the project's first design change record, a record of a change made to an approved design. It was written on 2026-04-13 and closed on 2026-04-14. Its 'Impacted artifacts' table lists every file the change touched. When it was written, decision records lived in docs/architecture/decisions/, and that directory's README.md was the index, so the row read 'docs/architecture/decisions/README.md'. On 2026-07-23 four record stores were consolidated into docs/records/. The migration rewrote paths inside records mechanically (docs/records/README.md says 'only IDs/paths were changed by the 2026-07-23 migration'), and the old README path became docs/records/README.md. But the index did not move into that README. The new README explains the record types and rules, and the per-record list went to index.md and index.yaml. So the rewritten row now names the one file in the store that holds no entries. Records are content-immutable: a body is corrected only by appending a dated '## Amendment' section, and a record with five amendments or over 400 lines takes no more. On 2026-10-09 three amendments were added to DCR-001. One of them (commit 6bab013) fixed exactly this kind of migration slip for another row in the same table, the one naming the open-issues register, but left this row alone. DCR-001 now has three amendments and two slots left. A sibling ticket, e9fe0f07, reports that the row directly above uses pre-consolidation numeric filenames for the same three records. The reconcile-docs run of 2026-09-20 filed this finding after an independent reviewer re-checked it. The practical harm is small: a reader can find the entries by searching index.md. But the record misdirects, and the cap makes each correction cost a slot. It is type 2 because the fix needs someone to decide whether this slip deserves an amendment at all and, if so, whether to spend the slot together with e9fe0f07. Done means a reader of DCR-001 is told, by an amendment or by a store-wide note, where the AD-0019 to AD-0021 index entries really are.
+
+### Options
+
+Option A — amend DCR-001 once for both rows (source for the route: the 2026-10-09 amendment in commit 6bab013, which corrected the open-issues row the same way). Append one dated amendment saying that the 'docs/records/README.md' row should be read as docs/records/index.md and docs/records/index.yaml, and that the 'docs/records/0019-…/0020-…/0021-…' row (ticket e9fe0f07) should be read as the AD-0019, AD-0020 and AD-0021 files. Effort is small, the edit is precise and additive, and no new record is needed. The cost is one of DCR-001's two remaining amendment slots, leaving one before the cap. Doing the two tickets separately would use both slots. Option B — one general note (proposed by reopen). Add a paragraph to docs/records/README.md saying that paths in records written before 2026-07-23 were rewritten mechanically, and that a rewritten path to a store README means the catalogue (index.md and index.yaml). No record is touched and the note covers any other record with the same slip. It is less precise, though: DCR-001's row stays wrong in place, and the reader must know to look at the README. Option C — leave it (proposed by reopen). The table is a historical inventory of a closed change, and the index entries are easy to find. It costs nothing, but the finding will likely be re-filed by later reconcile passes unless the decision is written down. Question for the owner: should DCR-001's migration-rewritten paths be corrected by an amendment that uses one of its two remaining slots (A), by a store-wide note (B), or not at all (C)?
+
+### Evidence
+
+- docs/records/DCR-001-in-flight-gap-remediation.md, Impacted artifacts: '| `docs/records/README.md` | Index entries for ADRs 0019–0021 |'
+- docs/records/README.md: no line matches 0019, 0020 or 0021 and no '- [AD-' entry; it says index.yaml 'is the authoritative machine-readable catalogue'
+- docs/records/index.md: '- [AD-0019](AD-0019-unrar-process-wide-mutex.md)', '- [AD-0020](...)', '- [AD-0021](...)'; docs/records/index.yaml: '  - id: AD-0019', '  - id: AD-0020', '  - id: AD-0021'
+- git show 7dda2d8: the row read '| `docs/architecture/decisions/README.md` | Index entries for ADRs 0019–0021 |'
+- commit 6bab013 (2026-10-09): DCR-001 amendment 'the open-issues row's register, and the missing OI-0026-004 entry', the same migration-artifact fix applied to another row
+- DCR-001: 161 lines, 3 '## Amendment' sections, not pinned in scripts/doc-hygiene.sh
+- ticket 4ad2c177; sibling ticket e9fe0f07
+
+
+## Documentation index says all five footprint-split actions were complete on a date the record itself later corrected
+
+- **Type:** 2
+- **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
+- **Sources:** ticgit:b9d85d42-12dd-45b0-8e54-e9959782b147
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+The bundle-wide documentation index (docs/index.md) summarises AD-0058, the architecture decision that split the crate's dependencies behind Cargo features, as 'Stage 1 implemented 2026-09-07 (Required Actions 1–5 complete; ...)'. The record's own top-of-body Status line says the same. But the record's last amendment, dated 2026-09-09, says that on 2026-09-07 only half of Required Action 3 had been done: the zip crate was still a mandatory dependency in every build, and it was made optional on 2026-09-09. The index therefore misdates the completion of Stage 1, and the obvious repair, copying the record's shorter frontmatter description into the index, keeps the wrong date while discarding the rest of the summary.
+
+### Background
+
+AD-0058 (an architecture decision record in docs/records/, 'Feature-first footprint split and facade crates') planned to make each archive backend an optional Cargo feature so that a consumer who needs only some formats compiles less code; its Stage 1 carried five Required Actions, numbered actions the record says must all land for the stage to be done. Required Action 3 reads 'Make backend dependencies optional and gate build.rs native probes/builds by the corresponding feature'. A 2026-09-07 amendment recorded Stage 1 as complete, and on 2026-09-08 commit c419c69 propagated that state across 34 documents, writing both the index bullet and the record's head Status line, 'Stage 1 implemented (2026-09-07) — Required Actions 1–5 complete'. On 2026-09-09 an independent review (finding R0002-0059) found that the zip crate carried no optional = true flag, so every build, including the smallest 'read-minimal' profile, still pulled in zip and flate2; the record's fourteenth amendment, titled 'zip was never actually optional — RA 3 was half-done', records the defect and its fix. Neither the index bullet nor the head Status line was revisited, so both still date full completion to 2026-09-07. Records in docs/records/ are content-immutable: corrections are appended as dated Amendment sections, and docs/records/README.md says the head Status line is flipped only when a successor record supersedes the decision. AD-0058 is also over the store's size cap (README: a record at five amendments or over 400 lines takes no further amendment), and scripts/doc-hygiene.sh pins it at 14 amendments and 1,262 lines, shrink-only, so its next correction has to be a new, focused record. The index, by contrast, is not a record, and a 2026-09-20 commit (06424d3) adopted a convention of making index bullets equal their target's frontmatter description, while explicitly refusing to do so where an amendment had falsified the description. AD-0058's description, 'Stage 1 implemented 2026-09-07; Stage 2 (facade crates) parked', carries the same 2026-09-07 date, so mirroring it removes the false 'Required Actions 1–5 complete' parenthetical but keeps the misdating. The /reconcile-docs command filed this on 2026-09-20 and an independent reviewer narrowed but upheld it. While it stays open, a reader of the index believes the dependency split was finished two days earlier than it was, which matters for anyone reconciling build-size or dependency measurements taken between those dates. This is type 2 because the fix depends on which source governs the index bullet when a record's head is contradicted by its own capped-out amendment, and the same question is open more broadly in ticket a275d846. Done means the AD 0058 index bullet no longer says or implies that all five Required Actions were complete on 2026-09-07.
+
+### Options
+
+Write the index bullet from the amendment (proposed by reopen): change the bullet to say Stage 1 landed 2026-09-07 and Required Action 3 was completed 2026-09-09 when zip became optional, keeping the feature, lane and floor figures. One-line edit to docs/index.md, trivially reversible, no record needed; it makes this bullet deliberately differ from AD-0058's frontmatter description, against the 06424d3 mirror convention, and tests/record_citations_test.rs describes docs/index.md as 'a generated mirror of record titles ... regenerated rather than hand-edited', so a later regeneration or mirror pass would overwrite it unless told to skip it.
+Mirror the frontmatter description (source: the 06424d3 convention; the ticket calls this the wrong direction): replace the bullet with 'Stage 1 implemented 2026-09-07; Stage 2 (facade crates) parked'. Smallest change and keeps the convention, but it keeps the misdating and deletes the features, lanes and floor summary that the description lacks.
+Correct the record's head through a new focused record (source: docs/records/README.md cap rule, 'its next correction is a new focused record, registered in index.yaml with a mentions: link back to the parent'): file a short AD-, MADR- or DCR- record stating that AD-0058's Stage 1 completed on 2026-09-09, register it in docs/records/index.yaml, then point the index bullet at the corrected date. Largest blast radius (new record, catalogue entry, index line) and the most durable, but README says the parent's description and Status line are not rewritten by this route, so the parent's head would still read 2026-09-07.
+Leave the bullet and rely on the record's amendment (proposed by reopen): treat the 2026-09-09 amendment as the correction of record and close the ticket with no edit. No effort and no blast radius, but the index keeps a statement the record itself says is wrong.
+Question to answer, for the documentation owner: when a record's head is contradicted by its own capped-out amendment, does its docs/index.md bullet follow the amendment, the frontmatter description, or a new correcting record? The answer also governs ticket a275d846.
+
+### Evidence
+
+- docs/index.md AD 0058 bullet: 'Stage 1 implemented 2026-09-07 (Required Actions 1–5 complete; twelve features, six release-gate profile lanes, 577,784-byte read-minimal floor). Stage 2 facade crates parked by the 2026-09-02 owner ruling.'
+- docs/records/AD-0058-feature-first-footprint-split-and-facade-crates.md frontmatter description: 'Stage 1 implemented 2026-09-07; Stage 2 (facade crates) parked'
+- same record, head Status line: 'Status: Stage 1 implemented (2026-09-07) — Required Actions 1–5 complete; Stage 2 (facade crates) parked by the 2026-09-02 owner ruling.'
+- same record, '## Amendment (2026-09-09, `zip` was never actually optional — RA 3 was half-done)': 'The 2026-09-07 amendment recorded Required Actions 1–5 complete. Only the second half of RA 3 was done.'
+- commit c419c69 (2026-09-08) wrote both the index bullet and the Status line; commit 5f2b81e (2026-09-09) added the RA 3 correction
+- commit 06424d3 (2026-09-20) adopted mirroring index bullets to target descriptions and refused seven where an amendment falsified the description
+- scripts/doc-hygiene.sh pin: 'AD-0058-feature-first-footprint-split-and-facade-crates.md 14 1262'
+- docs/records/README.md: 'A record at five ## Amendment sections, or over 400 lines, takes no further amendment.'
+- tests/record_citations_test.rs waiver for docs/index.md: 'a generated mirror of record titles. The ids inside it are quotations of content-immutable record headings, and it is regenerated rather than hand-edited.'
+- ticket b9d85d42 (this item); related ticket a275d846 (the wider index-versus-description question)
