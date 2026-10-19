@@ -924,7 +924,7 @@ pub enum UnsupportedEntryKind {
     BlockDevice,
     /// A kind the backend recognised as neither a regular file nor a
     /// directory but could not classify further — for example a 7z
-    /// entry whose `S_IFMT` bits are absent or unknown, decoded as
+    /// entry whose `S_IFMT` bits name an unknown kind, decoded as
     /// `EntryType::Other`.
     Other,
 }

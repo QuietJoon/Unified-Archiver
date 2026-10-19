@@ -3,7 +3,7 @@
 //! This backend provides fast ZIP operations with direct CRC32 access from metadata.
 
 use crate::entry::{ArchiveEntry, EntryType};
-use crate::error::{ArchiveError, ArchiveWarning, Result};
+use crate::error::{ArchiveError, ArchiveWarning, Result, UnsupportedEntryKind};
 use crate::format::ArchiveFormat;
 use crate::options::ProgressCallback;
 use crate::password::Password;
@@ -1269,7 +1269,7 @@ impl ZipArchive {
                 // being left behind (R0069-0024); the warning is reported
                 // under the same normalized path listing/filtering uses so
                 // UI consumers can correlate by string match (R0075-0046).
-                let (normalized_name, entry_type) = {
+                let (normalized_name, entry_type, unix_mode) = {
                     let raw = zip.by_index_raw(i).map_err(|e| {
                         ArchiveError::format(
                             Some(ArchiveFormat::Zip),
@@ -1279,7 +1279,7 @@ impl ZipArchive {
                     let normalized_name = normalize_path(raw.name());
                     let entry_type =
                         classify_zip_entry_type(raw.unix_mode(), normalized_name.ends_with('/'));
-                    (normalized_name, entry_type)
+                    (normalized_name, entry_type, raw.unix_mode())
                 };
                 match entry_type {
                     EntryType::Symlink => {
@@ -1293,7 +1293,16 @@ impl ZipArchive {
                     // are neither regular files nor directories; skip them
                     // rather than materializing a plain file, so a device /
                     // FIFO entry is treated the same way by both ZIP backends.
-                    EntryType::Other => continue,
+                    EntryType::Other => {
+                        let kind = unix_mode
+                            .and_then(UnsupportedEntryKind::from_unix_mode)
+                            .unwrap_or(UnsupportedEntryKind::Other);
+                        warnings.push(ArchiveWarning::skipped_unsupported_entry(
+                            normalized_name,
+                            kind,
+                        ));
+                        continue;
+                    }
                     _ => {}
                 }
 

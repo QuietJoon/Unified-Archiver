@@ -681,9 +681,11 @@ Dropped {kind} entry '{path}' while rewriting the archive: the writer cannot re-
 when it is `EntrySkipReason::DroppedDuringModify`. `{kind}` is the `Display` text of the
 `UnsupportedEntryKind`.
 
-Emitted by the libarchive extraction loop for FIFO, socket, and device entries, and for an
-entry kind it cannot classify (as `Other`); links keep their own warnings above. The ZIP
-and 7z extraction loops skip the same entry kinds silently; no warning is emitted for them.
+Emitted by the libarchive, ZIP, and 7z bulk extraction loops for selected FIFO, socket,
+and device entries, and for an unsupported kind they cannot classify further (as `Other`).
+Links keep their own warnings above. Selection calls report a special entry only when it
+was selected; a 7z entry with no Unix mode remains an ordinary file or directory according
+to its directory flag and does not acquire a special-entry warning.
 Also emitted by the modify rewrite, which can re-emit only regular files and directories,
 for each link or other non-regular entry it drops from the rewritten archive. Those rewrite
 warnings reach the caller only through `Archive::commit_changes_with_warnings`, which is not
@@ -780,10 +782,10 @@ warnings they left on the handle, unless a later bulk extraction has already ret
 in its own list — see
 [How to pick the right extraction call](../../../how-to/user/en/choose-an-extraction-api.md).
 
-An empty warning list does not prove every entry was materialised: the ZIP and 7z backends
-skip FIFO, socket, and device entries (listed as `EntryType::Other`) without a warning, and
-only the libarchive backend reports them, as `SkippedUnsupportedEntry`. A non-empty list
-does not by itself mean data was lost: `SkippedSymlink`, `SkippedHardLink`, and
+The libarchive, ZIP, and 7z backends report selected FIFO, socket, and device entries
+(listed as `EntryType::Other`) as `SkippedUnsupportedEntry`. Unselected entries do not
+produce skip warnings. A non-empty list does not by itself mean data was lost:
+`SkippedSymlink`, `SkippedHardLink`, and
 `SkippedUnsupportedEntry` name entries that were not materialised (or, from a modify
 commit, were dropped from the rewritten archive); `OutputPathCaseCollision` names two
 entries that merge on a case-insensitive destination; and `BackendAdvisory` reports a

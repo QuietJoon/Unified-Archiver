@@ -171,6 +171,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ZIP and 7z bulk extraction report skipped special entries** (ticgit
+  `af16a63a`). Selected FIFO, socket, device, and unknown special modes now return
+  `SkippedUnsupportedEntry`, including through the bulk selection APIs. Warning
+  paths match the normalized listing names; ordinary entries without Unix mode
+  information retain their existing behavior.
+
 - **RAR extraction restores pre-1970 Unix modification times** (ticgit
   `b8767f9b`). Disk extraction retains the raw FILETIME privately and corrects
   the SDK's wrapped timestamp during file or directory finalization. A filesystem

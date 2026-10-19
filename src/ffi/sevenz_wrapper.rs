@@ -4,7 +4,7 @@
 //! sevenz-rust2 is a maintained fork with Rust 2024 edition support.
 
 use crate::entry::{ArchiveEntry, EntryType};
-use crate::error::{ArchiveError, ArchiveWarning, Result};
+use crate::error::{ArchiveError, ArchiveWarning, Result, UnsupportedEntryKind};
 use crate::ffi::common::{
     StagedEntryWrite, check_extraction_cancelled, entry_cancel_hook, normalize_path,
     read_entry_to_memory_capped, unix_mode_is_symlink, write_entry_atomically,
@@ -1460,10 +1460,14 @@ impl SevenZArchive {
             // R0001-0022: special Unix modes (FIFO/char/block/socket) are
             // neither regular files nor directories; skip them rather than
             // materializing a plain file, exactly as the ZIP backend does
-            // for `EntryType::Other` (R0081-0077). No `ArchiveWarning`
-            // variant describes a skipped special entry yet, so the skip is
-            // silent — the listing already reports the entry as `Other`.
+            // for `EntryType::Other` (R0081-0077). Report every selected skip
+            // using the raw mode: entry_unix_mode strips the file-type bits.
             if entry_type == EntryType::Other {
+                let kind = entry.has_windows_attributes
+                    .then_some(entry.windows_attributes >> 16)
+                    .and_then(UnsupportedEntryKind::from_unix_mode)
+                    .unwrap_or(UnsupportedEntryKind::Other);
+                warnings.push(ArchiveWarning::skipped_unsupported_entry(normalized_path, kind));
                 return skip_entry(
                     entry,
                     entry_reader,
