@@ -75,8 +75,13 @@ fn assert_standalone_codec(fixture_name: &str, expected_format: ArchiveFormat) {
 /// extract_all into a tempdir, verifying the member's exact content.
 fn assert_tar_codec(fixture_name: &str, expected_format: ArchiveFormat) {
     let path = common::fixture(fixture_name);
+    assert_tar_codec_path(&path, expected_format);
+}
+
+fn assert_tar_codec_path(path: &std::path::Path, expected_format: ArchiveFormat) {
+    let fixture_name = path.display();
     let archive =
-        Archive::open(&path).unwrap_or_else(|e| panic!("Failed to open {}: {}", fixture_name, e));
+        Archive::open(path).unwrap_or_else(|e| panic!("Failed to open {}: {}", fixture_name, e));
     assert_eq!(
         archive.format(),
         expected_format,
@@ -141,4 +146,13 @@ fn test_lz4_standalone_and_tar() {
 fn test_lzma_standalone_and_tar() {
     assert_standalone_codec("test.txt.lzma", ArchiveFormat::Lzma);
     assert_tar_codec("test.tar.lzma", ArchiveFormat::TarLzma);
+}
+
+#[test]
+fn test_tlz_tar_extension_fallback() {
+    let temp = tempfile::tempdir().expect("Failed to create temp dir");
+    let path = temp.path().join("test.tlz");
+    fs::copy(common::fixture("test.tar.lzma"), &path).expect("Failed to copy LZMA tar fixture");
+
+    assert_tar_codec_path(&path, ArchiveFormat::TarLzma);
 }
