@@ -1559,6 +1559,85 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn test_add_file_from_path_rejects_output_hard_link_self_ingestion() {
+        use std::os::unix::fs::MetadataExt;
+
+        for explicit_name in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let output = temp.path().join("output.zip");
+            let alias = temp.path().join("different-name.bin");
+            let mut archive = ArchiveState::create(
+                &output,
+                CompressionOptions::for_writable(WritableFormat::ZIP),
+            )
+            .unwrap();
+            std::fs::hard_link(&output, &alias).unwrap();
+            let out_meta = std::fs::metadata(&output).unwrap();
+            let alias_meta = std::fs::metadata(&alias).unwrap();
+            assert_eq!(
+                (out_meta.dev(), out_meta.ino()),
+                (alias_meta.dev(), alias_meta.ino())
+            );
+            assert_ne!(
+                output.canonicalize().unwrap(),
+                alias.canonicalize().unwrap()
+            );
+
+            let result = if explicit_name {
+                archive.add_file_from_path_as(&alias, "renamed.bin")
+            } else {
+                archive.add_file_from_path(&alias)
+            };
+            let error = result.unwrap_err();
+            assert!(error.to_string().contains("self-ingestion"), "{error}");
+            archive.add_file_from_data("ok.txt", b"ok").unwrap();
+            archive.finish().unwrap();
+            assert_archive_files(&output, &[("ok.txt", b"ok".as_slice())]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_recursive_create_rejects_output_hard_link_in_source_tree() {
+        use std::os::unix::fs::MetadataExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("tree");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join("ordinary.txt"), b"ordinary").unwrap();
+        // Only the second name is in the source tree. Canonicalizing paths
+        // cannot identify it as the output, unlike comparing device/inode.
+        let output = temp.path().join("outside.zip");
+        let alias = source.join("alias.bin");
+        let mut archive = ArchiveState::create(
+            &output,
+            CompressionOptions::for_writable(WritableFormat::ZIP),
+        )
+        .unwrap();
+        std::fs::hard_link(&output, &alias).unwrap();
+        let out_meta = std::fs::metadata(&output).unwrap();
+        let alias_meta = std::fs::metadata(&alias).unwrap();
+        assert_eq!(
+            (out_meta.dev(), out_meta.ino()),
+            (alias_meta.dev(), alias_meta.ino())
+        );
+        assert_ne!(
+            output.canonicalize().unwrap(),
+            alias.canonicalize().unwrap()
+        );
+        let error = archive.add_directory_recursive(&source).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("destination archive") && message.contains("self-ingestion"),
+            "{message}"
+        );
+        archive.add_file_from_data("ok.txt", b"ok").unwrap();
+        archive.finish().unwrap();
+        assert_archive_files(&output, &[("ok.txt", b"ok".as_slice())]);
+    }
+
     // ── R0080-0032 / R0080-0033: recursive special-file preflight ──
 
     #[cfg(unix)]
