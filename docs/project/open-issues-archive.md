@@ -4,8 +4,8 @@ title: "Open Issues — Archive"
 description: "Discharged OI entries moved verbatim out of open-issues.md, kept for audit and historical context."
 tags: [project-control]
 generated:
-  by: "claude-code/claude-opus-5-5"
-  at: 2026-10-15T00:00:00Z
+  by: codex/gpt-6
+  at: 2026-10-19T06:47:23Z
 status: deprecated
 ---
 
@@ -23,6 +23,8 @@ their Status lines in the live ledger now name what is outstanding.
 
 One more was moved on 2026-10-15: `OI-0076-005`, once the manual debt it had created was paid and
 a gate lane held it.
+
+Two more moved on 2026-10-19 (ticgit `67219932`): OI-0001-005 and OI-0075-004, after current source and external-probe verification.
 
 Bodies are unchanged, including their per-box HTML evidence comments. Each entry keeps its original
 id, so a citation from source or from `docs/records/index.yaml` resolves here by id.
@@ -2703,3 +2705,187 @@ Two things this entry does not own, so that nobody reads them as its residue:
 
 - R0075-0078 / R0075-0081 (builder + format-specific options shipped)
 - AD 0053 (Group D architectural pass)
+
+## OI-0001-005: `ArchiveEntryBuilder` can construct entries that violate entry-kind invariants
+
+- **Source:** R0001-0043 (Review 0001)
+- **Date:** 2026-08-09
+- **Decision:** ACCEPT (user-routed `track`, Phase 2)
+- **Status:** RESOLVED 2026-09-10 — builder checks in 4726550 and field demotion in db66e9f (ticgit `c1296744`); discharge verified 2026-10-19 under ticgit `67219932`.
+
+### Problem
+
+Every setter on `ArchiveEntryBuilder` is available for every entry kind, and `build` performs no
+validation or normalisation. The advertised builder API will therefore hand back a `Directory`
+carrying a payload size and a CRC32, or a regular `File` carrying a link target. The one invariant
+the builder does enforce is the `permissions & !0o7777 == 0` mask (R0075-0079).
+
+### Impact
+
+The builder was introduced to make well-formed entries easy to construct. Downstream code that
+pattern-matches on `entry_type` and then trusts the kind-appropriate fields can be handed a
+contradiction by a caller who did nothing unusual.
+
+### Required Actions
+
+1. Choose the shape: kind-specific builders (`file()`, `directory()`, `symlink()` entry points, each
+   exposing only its legal setters) or a fallible `build() -> Result<ArchiveEntry>` that enforces
+   size / link-target / CRC invariants per kind.
+2. Land it with its two siblings rather than alone — this is the same "make the type system carry
+   the invariant" work as OI-0076-005 and OI-0081-002, and three separate passes over the same
+   public surface is three separate breaking changes.
+   <!-- Overtaken in part, 2026-09-01: OI-0076-005's `#[non_exhaustive]` half has now landed on its
+   own, in two passes (five structs 2026-08-29, `ExtractionOptions` 2026-09-01), so the "land it
+   together" advice can no longer be followed for that axis. The cost this action was trying to
+   avoid is not fully incurred, though: `#[non_exhaustive]` closes external construction without
+   touching field visibility or adding any invariant, so the *field-demotion* break this item cares
+   about is still unspent and can still ride one pass with OI-0081-002. Re-read this action as
+   "land the demotion together", not "land the attribute together". -->
+3. Public API change: v0.4.
+
+### Update (2026-09-02) — the blocker is dead, most of the work landed additively, one invariant is missing
+
+Three separate things, kept apart because they have different consequences.
+
+**The blocker no longer exists.** Required Action 3 says "Public API change: v0.4", and the
+corresponding `docs/backlog.md` entry recorded "the v0.4 breaking-change window" as its blocker.
+That window closed: 0.4.0 released 2026-08-17. The 0.5.0 window is open and in use — `CHANGELOG.md`'s
+`[Unreleased]` section opens "This will be 0.5.0, and the bump is forced", `Cargo.toml` is still at
+0.4.0, and five breaking commits landed into that window on 2026-09-01/02. This item was waiting for
+a window that had closed while missing one that is open.
+
+**Required Action 2 can no longer be followed, and by events rather than by argument.** Its
+2026-09-01 comment already recorded half of this. The other half: OI-0081-002 / ticgit `165103b8`
+closed 2026-08-21 and OI-0076-005 / ticgit `479aa5b8` closed 2026-09-01, both without the builder.
+"Land it with its two siblings" is not a plan that can still be executed; the live question is
+whether the remainder folds into ticket `c1296744`, which is already scheduled to take a breaking
+pass over `src/entry.rs`, or takes a pass of its own — which would be the third separate pass over
+this surface, the exact outcome Action 2 was written to prevent.
+
+**Most of Required Action 1 landed additively.** `src/entry.rs` defines `build_checked()` backed by
+`entry_kind_violation`, enforcing: no empty path; a `Directory` carries no size, compressed size or
+link target; `Symlink` and `HardLink` must carry a link target; a `File` carries none. The
+kind-specific entry points the action's first option describes exist too — `file`, `dir_at`,
+`symlink_at`, `hardlink_at`, each with a fallible `try_*` form — and `CHANGELOG.md` already
+advertises `.build_checked()` as the migration. Five unit tests pin the rejections.
+
+The Verification boxes below stay **unticked**, and the reason is the difference between "rejected"
+and "unconstructible". Plain `build()` is still infallible and still unchecked behind roughly 101
+call sites, so a directory with a payload size remains constructible by the default path; and
+`entry_kind_violation` never inspects `crc32`, so `dir_at(..).crc32(x).build_checked()` succeeds
+today — the CRC half of Required Action 1 is genuinely missing, not merely unmigrated. A tick that
+overstates is worse than an open box.
+
+### Update (2026-09-10) — Required Action 1 is complete; `build()` is the checked path
+
+The owner ruled on 2026-09-05: `ArchiveEntryBuilder::build()` becomes fallible. It does, and the
+interim `build_checked()` is gone — it was the same method under a second name, added and removed
+inside the same unreleased window, so no shipped spelling changed.
+
+`entry_kind_violation` now also refuses a `crc32` on a `Directory`, which was the one rule the
+2026-09-02 update recorded as genuinely missing rather than merely unmigrated. **Scoped to
+`Directory` deliberately, and this is narrower than "a checksum belongs only on a file":** ZIP stores
+a symlink's target as the entry's content and records a real CRC32 over those bytes, so refusing one
+on a `Symlink` would reject a faithful description of an ordinary archive. Hard links carry no
+payload in the formats read here, but nothing is bought by refusing a checksum a caller has and a
+valid entry is lost if some format does carry one.
+
+**What is *not* checked, stated so the tick above is not read as more than it is.** The backends do
+not finish through `build()`. Each constructs `ArchiveEntry::file(path, 0)` and then overwrites
+`entry_type`, `size`, `link_target` and the rest from the archive's own metadata, so validating the
+half-built `File` would assert nothing about the entry that ships. They finish through a
+`pub(crate) build_unchecked()` instead. Validating the *finished* listing entry would be wrong, not
+merely expensive: TAR writes directory members with an explicit zero size, so a faithful listing of
+one carries `size: Some(0)` and the Directory rule would refuse it. Refusing to surface an entry
+because the archive disagrees with a builder invariant hides data rather than protecting anyone. The
+invariant is about entries this crate is asked to *construct*; `pub(crate)` is what makes "reachable
+inside the crate" and "reachable by a caller" different answers.
+
+The third box stays unticked and is not this ticket's to tick: in-crate call sites moved because the
+signature forced them to, but `ArchiveEntry`'s fields are still `pub`, so field assignment is still
+the shape a caller reaches for. That closes with the field demotion — the rest of ticgit
+`c1296744`.
+
+### Verification
+
+- [x] A directory with a payload size is unconstructible or rejected
+  <!-- Ticked 2026-09-10. build() is fallible and is the only public finish; entry_kind_violation refuses a Directory carrying size, compressed_size, crc32 or link_target. The crc32 half, missing on 2026-09-02, is covered by build_rejects_a_directory_carrying_a_crc32 in src/entry.rs, and build_allows_a_crc32_on_every_kind_that_can_have_a_payload pins the deliberate scope. -->
+- [x] A file with a link target is unconstructible or rejected
+  <!-- Ticked 2026-09-10. Same reason: the rejection was already in entry_kind_violation, and what was missing was that the default finish did not consult it. It does now. -->
+- [x] Existing `ArchiveEntryBuilder` call sites migrated
+  <!-- Ticked 2026-10-19. Read every ArchiveEntry field as pub(crate), the 0.5.0 deprecations on new/directory/symlink, and the deliberate in-crate build_unchecked exception described in the 2026-09-10 update. scripts/encapsulation-probe.sh exited 0: its valid consumer compiled and all 15 E0616/E0639 probes were rejected as expected, including path reads, entry_type/crc32 writes and a struct literal. The fresh ZIP dependency/setup prerequisite was repaired under ticgit f008ed5a; no failed setup run is counted as visibility evidence. -->
+  <!-- Still unticked 2026-09-10, and deliberately. The .build() call sites moved because the return type forced them to, but "migrated" here means construction stops going through field assignment, and ArchiveEntry's fields are still pub. This box moves with the field demotion in ticgit c1296744. -->
+
+### Related
+
+- OI-0076-005 (OPEN) — encapsulate public-field structs, v0.4. Its `#[non_exhaustive]` half is
+  complete as of 2026-09-01 (`ExtractionOptions` was the last), so what it still shares with this
+  entry is the *field-demotion* half, not the attribute.
+- OI-0081-002 (RESOLVED 2026-08-21) — typed compression-option builder invariants; ticgit `165103b8`, closed without the entry-kind builder work this item still owns
+- R0075-0078 — the builder's introduction
+
+---
+
+## OI-0075-004: API ergonomics & SFX/RAR internals — v0.4 backlog
+
+- **Source:** R0075-0003, R0075-0031, R0075-0032, R0075-0034, R0075-0039, R0075-0061, R0075-0062, R0075-0071, R0075-0078, R0075-0079, R0075-0080, R0075-0081, R0075-0083, R0075-0084 (Review 0075)
+- **Date:** 2026-04-29
+- **Decision:** ACCEPT (Phase 2 D-H — "Fix them. Can change API, if it is ideal")
+- **Status:** RESOLVED — small inline fixes done in Review 0075 (R0075-0050 attributes, R0075-0060 RAR test skip, R0075-0069 shebang, R0075-0070 ZIP local header, R0075-0072 is_confirmed structural). Phase 3 (2026-04-30): R0075-0031, R0075-0032, R0075-0034, R0075-0079. Phase 4 (2026-04-30): R0075-0003 (SFX staging progress + cancel), R0075-0061 / R0075-0062 (streaming RAR5 vint parser), R0075-0071 (SfxDetectionResult fields → pub(crate) + accessors). Phase 5 (2026-04-30): R0075-0078 (ArchiveEntryBuilder), R0075-0080 (EntryFilter→FnMut), R0075-0083 (MultipartLayout typed return), R0075-0084 (perf sentinel — fix queued behind D1 backend trait). Phase 6 (2026-04-30): R0075-0081 (per-format CompressionOptions builders). Phase 7 (2026-04-30, AD 0053 D1): `ReadBackend::extract_all(plan)` trait method; per-backend dispatch ladder retired (closes R0069-0003 in OI-0069-002). Phase 8 (2026-04-30, AD 0053 D2): `ReadArchive` + `WriteArchive` + `ModifyArchive` typed handles behind the `v2-api` cargo feature; `ModifyArchive::try_commit_changes` (R0075-0039) closes the last R0075 actionable item via a hoisted `Archive::validate_pending_commit` helper. **All 14 R0075 OI items resolved.** Remaining R0075-0084 streaming-walk perf fix is queued behind the post-D2 streaming-traversal API on the read backend. **Update 2026-08-17:** R0075-0084 is resolved — the walk landed as `ReadBackend::visit_payloads_by_listing_id` under OI-0001-009 / TicGit `82bf8fd4`, not behind the post-D2 traversal API this sentence predicted; see the R0075-0084 row and its verification box below.
+
+### Problem
+
+Review 0075 raised a cluster of API-shape and internals findings that
+each individually have a narrow blast radius but together amount to
+a v0.4 API tightening pass. They are bundled into one OI so the user
+can sequence them as a batch when the v0.4 cycle opens, rather than
+threading 14 separate OIs through the planning queue.
+
+### Items
+
+| Issue | Topic | Notes |
+|---|---|---|
+| R0075-0003 | SFX staging progress / cancellation | **RESOLVED 2026-04-30** — `Archive::open_with_sfx_progress(path, Option<SfxStagingProgress>)` lets callers observe (or abort) the staging copy. Returning `false` from a `with_cancel` callback surfaces `ArchiveError::Cancelled { operation: "sfx_staging" }`. `Archive::open` keeps its current shape (threads `None`). |
+| R0075-0031 | Compressed-tar enum extension | **RESOLVED 2026-04-30** — Six new variants added: `TarZst` / `TarLz4` / `TarLzma` (read/extract via libarchive; create deferred to v0.4 alongside the `archive_write_add_filter_zstd/lz4/lzma` bindings) and `Zst` / `Lz4` / `Lzma` (read-only, matching the existing Gzip/Bzip2/Xz policy). Magic-byte detection now recognizes Zst (0x28 B5 2F FD) and Lz4 (0x04 22 4D 18). **Closure checked 2026-10-19:** TarZst / TarLz4 / TarLzma creation has been writable since 2026-08-04; `WritableFormat::TAR_ZST`, `TAR_LZ4` and `TAR_LZMA` are present. |
+| R0075-0032 | Zip modify reader-size verification | **RESOLVED 2026-04-30** — `ZipWriter::add_file_from_reader_with_size` wraps `Read::take(size+1)` and verifies post-read length; under- and over-production both surface as typed `Format` errors. `commit_changes` now routes `EntrySource::Reader { size: Some(n) }` through this path for ZipWriter targets. |
+| R0075-0034 | ZIP per-entry compression by index | **RESOLVED 2026-04-30** — `commit_changes` runs `cross_check_source_listing` before trusting the per-index compression lookup; drift between facade listing and central-directory walker surfaces as a typed `Format` error with the diverging index/path/CRC/size. Closed alongside OI-0069-002 R0069-0064. |
+| R0075-0039 | `try_commit_changes(&mut self)` | **RESOLVED 2026-04-30** — `ModifyArchive::try_commit_changes(&mut self)` (under `v2-api`) runs the same dup-path namespace check + ZIP source-extras cross-check that `commit_changes` performs at its pre-write gate. On rejection the handle is unchanged; callers can fix or clear operations and retry. The shared logic is hoisted into `Archive::validate_pending_commit`, so drift between the two paths is impossible by construction. |
+| R0075-0061 | RAR5 recovery record fixed prefix | **RESOLVED 2026-04-30** — `parse_rar5_recovery` now uses streaming `read_rar5_vint(&mut Read)` instead of pre-loading 50 bytes; blocks with arbitrarily-long vint fields are walked correctly. The buffer-based `decode_vint` is retired. |
+| R0075-0062 | RAR5 recovery percentage heuristic | **RESOLVED 2026-04-30** — Recovery percentage scan now starts after the verified `"RR"` service-name match and inspects only the next 32 bytes (down from 64 over arbitrary header content), narrowing the false-positive window. Full spec-based extraction stays heuristic — RAR5 doesn't fix the percentage byte's offset within the service header. |
+| R0075-0071 | SFX result fields public + mutable | **RESOLVED 2026-04-30** — Fields demoted to `pub(crate)`; public read access goes through `is_sfx()`, `archive_format()`, `data_offset()`, `stub_type()`, `confidence()`. External callers can no longer mutate into a contradictory state; downstream code is decoupled from the field shape. |
+| R0075-0078 | `ArchiveEntry` weak invariants | **PARTIALLY RESOLVED 2026-04-30** — `ArchiveEntryBuilder` + `ArchiveEntry::file` / `dir_at` / `try_file` constructors landed. `try_file` rejects empty paths; the builder's `permissions()` setter masks off non-Unix bits. `ArchiveEntry::new` / `directory` stay non-deprecated for v0.3 (40+ internal sites would otherwise emit migration noise); v0.4 deprecates them and demotes the public fields. **RESOLVED, checked 2026-10-19:** `ArchiveEntry::new`, `directory` and `symlink` carry 0.5.0 deprecations, every entry field is `pub(crate)` (db66e9f), and `build()` is fallible (4726550). These changes belong to the unreleased 0.5.0 window, rather than the v0.4 prediction above. |
+| R0075-0079 | `permissions` semantics | **RESOLVED 2026-04-30** — `ArchiveEntry::permissions` rustdoc locks the contract: `permissions & !0o7777 == 0` always holds, regardless of source archive's host platform. `tests/integration/permissions_contract.rs` pins the contract across ZIP / TAR / 7z / RAR backends. Windows-specific attributes live in `attributes.windows`. |
+| R0075-0080 | `EntryFilter` requires `Fn` | **RESOLVED 2026-04-30** — `EntryFilter` is now `Box<dyn FnMut(&ArchiveEntry) -> bool + Send>`. Stateful closures work without interior-mutability shims; `Fn` closures still satisfy `FnMut` so existing call sites compile. `extract_some` / `extract_filtered` generic bounds widened to `F: FnMut`. Helper `entry_filter_from_fn` lifts plain `Fn` closures into the alias. |
+| R0075-0081 | `CompressionOptions` flat bag | **RESOLVED 2026-04-30** — `ZipCompressionOptions`, `SevenZCompressionOptions`, `LibarchiveCompressionOptions` ship alongside `Archive::create_zip` / `create_seven_zip` / `create_libarchive`. Each builder surfaces only the fields the target format honours; `password` and `split_size` are absent from formats that reject them. The flat-bag `CompressionOptions` + `Archive::create` stay un-deprecated for v0.3 source-compat. **Closure checked 2026-10-19:** `CompressionOptions::new` and `Archive::create` carry 0.5.0 deprecations naming their replacements. |
+| R0075-0083 | Multipart non-match singleton | **RESOLVED 2026-04-30** — `Archive::multipart_layout()` returns the typed `MultipartLayout::{Single { path }, Multi { parts }}`. Callers can no longer ignore a boolean and misinterpret a single-part archive as a one-volume set. `detect_multipart` stays for v0.3 source-compat; v0.4 will deprecate it. **Closure checked 2026-10-19:** `Archive::detect_multipart` carries a 0.5.0 deprecation naming `v2::ReadArchive::detect_multipart`. |
+| R0075-0084 | Manifest digest streaming | **PARTIALLY RESOLVED 2026-04-30** — Issue acknowledged: a `#[ignore]`d perf sentinel (`tests/integration/manifest_digest_perf.rs`) builds a 1k-entry tar.gz and asserts `<= 50× baseline` ratio. The check currently fails at ~191× because libarchive reopens the archive per entry on CRC-less formats; running `cargo test -- --ignored` surfaces the limitation. Proper fix needs the streaming-walk API on the read backend and is queued behind AD 0053 D1 (backend trait abstraction). **RESOLVED 2026-08-17 (OI-0001-009 / TicGit `82bf8fd4`)** — the streaming-walk API landed as `ReadBackend::visit_payloads_by_listing_id` with a libarchive override that services every target from one handle, so the per-entry re-open is gone. The sentinel is no longer `#[ignore]`d, runs in the default lane, and passes at a measured ~2.4–2.6× against its 50× bound (was ~191×). The 2026-04-30 verdict above is kept as written; this row is its closure. |
+
+### Verification
+
+- [x] Per-item ADRs (or one umbrella ADR) record the chosen direction
+      — closure recorded in AD 0063 (`docs/records/AD-0063-r0075-closure-and-design-positions.md`).
+- [x] Each landed sub-fix references this OI in its commit message —
+      RESOLVED rows above name the matching R0075 issue ID.
+- [x] **R0075-0084 (Manifest digest streaming) resolved.** All other
+      Group D-H items were already closed.
+      <!-- Ticked 2026-08-17: the streaming-walk API this box was waiting on landed as
+      `ReadBackend::visit_payloads_by_listing_id` (src/backend.rs) with the libarchive override in
+      src/ffi/libarchive_wrapper/reader.rs servicing every target from a single handle via
+      `BorrowedEntryReader`, driven by `Archive::resolve_crc32_single_pass`. It did NOT wait for
+      AD 0053 D1 as this box predicted; it landed under OI-0001-009 / TicGit `82bf8fd4`. Verified by
+      running the sentinel in the DEFAULT lane (no `--ignored`):
+      `TMPDIR=/Volumes/Temp/claude cargo test --all-features --test integration_tests --
+      manifest_digest_perf --test-threads=4 --nocapture` exits 0, 1 passed, printing a ~2.4× ratio
+      against the 50× bound where the pre-fix behaviour measured ~191×. Also see the R0075-0084 row
+      above, whose 2026-04-30 verdict is left intact with its closure appended. -->
+
+
+### Related
+
+- MADR-0027 (Encrypted archive creation reject)
+- AD 0053 (Group D architectural pass — D2 split)
+- AD 0058 (Feature-first footprint split)
+- AD 0062 (R0069 Group A v0.3 API shaping)
+- DEF-002 (Split archive creation deferral)
+
+---
