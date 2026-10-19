@@ -5,7 +5,7 @@ description: "Discharged backlog entries moved verbatim out of docs/backlog.md, 
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T05:46:45Z
+  at: 2026-10-19T06:07:52Z
 status: deprecated
 ---
 
@@ -5388,3 +5388,183 @@ Two content routes, which can be combined. (A) Correct the line in place: strike
 - docs/project/phase-state.yaml: 'status: docs/project/status.md'
 - Commit af4caf0 (2026-10-09) corrected three other status.md lines in place with dated notes and left this one
 - TicGit ticket 2fb6d2bc
+
+# Completion journal — 2026-10-19 (documentation and hygiene verification)
+
+Commit `af85af6` reconciles the streaming/split deferrals, five SFX/stub drifts, 27 scenario identifiers, the password-creation test witness, and the MADR-0012 naming alias. Five tickets below are verified closed; `a95d109f` remains live pending the required final workspace gate. The old repository-hygiene ticket was already satisfied in the tree, including owner commit `32b19be` for untracking machine-local configuration.
+
+Validation: doc-hygiene clean; manual_conformance 19 passed/1 existing ignored, manual_snippets 17 passed/2 existing ignored, record_citations_test 13 passed; native exit 0 for each. Commit hooks passed. Jev accepted 12 criteria; one config-tracking criterion was uncertain and confirmed manually from Git tracking/history. Three ZIP migration policy tickets were re-evaluated with alternatives and a preferred mixed approach: all remain Type 2 (one Jev automatic classification and two manually reviewed).
+
+## A superseded decision record still cites 'AD 0007' for a statement that lives in a different record since the renumber
+
+- **Type:** 1
+- **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
+- **Sources:** ticgit:b9e0f3d1-0549-4911-ac94-9e5008569863
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+MADR-0012, a superseded review-gate decision about rejecting creation passwords for non-ZIP formats, cites 'AD 0007' four times as the source of the rule 'creation-time encryption is ZIP-only'. Since the 2026-07-23 consolidation renumbered the record stores, 'AD-0007' names the dual-ZIP read-backend decision, which never mentions creation at all; the rule the citations mean is in MADR-0007, the old gate decision 0007. Two sibling records that make the same citation already carry a dated naming note explaining the alias, and MADR-0012 does not, so a reader following its citations today lands on the wrong record.
+
+### Background
+
+Until 2026-07-23 the project kept architecture decisions (docs/architecture/decisions/) and review-gate decisions (docs/decisions/) in separate stores, each numbered from 0001, and both wrote their ids as 'AD 00NN'. The consolidation into docs/records/ gave the first series the prefix AD- and the second the prefix MADR-, and docs/records/redirects.yaml maps each old path to its new file; over the band 0001 to 0032 every bare 'AD 00NN' therefore has two possible targets. MADR-0012 (old gate decision 0012, written for review finding R0001-0006) recorded that the libarchive creation path should reject a password for every non-ZIP format, and justified it by 'AD 0007 explicitly states: creation-time encryption is ZIP-only'. That sentence, and the 'password ignored' wording MADR-0012 also attributes to AD 0007, appear in MADR-0007 ('ZIP AES-256 creation encryption'), which in turn points back with 'corrected in AD 0012'. AD-0007 ('Dual ZIP backend strategy') is about choosing between the piz and zip crates for reading and contains the word 'creation' zero times. MADR-0012 has since been superseded by MADR-0024 and its single 2026-08-05 amendment says so, but that amendment says nothing about the alias. MADR-0022's 2026-08-04 amendment carries an explicit naming note for exactly this alias, and MADR-0007's amendment lists MADR-0022 and MADR-0027 as the records that cite it as 'AD 0007', omitting MADR-0012. Records in docs/records/ are content-immutable, so the four citations cannot be edited in place; the correction channel is a dated Amendment section, and docs/records/README.md caps that channel at five amendments or 400 lines. MADR-0012 is 84 lines with one amendment and is not pinned in scripts/doc-hygiene.sh, so the amendment route is open, as it was for AD-0051 in commit 3a36847, which fixed a stale bare citation the same way and added a mentions: link in docs/records/index.yaml. The automated citation check, tests/record_citations_test.rs, deliberately excludes docs/records/ because findings there cannot be fixed in place, so nothing will flag this automatically. The /reconcile-docs command filed this on 2026-09-20 and an independent reviewer narrowed it to a missing naming note rather than a citation of superseded governance. While it stays open, anyone auditing the encrypted-creation history through MADR-0012 is sent to a record with no bearing on creation. This is type 1 because the meaning of the citation is settled by the text and the fix has two in-repository precedents. Done means a reader of MADR-0012 is told, inside that record or in the record its citations mean, that its 'AD 0007' is MADR-0007.
+
+### Options
+
+Amend the citing record (proposed by reopen, following MADR-0022's naming note and commit 3a36847): append '## Amendment (<date>, naming note)' to MADR-0012 stating that its four 'AD 0007' references predate the 2026-07-23 renumber and mean MADR-0007 (old gate-0007), not AD-0007 (dual-ZIP read backend), and add 'mentions: [MADR-0007]' to MADR-0012's entry in docs/records/index.yaml. Brings MADR-0012 to two amendments, well under the cap; the fix sits where the reader of the bad citation already is.
+Amend the cited record (proposed by reopen): append an amendment to MADR-0007 (117 lines, one amendment, unpinned) extending its existing naming note to list MADR-0012 alongside MADR-0022 and MADR-0027. Equally legal and keeps the alias explanation in one place, but a reader of MADR-0012 only finds it by already knowing to open MADR-0007, which is the problem being fixed.
+Both amendments may be made together; they do not conflict. No new record is needed in any route, because the meaning of the citation is not in dispute.
+
+### Evidence
+
+- docs/records/MADR-0012-r0001-reject-non-zip-creation-password.md: 'AD 0007 explicitly states: "creation-time encryption is ZIP-only"' and 'this enforces AD 0007's contract at the facade boundary'
+- grep -c creation docs/records/AD-0007-dual-zip-backend-strategy.md -> 0
+- docs/records/MADR-0007-r051-zip-aes256-creation-encryption.md: 'document that creation-time encryption is ZIP-only (AES-256)', 'corrected in AD 0012', 'password ignored'
+- docs/records/MADR-0022-r0057-zip-aes-creation-regression.md amendment: 'Naming note: this record's "AD 0007" references ... predate the 2026-07-23 renumber; the AES-creation acceptance actually lives in MADR-0007 (old gate-0007)'
+- docs/records/MADR-0007-r051-zip-aes256-creation-encryption.md amendment: 'Naming note: MADR-0022 and MADR-0027 cite the AES-creation acceptance as "AD 0007"' (MADR-0012 not listed)
+- docs/records/redirects.yaml: docs/architecture/decisions/0007-dual-zip-backend-strategy.md -> AD-0007; docs/decisions/0007-r051-zip-aes256-creation-encryption.md -> MADR-0007
+- tests/record_citations_test.rs EXCLUDED_PREFIXES includes 'docs/records/'
+- commit 3a36847 (precedent: amendment plus index.yaml mentions: link for a stale bare citation in AD-0051)
+- TicGit ticket b9e0f3d1-0549-4911-ac94-9e5008569863
+## Decide whether the repository-hygiene ticket is finished now that all six items, including the two owner calls on machine-local config, are fixed in the tree
+
+- **Type:** 1
+- **Verified:** yes — gated manual-review finding, triaged 2026-08-06
+- **Sources:** ticgit:aa37c64f-0d44-4a3a-bbb6-79a51599c54f
+- **First seen:** 2026-08-05
+- **Last seen:** 2026-10-19
+
+### Description
+
+A 2026-08-05 manual-writing pass found six small hygiene problems: two configuration files tracked in git that pinned paths meaningful on one machine only, two module files in a layout the project forbids, a Windows build warning printed even on working builds, and two examples that printed misleading output. Every one of them is now fixed in the tree, including the two that waited on the owner, who untracked both configuration files on 2026-09-03. The ticket is still open, so the only thing left is to agree that it is finished, or to keep it open for the one fix that cannot be exercised on this host: the Windows warning guard.
+
+### Background
+
+Ticket aa37c64f was filed by the `write-diataxis-manual` bootstrap run on 2026-08-05 and grouped six items that each took a few lines to fix. Item 1 was `.cargo/config.toml`, tracked and pinning `[build] target-dir` to an absolute path on the author's machine, and item 2 was `.unified-archive.toml`, tracked and pinning the test harness's `temp_dir` to the author's scratch volume; the ticket and its 2026-08-06 triage left both to the owner because build-output and scratch locations on this machine are owner-controlled. Items 3, 5 and 6 landed on 2026-08-06: `src/ffi/mod.rs` and `src/external/mod.rs` became `src/ffi.rs` and `src/external.rs` (the project's Rust convention is file-as-module, never `mod.rs`), the `Confirmed: Yes/No` line that could only print 'No' left `examples/detect_sfx.rs`, and `examples/stream_checksum.rs` stopped telling users to check a file extension the checksum code never reads. Item 4 landed on 2026-08-21 (commit b778c2a): `build.rs` now prints its Windows libarchive `cargo:warning` only when `windows_libarchive_link_config_present()` finds no link configuration, rather than on every Windows build. The owner then made both remaining calls in commit 32b19be on 2026-09-03, untracking both files; `.gitignore` now excludes `/.cargo/*` and `/.unified-archive.toml`, and only `.cargo/config.toml.example` and `.unified-archive.toml.example` are tracked. The operator manual page `manual/reference/operator/en/build-environment.md` was later corrected to match: it now says the repository ships only the `.example` file and that the Windows warning is conditional. No `mod.rs` remains under `src/`, and none of the scanned registers lists any of the six items. The one part not verifiable here is item 4's guard, which is compiled only on a Windows host, and the owner has asked that Windows-only work wait until called for; Windows libarchive discovery itself is owned by OI-0065-001 (the open-issues entry for that work). While the ticket stays open it reads as two pending owner decisions that were in fact taken, so every backlog pass re-raises it. It was type 2 because of the two configuration calls; done means the ticket closed, with or without a separate note that the Windows guard is unexercised.
+
+### Options
+
+- **Close the ticket now** (proposed by reopen). All six items are resolved in the tree and the two owner calls are recorded in commit 32b19be. Effort: one ticket closure citing the commits. No record needed. Leaves item 4's Windows-only guard unexercised, as everything Windows-only is today.
+- **Close it and hand the Windows check to the Windows work** (proposed by reopen). Close the ticket and add a verification line to OI-0065-001, which already owns Windows libarchive discovery, saying that a Windows build should confirm the `cargo:warning` fires only when no link configuration is present. Same effort plus one line in `docs/project/open-issues.md`; keeps the unexercised guard visible where Windows work will look.
+- **Keep the ticket open until a Windows build has run** (proposed by reopen). Nothing changes now; the ticket waits on a Windows host, which the project does not have and whose work the owner has deferred. The item keeps reappearing in register passes with no action possible.
+
+Open question for the owner: is the ticket finished as it stands, or does the Windows warning guard need a Windows build before it closes?
+
+### Evidence
+
+- git ls-files: only `.cargo/config.toml.example` and `.unified-archive.toml.example` are tracked
+- .gitignore: `/.unified-archive.toml`, `/.cargo/*`, `!/.cargo/config.toml.example`
+- commit 32b19be (2026-09-03) "chore!: untrack the two machine-local config files"
+- build.rs: `if !windows_libarchive_link_config_present() {` before printing "cargo:warning=Windows libarchive linking will be configured in future implementation"; the helper is `#[cfg(target_os = "windows")]`; introduced by commit b778c2a (2026-08-21)
+- `find src -name mod.rs` returns nothing; `src/ffi.rs` and `src/external.rs` exist
+- examples/detect_sfx.rs: only a comment remains — "`Confirmed` is reserved for callers that verify a ..."
+- examples/stream_checksum.rs: "(the format is detected from magic bytes; the extension is ignored)"
+- manual/reference/operator/en/build-environment.md: "The repository ships `.cargo/config.toml.example`, not a working `.cargo/config.toml`." and "The Windows `cargo:warning` is conditional, not unconditional."
+- ticket aa37c64f (state new), 2026-08-06 triage comment: "Three of the six items are FIXED; three are owner calls and keep this ticket open."
+## stub-manifest.md and sfx_coverage_report.md: five verified drifts from the 2026-10-10 sweep
+
+- **Type:** 1
+- **Verified:** yes — the ticket carries its filer's `verified` tag
+- **Sources:** ticgit:1d2d44a2-0dbf-406f-b02d-13280cfe5f20
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+The 2026-10-10 sweep found four stale cells in the stub table of `docs/project/stub-manifest.md` and one wrong bullet in `docs/sfx_coverage_report.md`. All five quotes are still present at HEAD. The two medium items are about the manifest's "Dummy Behavior" column, which claims to describe behaviour today. DEF-006's cell says a cancelled creation surfaces as `ArchiveError::format(_, "Creation cancelled by user")`. The code returns `ArchiveError::Cancelled`, and that string appears nowhere in `src/`. DEF-001's cell says "Only the TAR/ISO arms still stage a tempfile slice". In fact any SFX payload the in-place gates decline is staged, ZIP, RAR and 7z included.
+
+### Background
+
+The ticket is one of the 2026-10-10 drift sweep's outputs (one agent finds, a second independent agent re-derives from the tree defaulting to refute; verdicts CONFIRMED or PARTLY with narrowed wording), here three low and two medium. `docs/project/stub-manifest.md` is the register of DEF-nnn deferrals (stub-manifest deferral ids), one of the registers `/reopen` scans, and its Dummy Behavior column says what the code does now, which is why stale cells there mislead. It has no comments, and at HEAD every quote still matches. The manifest's two edits since then, both on 2026-10-09, fixed none of these items: `2dbe088` changed only the DEF-004 row's status, and `9a27f0a` rewrote the DEF-001 row to close ticket 8df623b9, which is the edit that wrote the "Only the TAR/ISO arms still stage a tempfile slice" sentence the sweep found wrong the next day. For DEF-006 (sfx-coverage-1, medium): `src/ffi/common.rs` returns `ArchiveError::Cancelled { operation }` on `ControlFlow::Break`, `grep -rn 'Creation cancelled by user' src` finds nothing, and the callback fires per 64 KiB chunk rather than per entry, so code matching the documented error would never fire. For DEF-001 (sfx-coverage-3, medium): `ArchiveState::open_at_offset_with_format_hint_and_progress` in `src/archive.rs` tries `try_open_in_place` and falls back to `stage_sfx_payload`; the in-place route applies only to SFX-shaped inputs (SFX = self-extracting archive) — an outer path with an executable extension plus a per-format gate — and a test asserts `PayloadAccess::Staged` for a ZIP payload behind `payload.bin`, while DCR-015's 2026-09-05 amendment (DCR = design change record) names makeself gzip-tar installers as the real staged class. For DEF-005 (sfx-coverage-4, low, PARTLY): the cell's "the 2026-09-03 ruling that libarchive stays the permanent ZIP rewriter" predates AD-0071's 2026-09-05 amendment (AD = architecture decision record), which made that permanence conditional on DEF-004's ZIP streaming reader; the verifier also notes the ruling is dated 2026-09-02 elsewhere, and rejected two parts of the original finding — "rewriter" is AD-0071's own term, and whether DEF-004's precondition is now met is disputed — so the fix is a dated "Superseded" annotation, not a claim that the migration is unblocked. For DEF-003 (sfx-coverage-5, low): passwords are `pub(crate) password: Option<Password>` in `src/options.rs`, and the `Password` newtype keeps `SecStr` out of every public signature; the same wrong type label sits in `docs/architecture/effort-and-risk.md` (item arch-september-9 of ticket 224b1071). For the coverage report (sfx-coverage-6, low): it credits "gzip reserved-flag screening" to review id R0079-0031, which in `src/sfx/detection.rs` is about strong magic numbers winning over the two-byte gzip signature, and it lists the check as a covered error path although its only negative test stops at Stage 1 before the gzip probe runs. If a test for that branch is wanted, that is code work for a separate ticket; this one only stops the report from claiming coverage it lacks. It is Type 1 because each item is a correction against named code, with the narrowed verdicts bounding the wording. Done means every quote is gone or no longer contradicts the tree, replacements are checked against the named symbols, `bash scripts/doc-hygiene.sh` is clean, and the three named test targets pass.
+
+### Options
+
+**Method (source: ticket):** correct the four manifest cells and the one report bullet. Each replacement is written from the named code, not from the old prose:
+- DEF-006: name `ArchiveError::Cancelled` (operation `create`) and per-64-KiB-chunk callbacks.
+- DEF-001: say that in-place applies only to SFX-shaped inputs the per-format gates accept, and that everything else is staged.
+- DEF-005: add a dated "Superseded" annotation citing AD-0071's 2026-09-05 amendment, in the style the DEF-004 row already uses, and correct the ruling date. Do not say the DEF-004 precondition is met.
+- DEF-003: `Option<Password>`.
+- The coverage report: drop the R0079-0031 credit and the coverage claim.
+
+Fix the effort-and-risk.md copy of the DEF-003 label in the same pass as ticket 224b1071, so the two documents use the same wording. The manifest is a scanned register, so it gets a docs commit of its own. Run the hygiene script and the three named test targets.
+
+### Evidence
+
+- docs/project/stub-manifest.md — DEF-006: "`ControlFlow::Break` surfaces as `ArchiveError::format(_, "Creation cancelled by user")`"
+- docs/project/stub-manifest.md — DEF-001: "Only the TAR/ISO arms still stage a tempfile slice"
+- docs/project/stub-manifest.md — DEF-005: "See also the 2026-09-03 ruling that libarchive stays the permanent ZIP rewriter"
+- docs/project/stub-manifest.md — DEF-003: "`ExtractionOptions.password` and `CompressionOptions.password` are `Option<SecStr>`"
+- docs/sfx_coverage_report.md — "gzip reserved-flag screening R0079-0031"
+- src/ffi/common.rs — `return Err(ArchiveError::Cancelled { operation });`; `grep -rn 'Creation cancelled by user' src` → no match
+- src/options.rs — `pub(crate) password: Option<Password>,` (both option structs)
+- docs/records/AD-0071-libarchive-owns-zip-modification.md — amendment "(2026-09-05, the stated reasons were wrong; the real one is a precondition)": "Permanence becomes conditional"
+- commit 2dbe088 (2026-10-09) — changed only the DEF-004 row of the manifest; commit 9a27f0a (2026-10-09) — rewrote the DEF-001 row for ticket 8df623b9 and introduced the "Only the TAR/ISO arms still stage a tempfile slice" sentence
+- ticket 224b1071 (same SecStr label in effort-and-risk.md)
+## The scope document lists the 27 mandatory scenarios without their scenario IDs
+
+- **Type:** 1
+- **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
+- **Sources:** ticgit:b4a6a333-cb5e-4342-ad38-61dfa0232d8e
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+docs/architecture/mvp-scope.md, the document that says what the library's minimum viable product covers, lists 27 in-scope scenarios as plain bullets under five user stories. Every other document that tracks scenarios (the scenario matrix, verification matrix, design baseline and intake) identifies them by IDs such as SCN-INS-01, but mvp-scope carries none, and nothing states which bullet is which ID. The two lists do correspond exactly, bullet n of each user story to scenario n of the matching group, but a reader can only discover that by counting.
+
+### Background
+
+The project follows the design-first-architecture workflow, whose first design phase produces mvp-scope.md (in-scope and out-of-scope behaviour) and scenario-matrix.md (one row per mandatory scenario with its ID, actor, inputs, outputs and touched modules). The scenario IDs are grouped by area: SCN-INS for inspection, SCN-EXT for extraction, SCN-CRE for creation, SCN-MOD for modification and SCN-SFX for self-extracting-archive detection, with 5, 5, 5, 4 and 8 scenarios respectively. mvp-scope.md groups the same scenarios under 'User Story 1' to 'User Story 5' with the same counts and in the same order, so the n-th bullet under a user story is the n-th scenario of its group. Neither document links to the other, and no sentence anywhere records the correspondence. The workflow's own rules require IDs in the scenario matrix but only require mvp-scope to 'state in-scope scenarios', so the absence breaks no rule and no statement in either document contradicts the other. The /reconcile-docs command filed this on 2026-09-20 as a traceability gap, and an independent reviewer narrowed but upheld it. Its practical cost is that edits to mvp-scope cannot be tied to the scenario they affect without counting: for example the 2026-10-09 correction to the password-creation bullet (commit 9a27f0a) had to be matched to SCN-CRE-03 by position. Tagging would also make small wording differences between the two lists visible, such as SCN-CRE-02's 'Create with max compression' against the bullet 'Create with configurable compression levels (Store through Ultra)', and SCN-SFX-01's '(ZIP)' against the bullet's '(ZIP, RAR, 7z)'; those are differences of emphasis, not contradictions, and are outside this item. A related open ticket (dabd1403) asks which of the four scope documents takes precedence when they differ; adding IDs does not answer that question and does not depend on it. This is type 1 because the mapping is exact and can be written mechanically. Done means a reader of mvp-scope.md can tell, without counting, which scenario ID each in-scope bullet is.
+
+### Options
+
+Tag every bullet with its ID (proposed by reopen): prefix or suffix each of the 27 in-scope bullets with its scenario ID, for example '(SCN-INS-01)'. Makes the link explicit and greppable from both sides and survives reordering; 27 small edits to one file, reversible, no record needed. Future bullets would then need an ID at the time they are added.
+State the mapping once (proposed by reopen): add one sentence under '## In-Scope Scenarios' saying the bullets are listed in scenario-ID order (User Story 1 = SCN-INS-01 to -05, and so on) and pointing to docs/architecture/scenario-matrix.md. One edit and no per-bullet churn, but the mapping stays positional and breaks silently if a bullet is inserted, removed or reordered.
+Both routes can be combined with a link from scenario-matrix.md back to mvp-scope.md; neither needs a design change record, since no scope changes.
+
+### Evidence
+
+- grep -c 'SCN-' docs/architecture/mvp-scope.md -> 0
+- grep -c '^| SCN-' docs/architecture/scenario-matrix.md -> 27 (also 27 in docs/project/design-baseline.md, docs/architecture/verification-matrix.md, docs/project/intake.md)
+- docs/architecture/mvp-scope.md '## In-Scope Scenarios': top-level bullets per user story 5, 5, 5, 4, 8
+- docs/architecture/scenario-matrix.md rows SCN-INS-01..05, SCN-EXT-01..05, SCN-CRE-01..05, SCN-MOD-01..04, SCN-SFX-01..08
+- design-first-architecture skill, phase 1 detail: mvp-scope.md 'Must state: in-scope scenarios ...'; scenario-matrix.md 'For every mandatory scenario include: scenario ID and name ...'
+- commit 9a27f0a (2026-10-09) struck the 'Create password-protected archives (ZIP)' bullet in mvp-scope.md, the bullet that corresponds to SCN-CRE-03 by position
+- ticket b4a6a333 (this item); ticket dabd1403 (scope-precedence question, deferred by the owner on 2026-10-09); ticket 27a41caa (sibling traceability finding from the same 2026-09-20 run: docs/architecture/walkthroughs.md anchors 7 of the 27 scenarios)
+## Verification matrix points the password-protected-creation scenario at test files that do not test it
+
+- **Type:** 1
+- **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
+- **Sources:** ticgit:fb7c4dc0-7e90-4563-aeeb-69b388517735
+- **First seen:** 2026-10-18
+- **Last seen:** 2026-10-19
+
+### Description
+
+The verification matrix (docs/architecture/verification-matrix.md, the table that tells a reviewer where each mandatory scenario is tested) lists scenario SCN-CRE-03, 'Create password-protected archive (rejected)', as covered by two integration test files, tests/integration/creation.rs and tests/password_handling_test.rs, and says those tests assert the OperationBlocked error 'for every format'. Neither file creates an archive with a password: the first never mentions passwords, and the second tests only reading encrypted RAR archives. The assertions that do exist are unit tests compiled inside the library's own source files, and every one of them uses the ZIP format. The row therefore names the wrong place for the evidence, the wrong test level, and a wider breadth than is tested.
+
+### Background
+
+SCN-CRE-03 is one of the 27 mandatory scenarios in the project's scenario set; it covers the case where a caller asks the library to create an encrypted archive. MADR-0027 (a review-gate decision record in docs/records/, titled 'This Library Does Not Produce Encrypted Archives') made that request a rejection path, and its 2026-07-20 amendment turned the permanent ban into 'deferred behind an explicit opt-in', which a 2026-09-02 amendment then paused. The rejection is implemented once, in CompressionOptions::validate_for_format in src/options.rs, which returns ArchiveError::OperationBlocked whenever a password is present, before any per-format branch; src/creation.rs calls it on every create. The behaviour is therefore the same for all nine writable formats (7z, ZIP, TAR and six compressed TAR variants), and the scenario matrix and design baseline describe that behaviour correctly. The verification matrix, however, makes a claim about tests, not behaviour, and that claim is wrong. tests/integration/creation.rs contains no occurrence of the word password; its only OperationBlocked assertion checks that the RAR format is refused for creation, with no password set. tests/password_handling_test.rs exercises open_encrypted on RAR fixtures, which is the read side the row itself says remains supported. The real creation-password assertions are three ZIP-only unit tests: test_create_with_password_rejected_for_zip in src/format.rs, deprecated_loose_paths_still_behave in src/options.rs, and test_validate_pending_commit_rejects_password_in_options in src/modification/tests.rs, the last of which goes through the modify path rather than create. A neighbouring test, split_size_is_rejected_for_every_writable_format, shows the project already writes every-format loops for a sibling rejection, but no such loop exists for passwords. The /reconcile-docs command filed this on 2026-09-14; a 2026-10-09 commit (9a27f0a) edited the matrix's note about this row's flag columns but left the row's Test Location and Status cells as they were. While the row stays as written, a reviewer deciding whether SCN-CRE-03 needs new tests is sent to two files where the evidence is absent and told that every format is asserted when one is, so a later change that made the password check per-format could break the other eight formats with no test failing. This is type 1: the tests are the authority on what is tested, no record demands integration-level coverage, and the matrix already accepts unit-test locations in src/ for other rows (SCN-SFX-08 names functions in src/sfx/detection.rs). The separate, still-unmade owner ruling on this row's two flag columns (Core Skeleton and Critical Negative Path) is out of scope and must not be resolved by this fix. Done means the row's Verification Type, Test Location and Status cells describe tests that exist and the formats they actually assert.
+
+### Options
+
+- Correct the row to the tests that exist (source: ticket fb7c4dc0, 'If the current tests are right' route): change Test Location to name src/format.rs test_create_with_password_rejected_for_zip (optionally also src/options.rs deprecated_loose_paths_still_behave and src/modification/tests.rs test_validate_pending_commit_rejects_password_in_options), set Verification Type to Unit, narrow 'for every format' to ZIP, and optionally note that validate_for_format rejects before any format branch so the behaviour is format-independent by construction. Keep 'Covered'. Documentation-only, one table row, fully reversible; no record needed because MADR-0027 already states the rule. Leaves eight formats without a direct assertion.
+- Make the row true by adding tests (source: ticket fb7c4dc0, 'If the document is right' route): add a creation-password rejection test that loops over WritableFormat::ALL and asserts OperationBlocked for each, modelled on split_size_is_rejected_for_every_writable_format; put it in tests/integration/creation.rs if the row's Integration label and file name are to stand, or as a unit test in src/options.rs with the row's location updated to match. Larger change (new test code, one cargo test run), but it closes the coverage gap rather than describing it. No record needed.
+- Combine both (proposed by reopen): add the every-format loop and point the row at it, which turns the breadth claim true and the location accurate in one change. Differs from the second route only in also updating the row's location and type to wherever the new test lands.
+
+### Evidence
+
+- docs/architecture/verification-matrix.md SCN-CRE-03 row: 'Integration | `tests/integration/creation.rs`, `tests/password_handling_test.rs` | Covered — tests assert `ArchiveError::OperationBlocked` for every format per MADR-0027'
+- grep -ci password tests/integration/creation.rs -> 0; tests/password_handling_test.rs -> 37 (read-side open_encrypted on RAR)
+- src/format.rs fn test_create_with_password_rejected_for_zip: CompressionOptions { format: ArchiveFormat::Zip, password: Some(crate::Password::new("secret")), .. } then asserts matches!(err, crate::ArchiveError::OperationBlocked { .. })
+- src/options.rs fn deprecated_loose_paths_still_behave: 'a password is rejected for every format (MADR-0027)' asserted on a ZIP CompressionOptions only
+- src/modification/tests.rs fn test_validate_pending_commit_rejects_password_in_options: ZIP modify path only
+- src/options.rs fn split_size_is_rejected_for_every_writable_format loops over WritableFormat::ALL; no password equivalent exists
+- src/options.rs validate_for_format: 'if self.password.is_some() { return Err(ArchiveError::operation_blocked(ops::CREATE, ... MADR-0027 ...' ; src/creation.rs calls options.validate_for_format()?
+- src/options/writable_format.rs WritableFormat::ALL lists SEVEN_ZIP, ZIP, TAR, TAR_GZIP, TAR_BZIP2, TAR_XZ, TAR_ZST, TAR_LZ4, TAR_LZMA
+- commit 9a27f0a (2026-10-09) edited only the matrix's flag-column note for SCN-CRE-03
+- docs/records/MADR-0027-reject-encrypted-archive-creation.md
+- TicGit ticket fb7c4dc0-7e90-4563-aeeb-69b388517735
