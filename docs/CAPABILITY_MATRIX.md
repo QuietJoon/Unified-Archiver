@@ -177,7 +177,11 @@ decrypt. `Archive::open_encrypted` says exactly that rather than "not yet".
   one logical entry that every read route reaches. Two consequences: the coalesced
   entry reports `crc32: None` (each volume carries a CRC over its own fragment, not
   over the file, so surfacing one would verify nothing), and a set with a volume
-  missing fails at listing with `ArchiveError::MissingVolume` naming what is absent.
+  missing produces `ArchiveError::MissingVolume` when the SDK requests it, during
+  listing or a later payload operation. Its `volume` field names the requested
+  volume when the callback supplies a usable name; otherwise it is `None`.
+  `format::multipart::parse_volume_set(...).defects()` diagnoses other gaps among
+  the sibling filenames.
 - **7z — ✅** (since 2026-09-05). A 7z volume set is a plain byte split of one
   archive, so the members are read as their concatenation — only as many as reach
   the end the start header declares. A set whose volumes run out before that end is
@@ -189,9 +193,10 @@ decrypt. `Archive::open_encrypted` says exactly that rather than "not yet".
   refuses multi-disk archives, and unlike 7z a split ZIP is **not** a plain byte
   split (spanning marker, disk-relative central-directory offsets), so the
   concatenation trick that unlocked 7z does not apply.
-- **Create split — ❌ `scope` (DEF-002).** `CompressionOptions::split_size` exists as
-  a public field but no writer consumes it, so rather than accept it silently
-  `validate_for_format` rejects any `Some(_)` for every format.
+- **Create split — ❌ `scope` (DEF-002).** `CompressionOptions::split_size()` is a
+  read-only accessor. The reserved field is crate-private and has no public setter;
+  callers cannot request split output. Internal validation rejects `Some(_)` for
+  every format because no writer consumes it.
 - **TAR family, standalone streams, ISO — ❌ `unknown`.** See *Reasons not
   established*.
 
@@ -215,9 +220,11 @@ file** — the shape checksum and integrity work needs.
   UnRAR API is wrong — the vendored SDK fires `UCM_PROCESSDATA` with each decoded
   block, which this crate already relies on elsewhere. The real obstacle is adapting
   a push callback to a pull `Read`.
-- **7z as a modification source — △ `upstream`.** A commit pulls each retained entry
-  fully into memory, so peak RSS during a modify scales with the largest retained
-  entry.
+- **7z as a modification source.** AD 0071 routes retained-entry reads through
+  libarchive. Known-size entries pass from that reader to the libarchive writer
+  through the crate's 64 KiB copy buffer; they are not collected into a whole-entry
+  Rust `Vec`. An unknown-size entry is staged to a tempfile to learn its length
+  before writing. Native codec buffers are separate from this copy buffer.
 - **No way to ask.** `FormatCapabilities` has no streaming or memory-bound field, so
   a caller cannot branch on "will this be buffered". Under AD 0072's "same way of
   asking", this axis fails that test today.
@@ -233,6 +240,9 @@ following gates and password-reopen behavior.
 - **Outer path must carry an executable extension** — exactly `exe`, `com`, `scr`,
   `app`, `run`, `sh`, `bash`. A ZIP payload behind `installer.bin` or an
   extensionless file stages instead; this gate remains in `try_open_in_place`.
+  It preserves those callers' `Staged` payload access and the private copy's
+  isolation from a concurrent source rewrite. Offset-aware password reopening
+  already works; it is no longer the reason for the extension gate.
 - **Password-bearing extraction from an in-place handle first reopens at its
   saved payload offset.** ZIP, 7z and RAR can retain the no-copy path. If that
   attempt declines, extraction falls back to the pathname opener; its SFX
@@ -266,24 +276,28 @@ there is **no way to ask** — `FormatCapabilities` has no metadata field.
 
 Always populated everywhere: `path`, `id`, `entry_type`, `is_encrypted`.
 
-- **`crc32`** — ZIP, 7z, RAR (non-split) yes. `None` for the whole TAR family and
-  ISO (`format` — tar carries a header checksum, never a payload CRC). `None` for
+- **`crc32`** — present only when the backend reports a usable per-entry CRC32.
+  ZIP AE-2 AES entries report `None`; 7z entries without the optional kCRC digest
+  report `None`; RAR BLAKE2-hashed and hashless entries report `None`, even when
+  non-split. `None` for the whole TAR family and ISO (`format` — tar carries a
+  header checksum, never a payload CRC). `None` for
   GZIP / BZIP2 / XZ even though those formats *do* store a stream checksum
   (`scope` — exposed through `stream_crc` instead of the uniform field). `None` for
   split RAR entries (`format`, as above).
 - **`compressed_size`** — `None` for all 14 libarchive formats (`upstream` —
   libarchive's entry API publishes no stored-size accessor), so
-  `compression_fraction()` returns `None` for them. For 7z it is a **per-block**
-  number misattributed per entry: the first file in a block reports the whole
-  block's packed size and its siblings report `Some(0)`.
+  `compression_fraction()` returns `None` for them. For 7z, directories and every
+  member of a shared solid block report `None`. Only a block's sole file member
+  gets `Some(...)`. That value comes from the upstream first packed stream and can
+  under-report a block containing multiple packed streams, such as BCJ2.
 - **`link_target`** — populated **only** by the libarchive reader. ZIP / 7z / RAR
   classify symlinks and hard links but always report `None`, which violates the
   crate's own documented entry-kind invariant.
 - **`comment`** — never populated by any backend. `upstream` for RAR (UnRAR zeroes
   it) and libarchive (no accessor); `unbuilt` for ZIP and 7z.
-- **`created` / `accessed`** — `None` for 7z. The in-code comment blames
-  `sevenz-rust2`, but the pinned version publishes both — so this is `unbuilt`, not
-  `upstream`.
+- **`created` / `accessed`** — populated for 7z when the archive records the
+  respective timestamp. Each field has its own presence flag; an absent timestamp
+  stays `None`.
 - **`raw_path`** — populated only by libarchive, so a non-UTF-8 name in a ZIP / 7z /
   RAR archive leaves it `None`, which by the field's own contract asserts `path` is
   byte-exact when it may be lossy.
@@ -316,26 +330,31 @@ archives written on Unix are Windows-safe by default.
 
 ## Architecture (Intel / ARM)
 
-**There is no architecture-dependent capability difference.** The crate's own code
-contains zero `target_arch`, `target_feature`, `target_pointer_width` and
-`target_endian` conditionals. Endianness is explicit throughout — 45 `from_le_bytes`
-sites, deliberate `from_be_bytes` where a format is big-endian, and zero
-`from_ne_bytes` / `transmute` / `read_unaligned`. The Mach-O parser derives byte
-order from the file's own magic rather than the host's.
+The Rust backend dispatch selects by archive format and enabled Cargo features.
+Format parsing uses explicit byte order: little-endian fields use `from_le_bytes`,
+big-endian fields use `from_be_bytes`, and the Mach-O parser derives byte order
+from the file's own magic rather than the host's.
 
 The README's "SIMD-accelerated CRC32" comes from the `crc32fast` dependency and is a
-**speed** difference only — same bytes in, same bytes out. The vendored UnRAR
-likewise selects SSE/AES-NI or NEON from compiler-predefined macros, with identical
-results.
+**speed** difference only — same bytes in, same bytes out. Native backend behavior
+still needs separate architecture verification.
 
-Two honest △s, both **evidentiary rather than functional**:
+Architecture limits and evidence:
 
 - **x86_64 is untested everywhere, including macOS.** Every AD 0070 verification
   record was produced on an arm64 host — the gate records `uname -srm` and all four
-  read `arm64`. Nothing suggests x86_64 is broken; there is simply no record.
-- **7z / XZ / LZMA decoding runs different machine code per architecture.**
-  `lzma-rust2` ships hand-written per-arch assembly for the LZMA range decoder and
-  SIMD match-finder variants. Only the aarch64 path has ever run here.
+  read `arm64`. There is no corresponding Intel runtime verification record.
+- **7z and standalone XZ/LZMA have different decoder dependencies.** 7z uses
+  `sevenz-rust2` and its `lzma-rust2` dependency. XZ, LZMA, TAR.XZ and TAR.LZMA
+  route through the host's libarchive and its codec libraries. Rust 7z decoder
+  coverage does not establish coverage for those libarchive paths.
+- **Native RAR disk timestamp precision has an architecture-dependent path.**
+  On the current macOS toolchain, preprocessing selects UnRAR's `UNIX_TIME_NS`
+  branch for arm64 and its whole-second `utime` branch for x86_64. This is
+  compiler/source evidence, not an Intel runtime result. Ordinary post-epoch
+  disk timestamps still use that native path; the Rust listing conversion and
+  the checked historical-mtime restoration are separate. See the dated F5 update
+  in [the UnRAR file-bridge analysis](architecture/insight/unrar-file-bridge.md).
 
 32-bit hosts are not a declared target. A 4 GiB+ archive would behave differently
 there, but **by design it fails closed** with a typed error rather than truncating.
@@ -345,11 +364,14 @@ there, but **by design it fails closed** with a typed error rather than truncati
 These gaps are real and their reason is recorded **nowhere** in the tree. They are
 documentation defects, and they need an owner decision to close.
 
-1. **ISO creation and modification.** `can_create()`'s rustdoc says "libarchive's
-   ISO support is read-only". **That is false** — the linked libarchive declares and
-   exports `archive_write_set_format_iso9660`. The crate simply never binds the
-   symbol, and no record says whether ISO writing is out of scope or merely unbuilt.
-   README and `docs/API_REFERENCE.md` repeat the same unsourced claim.
+1. **ISO creation and modification.** The linked libarchive declares and exports
+   `archive_write_set_format_iso9660`; this crate does not bind it. The reason for
+   excluding ISO writing is not recorded. `can_create()`'s rustdoc, README,
+   `docs/API_REFERENCE.md` and the manual's format-support matrix already state
+   this limitation without blaming upstream. The unsupported upstream explanation
+   remains in `docs/USER_MANUAL.md` and the manual pages `modification-is-a-rewrite`
+   and `one-api-many-backends`; the scope documents `docs/architecture/mvp-scope.md`
+   and `docs/project/intake.md` also retain read-only-via-libarchive wording.
 2. **Split reading for the TAR family, the standalone streams, and ISO.** All carry
    `multipart_read: Support::None` with no comment, no record and no backlog entry.
    It is demonstrably **not** an upstream block: libarchive exposes
@@ -377,6 +399,6 @@ and `docs/USER_MANUAL.md` now document 7z numeric splits as supported for readin
 "encrypted ZIP creation is deliberately rejected" wording is gone — README now says
 "paused, not refused on principle (MADR-0027)". `UnrarArchive::extract_to_stream`'s
 rustdoc now names the real obstacle (adapting the SDK's `UCM_PROCESSDATA` push callback
-to a pull `Read`, DEF-004). `sevenz_wrapper::parse_entry`'s comment now says the blame
-on `sevenz-rust2` "was wrong: the pinned" version publishes both timestamps. And
+to a pull `Read`, DEF-004). The 7z timestamp gap was subsequently implemented:
+`sevenz_wrapper::parse_entry` populates creation and access times when present. And
 `Limitations.md` §2 no longer carries the "ISO are read-only" sentence.
