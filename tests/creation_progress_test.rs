@@ -116,10 +116,14 @@ fn progress_callback_break_cancels_creation_zip() {
     }
 
     let err = last_err.expect("creation must surface cancellation as error");
-    let msg = format!("{err}");
     assert!(
-        msg.to_lowercase().contains("cancel"),
-        "error message should mention cancellation, got: {msg}"
+        matches!(
+            err,
+            unified_archive::ArchiveError::Cancelled {
+                operation: "create"
+            }
+        ),
+        "expected typed creation cancellation, got: {err:?}"
     );
     assert_eq!(*count.lock().unwrap(), cutoff);
 }

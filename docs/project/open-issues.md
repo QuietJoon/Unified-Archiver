@@ -923,10 +923,10 @@ External RAR archives can:
 - **Source:** R0076-0009, 0012, 0013, 0015, 0018, 0023, 0024, 0025, 0026, 0046, 0047, 0048, 0062, 0063, 0064, 0065, 0069, 0070, 0074, 0075, 0091, 0093 (Review 0076)
 - **Date:** 2026-05-01
 - **Decision:** ACCEPT (Phase 2 routing — auto mode default, residual small items deferred to keep this session bounded)
-- **Status:** RESOLVED (code) 2026-07-06; **verification outstanding** 2026-10-09 — all 22
-  sub-items landed (or verified moot), but neither `### Verification` box ticks: R0076-0015 has
-  no regression anywhere, and no recorded run covers the backend matrix (the `test-v2-api-only`
-  lane of `scripts/release-gate.sh` does not build today — ticgit `ca2ac0`, open).
+- **Status:** RESOLVED (code) 2026-07-06; regression applicability reviewed 2026-10-19.
+  All 22 sub-items have the test, not-applicable or moot disposition recorded below.
+  **Backend-matrix verification remains outstanding** under ticgit `ca2ac0`; the
+  focused regression runs do not satisfy that separate gate.
   Per-item disposition:
   - **0009 / 0062** — cap honoured *before* buffering via the new
     `ffi::common::read_entry_to_memory_capped` (declared > cap rejected up
@@ -1029,7 +1029,58 @@ written:
 
 ### Verification
 
-- [ ] Each sub-item has a regression where applicable — in practice these live in `#[cfg(test)]` modules under `src/`, not under `tests/`  <!-- Reworded 2026-08-12: no `tests/` file references any of the 22 sub-items. Reopen also found five sub-items with no regression anywhere (R0076-0009/0062, R0076-0015 among them); those remain genuinely unverified and are NOT covered by this box. --> <!-- Still unticked 2026-10-09 (ticgit d8f6b11a): half the named gap closed, half did not. R0076-0009 / R0076-0062 now have regressions — `tests/stream_bound_test.rs`'s `cap_below_declared_size_is_refused_by_staging_backends` (test.zip + test.7z) and `cap_below_declared_size_is_refused_by_rar` assert a `Cap(4)` below the declared size is refused before the entry is staged, in the `read_entry_to_memory_capped` phrasing whose rustdoc in `src/ffi/common.rs` carries both ids. R0076-0015 is unchanged: `ZipWriter::add_file_from_data_with_metadata` does route through `write_data_chunked` (`src/ffi/zip_writer.rs`), but nothing exercises it — no test names either symbol, and since AD-0071 put every format's modification on the libarchive backend no in-crate caller does either, while `pub mod ffi` keeps the method publicly reachable, so a regression is still applicable. Two more are uncovered: R0076-0013's `eprintln!` in `AtomicOutputFile::commit` has no test, and `test_zip_writer_drop_finishes` exercises only the success path of R0076-0018's `Drop`. Box stays unticked with that half named. -->
+- [x] Each sub-item has a regression where applicable — unit and integration coverage, with exceptions recorded below.  <!-- Reworded 2026-08-12: no `tests/` file references any of the 22 sub-items. Reopen also found five sub-items with no regression anywhere (R0076-0009/0062, R0076-0015 among them); those remain genuinely unverified and are NOT covered by this box. --> <!-- Still unticked 2026-10-09 (ticgit d8f6b11a): half the named gap closed, half did not. R0076-0009 / R0076-0062 now have regressions — `tests/stream_bound_test.rs`'s `cap_below_declared_size_is_refused_by_staging_backends` (test.zip + test.7z) and `cap_below_declared_size_is_refused_by_rar` assert a `Cap(4)` below the declared size is refused before the entry is staged, in the `read_entry_to_memory_capped` phrasing whose rustdoc in `src/ffi/common.rs` carries both ids. R0076-0015 is unchanged: `ZipWriter::add_file_from_data_with_metadata` does route through `write_data_chunked` (`src/ffi/zip_writer.rs`), but nothing exercises it — no test names either symbol, and since AD-0071 put every format's modification on the libarchive backend no in-crate caller does either, while `pub mod ffi` keeps the method publicly reachable, so a regression is still applicable. Two more are uncovered: R0076-0013's `eprintln!` in `AtomicOutputFile::commit` has no test, and `test_zip_writer_drop_finishes` exercises only the success path of R0076-0018's `Drop`. Box stays unticked with that half named. -->
+<!-- Reviewed 2026-10-19 (ticgit 788159fe): disposition of all 22 sub-items.
+0009 / 0062 covered: tests/stream_bound_test.rs,
+cap_below_declared_size_is_refused_by_staging_backends (ZIP and 7z);
+cap_below_declared_size_is_refused_by_rar is an additional backend control.
+0012 / 0064 / 0065 covered: tests/review_0076_regressions.rs,
+review_0076_loop_cancel_{zip,sevenz,tar} and review_0076_mid_cancel_{zip,tar};
+tests/creation_progress_test.rs, progress_callback_break_cancels_creation_zip.
+They assert the Cancelled variant and literal extract_all/create operation.
+0013 not applicable to an automated warning regression here: forcing parent fsync
+failure and observing stderr require fault-injection and capture seams that production
+code does not have. Those seams cost more than this warning-only regression buys;
+AtomicOutputFile::commit still warns and keeps the failure non-fatal, verified in source.
+0015 covered: src/ffi/zip_writer.rs,
+review_0076_metadata_write_can_cancel_after_first_chunk checks the first count is
+65536 rather than the 262144-byte payload and asserts Cancelled/create. The leaf is
+now crate-private; the internal test still protects its implementation.
+0018 failure-warning half not applicable for the same fault-injection/output-capture
+cost reason as 0013. Drop's warning branch was inspected; test_zip_writer_drop_finishes
+covers successful finalization only and is not counted as a warning regression.
+0023: pkg-config environment tracking is delegated to the dependency; validating Cargo
+invalidation needs an external build-harness test, not an ordinary crate unit test,
+so that part is not applicable here. Its MAKE half is moot after the cc migration.
+0024 / 0026 moot: cc compiles directly into OUT_DIR; no staging-copy or make path remains.
+0025 not applicable to ordinary unit regression coverage: the recursive source/header
+rerun walk remains in build.rs; proving Cargo invalidation needs an external build
+harness. cargo test can execute build.rs, but does not itself test that policy.
+0046 covered: src/ffi/libarchive_wrapper.rs,
+checksum_failure_classifier_matches_known_messages includes positive and negative cases.
+0047 covered: review_0076_unknown_size_disk_cap_keeps_the_public_operation_label;
+a raw-gzip fixture proves size is None, reads correctly without a cap, then reaches
+copy_data's decoded-byte cap with both extract_all and extract_file operation labels.
+0048 covered: src/ffi/zip_wrapper/tests.rs,
+test_zip_wrapper_backslash_entry_opens_by_listed_name checks the extracted bytes.
+0063 moot: the old manual counter loop was replaced by the shared bounded reader.
+0069 covered: src/ffi/wrapper/tests.rs, filetime_conversion_preserves_subsecond_ticks,
+filetime_conversion_none_for_zero_and_pre_epoch, filetime_conversion_whole_seconds.
+0070 covered: review_0076_declared_progress_saturates and
+review_0076_payload_and_reported_progress_saturate in the same unit-test module.
+0074 / 0075 covered: src/archive/sfx_fallback_error_tests.rs, both open variants
+assert that the original detection error and SFX failure are present.
+0091 covered: tests/digest_exactness_test.rs (truncation, healthy, unknown-size and
+sparse controls) and src/streaming.rs HardCapReader ceiling/exact overrun tests.
+0093 covered: src/format.rs tiny ZIP/TAR extension tests and unknown-extension refusal.
+Mutation checks: a single metadata write and plain RAR additions produced three
+failures; Format cancellation helpers and a hard-coded copy_data operation produced
+six integration failures plus one creation failure (native exit 101 in each run).
+After restoring every mutation, the focused unit/integration/creation runs passed
+3/6/1 tests with native exit 0. The ticket's all-features gate remains pending;
+this checkbox records regression applicability, not the backend-matrix gate below.
+-->
+
 - [ ] Gate green on the typical backend matrix  <!-- Reworded 2026-09-03 (AD-0070). This read "CI green ..." and was marked "cannot be satisfied ... the repository has no CI configuration at all". AD-0070 retires that: CI here means a committed recipe run on an observing host with the native exit status recorded against a fingerprint, and `scripts/release-gate.sh` is the recipe. The backend matrix is observable on the dev host, so this box is now decidable rather than blocked -- it needs a recorded run under docs/verification/, not a service. Only the Windows arm needs a different machine (OI-0065-001). --> <!-- Still unticked 2026-10-09 (ticgit d8f6b11a): the recipe half holds, the recorded-run half does not. `docs/verification/` holds four records, all 2026-09-03 (`32b19be`, `f89c938`, `7120dee`, `905628d`), and their lane tables are the pre-matrix set: fmt, clippy, clippy-no-default-features, test-all-features, test-no-default-features, check-default. The lanes that make the gate a matrix landed afterwards -- `36f7323` (2026-09-06) through `841cabd` (2026-09-08): the five format-isolation lanes, the six profile lanes and test-v2-api-only -- so no record covers them, and HEAD is 152 commits past the newest record, 53 of them in `src/`. One of those lanes cannot pass today: `benches/integrity_validation_bench.rs` lists `bench_validation_7z` in `criterion_group!` unconditionally while defining it under `#[cfg(feature = "sevenzip")]` and declares no `test = false`, so `test-v2-api-only` (`read,zip-read,rar-support,v2-api`) fails to build -- ticgit `ca2ac0`, still open, and carried live in `docs/backlog.md`. The Windows arm stays owner-held (OI-0065-001). -->
 
 ### Related

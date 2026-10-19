@@ -724,6 +724,38 @@ fn volume_test_context() -> UnrarExtractContext<'static> {
     UnrarExtractContext::new("test", None, 0, None)
 }
 
+#[test]
+fn review_0076_declared_progress_saturates() {
+    let mut context = volume_test_context();
+    context.advance_declared(u64::MAX - 1);
+    context.advance_declared(2);
+    assert_eq!(context.bytes_before, u64::MAX);
+}
+
+#[test]
+fn review_0076_payload_and_reported_progress_saturate() {
+    use std::ops::ControlFlow;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+
+    let reported = Arc::new(AtomicU64::new(0));
+    let observed = Arc::clone(&reported);
+    let mut callback: Box<dyn ProgressCallback> = Box::new(move |bytes, total| {
+        assert_eq!(total, Some(u64::MAX));
+        observed.store(bytes, Ordering::SeqCst);
+        ControlFlow::Continue(())
+    });
+    let mut context = UnrarExtractContext::new("test", Some(&mut callback), u64::MAX, None);
+    context.bytes_before = u64::MAX - 1;
+    context.entry_decoded = u64::MAX - 2;
+    // No sink and a null pointer: this is counter arithmetic, not a huge read.
+    assert_eq!(context.on_process_data(std::ptr::null(), 3), 1);
+    assert_eq!(context.entry_decoded, u64::MAX);
+    assert_eq!(reported.load(Ordering::SeqCst), u64::MAX);
+}
+
 /// Call the trampoline the way the SDK does, with a context pointer.
 fn call_trampoline(ctx: &mut UnrarExtractContext<'_>, msg: c_uint, p2: isize) -> c_int {
     let user_data = ctx as *mut UnrarExtractContext<'_> as isize;

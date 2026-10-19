@@ -857,6 +857,43 @@ mod tests {
     use crate::options::{CompressionLevel, CompressionOptions};
 
     #[test]
+    fn review_0076_metadata_write_can_cancel_after_first_chunk() {
+        use std::ops::ControlFlow;
+        use std::sync::{Arc, Mutex};
+
+        let temp = tempfile::tempdir().unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&calls);
+        let mut options = CompressionOptions::for_writable(WritableFormat::ZIP).with_progress(
+            move |bytes, _total| {
+                observed.lock().unwrap().push(bytes);
+                ControlFlow::Break(())
+            },
+        );
+        let mut writer = ZipWriter::create(temp.path().join("metadata.zip"), &mut options).unwrap();
+        let metadata = crate::entry::ArchiveEntry::file("payload", 0)
+            .build()
+            .unwrap();
+        let error = writer
+            .add_file_from_data_with_metadata("payload", &vec![42; 256 * 1024], &metadata)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ArchiveError::Cancelled {
+                    operation: "create"
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![65_536],
+            "cancellation must happen before the whole payload is written"
+        );
+    }
+
+    #[test]
     fn test_zip_writer_create_and_finish() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("test_create.zip");
