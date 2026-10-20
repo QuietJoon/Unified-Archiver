@@ -404,8 +404,16 @@ fn zip_is_refused_at_the_facade_even_though_its_backend_never_reopens() {
     let target = temp.join("payload.zip");
     let replacement = temp.join("replacement.zip");
 
-    write_archive(&target, WritableFormat::ZIP, 4096);
-    write_archive(&replacement, WritableFormat::ZIP, 512);
+    common::build_zip(
+        &target,
+        &[common::ZipMember::File(ENTRY, &payload(4096))],
+        true,
+    );
+    common::build_zip(
+        &replacement,
+        &[common::ZipMember::File(ENTRY, &payload(512))],
+        true,
+    );
 
     let archive = Archive::open(&target).expect("open zip");
     // This is what warms the cached descriptor.

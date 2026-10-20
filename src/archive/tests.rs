@@ -2,10 +2,7 @@
 // supported, so something has to cover it until it is removed (ticgit `9448d8`).
 use super::*;
 use crate::Archive;
-#[cfg_attr(
-    not(any(feature = "create", feature = "modify")),
-    allow(unused_imports)
-)]
+#[cfg(all(feature = "create", feature = "zip-write"))]
 use crate::options::WritableFormat;
 use crate::test_utils::fixture;
 
@@ -496,6 +493,7 @@ fn test_drop_read_mode_no_panic() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_drop_write_mode_no_panic() {
     let temp = tempfile::tempdir().unwrap();

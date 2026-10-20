@@ -33,6 +33,7 @@ fn unique_dest(prefix: &str, ext: &str) -> std::path::PathBuf {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn zip_compression_options_round_trips() {
     let opts = ZipCompressionOptions::new().level(CompressionLevel::Maximum);

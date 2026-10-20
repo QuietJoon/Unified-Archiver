@@ -949,6 +949,8 @@ impl ModifyArchive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(feature = "zip-write"))]
+    use crate::ArchiveError;
     // Only the tests construct write options here, so this import
     // lives in the test module rather than at module scope, where it
     // would be dead in the lib build.
@@ -971,6 +973,58 @@ mod tests {
         assert_eq!(r.format(), ArchiveFormat::Zip);
     }
 
+    #[cfg(not(feature = "zip-write"))]
+    #[test]
+    fn disabled_zip_writer_refuses_creation_without_touching_output() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("disabled.zip");
+        for existing in [false, true] {
+            if existing {
+                std::fs::write(&path, b"keep existing bytes").unwrap();
+            }
+            let err = WriteArchive::create_zip(&path, ZipCompressionOptions::new())
+                .err()
+                .expect("ZIP creation requires zip-write");
+            assert!(matches!(
+                err,
+                ArchiveError::Unsupported {
+                    ref operation,
+                    format: ArchiveFormat::Zip,
+                    ref details,
+                } if operation == "create" && details.as_deref().is_some_and(|text| text.contains("zip-write"))
+            ));
+            if existing {
+                assert_eq!(std::fs::read(&path).unwrap(), b"keep existing bytes");
+            } else {
+                assert!(!path.exists());
+            }
+        }
+    }
+
+    #[cfg(not(feature = "zip-write"))]
+    #[test]
+    fn disabled_zip_writer_refuses_commit_and_preserves_original() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("original.zip");
+        crate::test_utils::write_zip_fixture(&path, &[("seed.txt", b"original")]);
+        let before = std::fs::read(&path).unwrap();
+        let mut modify = ModifyArchive::open(&path).unwrap();
+        modify.add_entry("added.txt", b"new").unwrap();
+        modify.try_commit_changes().unwrap();
+        let err = modify.commit_changes().unwrap_err();
+        assert!(matches!(
+            err,
+            ArchiveError::Unsupported {
+                ref operation,
+                format: ArchiveFormat::Zip,
+                ref details,
+            } if operation == "create" && details.as_deref().is_some_and(|text| text.contains("zip-write"))
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(feature = "zip-write")]
     #[test]
     fn write_archive_round_trips_zip() {
         let path = unique_dest("v2_write_zip", "zip");
@@ -990,6 +1044,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn write_archive_finish_consumes_handle() {
         // Compile-time test: this `let _ = w.add_file_from_data(...);`
@@ -1005,6 +1060,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn modify_archive_round_trip_zip() {
         // Build a seed archive, open it for modification through the
@@ -1036,11 +1092,7 @@ mod tests {
         // R0075-0039: try_commit_changes must not mutate the archive.
         let path = unique_dest("v2_modify_try_commit", "zip");
         let _ = std::fs::remove_file(&path);
-        {
-            let mut w = WriteArchive::create_zip(&path, ZipCompressionOptions::new()).unwrap();
-            w.add_file_from_data("seed.txt", b"x").unwrap();
-            w.finish().unwrap();
-        }
+        crate::test_utils::write_zip_fixture(&path, &[("seed.txt", b"x")]);
         let original_modtime = std::fs::metadata(&path).unwrap().modified().unwrap();
         // Sleep briefly so a write would produce a distinguishable
         // mtime even on coarse-grained filesystems.
@@ -1062,10 +1114,12 @@ mod tests {
         // The handle is still usable — pending operations are still
         // queued and a real commit_changes will apply them.
         assert_eq!(m.pending_operations().unwrap(), 1);
-        m.commit_changes().expect("real commit after try");
-
-        let r = ReadArchive::open(&path).expect("read back");
-        assert_eq!(r.list_files().unwrap().len(), 2);
+        #[cfg(feature = "zip-write")]
+        {
+            m.commit_changes().expect("real commit after try");
+            let r = ReadArchive::open(&path).expect("read back");
+            assert_eq!(r.list_files().unwrap().len(), 2);
+        }
 
         let _ = std::fs::remove_file(&path);
     }
@@ -1076,11 +1130,7 @@ mod tests {
         // error that a real commit_changes would.
         let path = unique_dest("v2_modify_try_dup", "zip");
         let _ = std::fs::remove_file(&path);
-        {
-            let mut w = WriteArchive::create_zip(&path, ZipCompressionOptions::new()).unwrap();
-            w.add_file_from_data("seed.txt", b"x").unwrap();
-            w.finish().unwrap();
-        }
+        crate::test_utils::write_zip_fixture(&path, &[("seed.txt", b"x")]);
 
         let mut m = ModifyArchive::open(&path).expect("open");
         // Queue an addition with the same path as an existing entry,
@@ -1105,13 +1155,10 @@ mod tests {
     fn read_archive_parity_methods_on_zip() {
         let path = unique_dest("v2_read_parity", "zip");
         let _ = std::fs::remove_file(&path);
-        {
-            let mut w = WriteArchive::create_zip(&path, ZipCompressionOptions::new()).unwrap();
-            w.add_file_from_data("a.txt", b"alpha").unwrap();
-            w.add_file_from_data("b.txt", b"beta").unwrap();
-            w.add_file_from_data("c.log", b"gamma").unwrap();
-            w.finish().unwrap();
-        }
+        crate::test_utils::write_zip_fixture(
+            &path,
+            &[("a.txt", b"alpha"), ("b.txt", b"beta"), ("c.log", b"gamma")],
+        );
         let r = ReadArchive::open(&path).unwrap();
 
         // entry_count / find_entry / find_entries / list_files_for_limits
@@ -1183,6 +1230,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dest3);
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn write_archive_add_directory_recursive_and_entry_count() {
         let src = unique_dest("v2_recursive_src", "d");
@@ -1213,6 +1261,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn modify_archive_reader_replace_and_source_inspection() {
         let path = unique_dest("v2_modify_parity", "zip");
@@ -1249,6 +1298,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn write_archive_drop_without_finish_best_effort_finalizes_zip() {
         // R0076-0088: dropping without finish() runs a best-effort

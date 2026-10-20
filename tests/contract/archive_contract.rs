@@ -126,6 +126,7 @@ fn contract_open_nonexistent_file_returns_io_error() {
 // ── Contract 4: Create archive for each writable format ──
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn contract_create_zip_archive() {
     let temp = tempfile::tempdir().unwrap();
@@ -279,6 +280,7 @@ fn contract_close_valid_archive() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn contract_finish_created_archive() {
     let temp = tempfile::tempdir().unwrap();
@@ -307,6 +309,7 @@ fn contract_drop_auto_closes_archive() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn contract_drop_created_archive_without_finish() {
     let temp = tempfile::tempdir().unwrap();

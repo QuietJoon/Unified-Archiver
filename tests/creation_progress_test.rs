@@ -32,6 +32,7 @@ impl Recorder {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn progress_callback_invoked_once_per_entry_zip() {
     let temp = tempfile::tempdir().unwrap();
@@ -85,6 +86,7 @@ fn progress_callback_invoked_once_per_entry_tar() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn progress_callback_break_cancels_creation_zip() {
     let temp = tempfile::tempdir().unwrap();

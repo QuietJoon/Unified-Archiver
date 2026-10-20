@@ -21,8 +21,12 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use unified_archive::v2::{ModifyArchive, ReadArchive, WriteArchive};
-use unified_archive::{CompressionOptions, ExtractionOptions, WritableFormat};
+use unified_archive::ExtractionOptions;
+use unified_archive::v2::ReadArchive;
+#[cfg(feature = "zip-write")]
+use unified_archive::v2::{ModifyArchive, WriteArchive};
+#[cfg(feature = "zip-write")]
+use unified_archive::{CompressionOptions, WritableFormat};
 
 #[test]
 fn read_archive_lists_and_extracts_through_the_typed_handle() {
@@ -50,6 +54,7 @@ fn read_archive_lists_and_extracts_through_the_typed_handle() {
     common::cleanup(&temp);
 }
 
+#[cfg(feature = "zip-write")]
 #[test]
 fn write_archive_creates_an_archive_a_read_handle_can_open() {
     let temp = common::temp_test_dir();
@@ -74,6 +79,7 @@ fn write_archive_creates_an_archive_a_read_handle_can_open() {
     common::cleanup(&temp);
 }
 
+#[cfg(feature = "zip-write")]
 #[test]
 fn modify_archive_commits_and_the_result_reads_back() {
     let temp = common::temp_test_dir();

@@ -820,16 +820,39 @@ mod tests {
 
     // ── Archive::create tests ──
 
-    #[cfg(feature = "create")]
-    #[cfg(feature = "create")]
-    #[cfg(feature = "create")]
-    #[cfg(feature = "create")]
-    #[cfg(feature = "create")]
-    #[cfg(feature = "create")]
-    #[cfg(feature = "create")]
-    #[cfg(feature = "create")]
-    #[cfg(feature = "create")]
-    #[cfg(feature = "create")]
+    #[cfg(not(feature = "zip-write"))]
+    #[test]
+    #[allow(deprecated)]
+    fn disabled_zip_writer_refuses_legacy_creation_without_touching_output() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("disabled.zip");
+        for existing in [false, true] {
+            if existing {
+                std::fs::write(&path, b"keep existing bytes").unwrap();
+            }
+            let err = crate::Archive::create(
+                &path,
+                CompressionOptions::for_writable(WritableFormat::ZIP),
+            )
+            .err()
+            .expect("ZIP creation requires zip-write");
+            assert!(matches!(
+                err,
+                ArchiveError::Unsupported {
+                    ref operation,
+                    format: ArchiveFormat::Zip,
+                    ref details,
+                } if operation == "create" && details.as_deref().is_some_and(|text| text.contains("zip-write"))
+            ));
+            if existing {
+                assert_eq!(std::fs::read(&path).unwrap(), b"keep existing bytes");
+            } else {
+                assert!(!path.exists());
+            }
+        }
+    }
+
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_create_zip() {
         let temp = tempfile::tempdir().unwrap();
@@ -884,7 +907,7 @@ mod tests {
     }
 
     // ── add_file_from_data tests ──
-
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_file_from_data_zip() {
         let temp = tempfile::tempdir().unwrap();
@@ -912,6 +935,7 @@ mod tests {
         assert_archive_files(&path, &[("hello.txt", b"Hello, World!".as_slice())]);
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_file_from_data_empty_content() {
         let temp = tempfile::tempdir().unwrap();
@@ -923,6 +947,7 @@ mod tests {
         assert_archive_files(&path, &[("empty.txt", b"".as_slice())]);
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_multiple_files() {
         let temp = tempfile::tempdir().unwrap();
@@ -953,7 +978,7 @@ mod tests {
     }
 
     // ── add_file_from_path tests ──
-
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_file_from_path() {
         let temp = tempfile::tempdir().unwrap();
@@ -981,11 +1006,7 @@ mod tests {
         // the AD 0064 non-UTF-8 filename rejection, so the same operation
         // does not report a different primary failure per input spelling.
         let temp = tempfile::tempdir().unwrap();
-        let archive_path = temp.path().join("read_mode.zip");
-        let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-        let mut writer = ArchiveState::create(&archive_path, options).unwrap();
-        writer.add_file_from_data("a.txt", b"a").unwrap();
-        writer.finish().unwrap();
+        let archive_path = crate::test_utils::fixture("test.zip");
 
         let mut reader = ArchiveState::open(&archive_path).unwrap();
         let bad_name = std::ffi::OsStr::from_bytes(b"bad\xFFname.txt");
@@ -1007,6 +1028,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_file_from_path_as() {
         let temp = tempfile::tempdir().unwrap();
@@ -1029,7 +1051,7 @@ mod tests {
     }
 
     // ── add_directory tests ──
-
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_directory_zip() {
         let temp = tempfile::tempdir().unwrap();
@@ -1076,6 +1098,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_directory_dedups_duplicate_path() {
         // Repeating add_directory for the same normalized path (plus a
@@ -1103,7 +1126,7 @@ mod tests {
     }
 
     // ── add_directory_recursive tests ──
-
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_directory_recursive() {
         let temp = tempfile::tempdir().unwrap();
@@ -1239,13 +1262,14 @@ mod tests {
         assert_nonempty_directory_metadata_survives(ArchiveFormat::Tar, "tar", 1);
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_directory_recursive_preserves_nonempty_zip_directory_metadata() {
         assert_nonempty_directory_metadata_survives(ArchiveFormat::Zip, "zip", 2);
     }
 
     // ── finish tests ──
-
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_finish_write_mode() {
         let temp = tempfile::tempdir().unwrap();
@@ -1260,7 +1284,7 @@ mod tests {
     }
 
     // ── Roundtrip test ──
-
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_create_and_read_roundtrip_zip() {
         let temp = tempfile::tempdir().unwrap();
@@ -1305,7 +1329,7 @@ mod tests {
     }
 
     // ── R0069-0052 / AD 0062 A.4: create-side namespace gate ──
-
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_create_rejects_duplicate_file_path() {
         let temp = tempfile::tempdir().unwrap();
@@ -1323,6 +1347,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_create_rejects_directory_then_file_at_same_path() {
         let temp = tempfile::tempdir().unwrap();
@@ -1340,6 +1365,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_create_rejects_file_under_existing_file() {
         let temp = tempfile::tempdir().unwrap();
@@ -1357,6 +1383,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_create_accepts_file_under_explicit_directory() {
         let temp = tempfile::tempdir().unwrap();
@@ -1375,7 +1402,7 @@ mod tests {
     }
 
     // ── R0001-0042: journalled namespace transaction ──
-
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_rejected_add_keeps_earlier_reservations() {
         // The undo journal must remove only the keys the *failed* add
@@ -1424,6 +1451,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_rejected_add_leaves_no_phantom_reservation() {
         // The mirror case: 'leaf' is already a file, so 'leaf/under.txt'
@@ -1460,6 +1488,7 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_rejected_recursive_add_releases_every_staged_key() {
         // The pre-walk records the root directory and every file it
@@ -1500,7 +1529,7 @@ mod tests {
     }
 
     // ── R0080-0035 / R0080-0036: self-ingestion guard ──
-
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_file_from_path_rejects_output_self_ingestion() {
         let temp = tempfile::tempdir().unwrap();
@@ -1523,6 +1552,7 @@ mod tests {
         archive.finish().unwrap();
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_file_from_path_as_rejects_output_self_ingestion() {
         let temp = tempfile::tempdir().unwrap();
@@ -1539,6 +1569,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_recursive_create_rejects_output_inside_source_tree() {
         let temp = tempfile::tempdir().unwrap();
@@ -1560,6 +1591,7 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_file_from_path_rejects_output_hard_link_self_ingestion() {
         use std::os::unix::fs::MetadataExt;
@@ -1599,6 +1631,7 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_recursive_create_rejects_output_hard_link_in_source_tree() {
         use std::os::unix::fs::MetadataExt;
@@ -1641,6 +1674,7 @@ mod tests {
     // ── R0080-0032 / R0080-0033: recursive special-file preflight ──
 
     #[cfg(unix)]
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_recursive_create_rejects_symlink_in_preflight() {
         let temp = tempfile::tempdir().unwrap();
@@ -1776,6 +1810,7 @@ mod tests {
     /// filtered out on extraction. The entry carries no mtime/mode yet —
     /// see the note on
     /// `test_add_directory_recursive_preserves_nonempty_directory_metadata`.
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_directory_recursive_emits_nonleaf_zip_directory() {
         let temp = tempfile::tempdir().unwrap();
@@ -1812,6 +1847,7 @@ mod tests {
     /// The progress callback is the hook: it fires per emitted entry, so
     /// deleting `z.txt` from it lands strictly between the manifest walk
     /// (which already recorded `z.txt`) and the write of that entry.
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_recursive_add_reports_source_removed_mid_write() {
         let temp = tempfile::tempdir().unwrap();
@@ -1845,6 +1881,7 @@ mod tests {
     /// A recorded source that *grows* before its write is reported as a
     /// size change — a different event from the disappearance above, so
     /// a caller restoring a backup can tell them apart.
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_recursive_add_reports_source_growth_mid_write() {
         let temp = tempfile::tempdir().unwrap();
@@ -1880,6 +1917,7 @@ mod tests {
     /// walk is not archived, and its appearance is not an error. The
     /// parent directory's mtime moves when it is created, which is why
     /// directory mtime is deliberately not part of the drift check.
+    #[cfg(feature = "zip-write")]
     #[test]
     fn test_recursive_add_ignores_sources_created_after_the_walk() {
         let temp = tempfile::tempdir().unwrap();

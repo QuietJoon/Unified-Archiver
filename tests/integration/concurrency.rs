@@ -42,19 +42,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "create")]
-/// Create a test ZIP using the crate's own creation API. Hermetic: no
-/// dependency on an external `zip` CLI or `which` probe (R0065-0014/0015).
+/// Build input independently of the optional production ZIP writer.
 fn create_test_zip(path: &Path, content: &str) -> std::io::Result<()> {
-    use unified_archive::{Archive, CompressionOptions, WritableFormat};
-    let options = CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(path, options)
-        .map_err(|e| std::io::Error::other(format!("Archive::create: {e}")))?;
-    archive
-        .add_file_from_data("test.txt", content.as_bytes())
-        .map_err(|e| std::io::Error::other(format!("add_file_from_data: {e}")))?;
-    archive
-        .finish()
-        .map_err(|e| std::io::Error::other(format!("finish: {e}")))?;
+    use std::io::Write as _;
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(path)?);
+    writer
+        .start_file("test.txt", zip::write::SimpleFileOptions::default())
+        .map_err(std::io::Error::other)?;
+    writer.write_all(content.as_bytes())?;
+    writer.finish().map_err(std::io::Error::other)?;
     Ok(())
 }
 

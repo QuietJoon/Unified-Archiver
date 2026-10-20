@@ -18,7 +18,7 @@
 // cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
 use std::path::PathBuf;
 #[cfg_attr(not(feature = "libarchive"), allow(unused_imports))]
-use unified_archive::{Archive, CompressionOptions, ModificationOptions, WritableFormat};
+use unified_archive::{Archive, ModificationOptions};
 
 #[path = "common/mod.rs"]
 mod common;
@@ -27,14 +27,18 @@ mod common;
 #[cfg_attr(not(feature = "libarchive"), allow(dead_code))]
 fn fresh_zip(dir: &std::path::Path, name: &str) -> PathBuf {
     let path = dir.join(name);
-    let mut opts = CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&path, std::mem::take(&mut opts)).unwrap();
-    archive.add_file_from_data("a.txt", b"original A").unwrap();
-    archive.add_file_from_data("b.txt", b"original B").unwrap();
-    archive.finish().unwrap();
+    common::build_zip(
+        &path,
+        &[
+            common::ZipMember::File("a.txt", b"original A"),
+            common::ZipMember::File("b.txt", b"original B"),
+        ],
+        true,
+    );
     path
 }
 
+#[cfg(feature = "zip-write")]
 #[test]
 fn create_backup_writes_sidecar_before_atomic_rename() {
     let temp = tempfile::tempdir().unwrap();
@@ -78,6 +82,7 @@ fn create_backup_writes_sidecar_before_atomic_rename() {
     assert!(new_entries.iter().any(|p| p == "c.txt"));
 }
 
+#[cfg(feature = "zip-write")]
 #[test]
 fn create_backup_disabled_by_default() {
     let temp = tempfile::tempdir().unwrap();
@@ -94,6 +99,7 @@ fn create_backup_disabled_by_default() {
     );
 }
 
+#[cfg(feature = "zip-write")]
 #[test]
 fn backup_suffix_normalizes_missing_dot() {
     let temp = tempfile::tempdir().unwrap();
@@ -134,6 +140,7 @@ fn no_backup_when_no_modifications_pending() {
 
 /// R0066-0013: commit with backup enabled must refuse to clobber an
 /// existing backup file. Previously `std::fs::copy` silently overwrote.
+#[cfg(feature = "zip-write")]
 #[test]
 fn backup_noclobber_refuses_to_overwrite_existing_backup() {
     let temp = tempfile::tempdir().unwrap();

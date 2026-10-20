@@ -3,8 +3,9 @@
 //! Tests the modification API for adding, removing, and replacing files in archives.
 
 // Every case here goes through `Archive::modify` / `commit_changes`, so the
-// whole file needs the `modify` operation feature (AD 0058).
-#![cfg(feature = "modify")]
+// whole file needs the `modify` operation feature (AD 0058) and the ZIP
+// writer used by every commit below.
+#![cfg(all(feature = "modify", feature = "zip-write"))]
 
 #[cfg_attr(
     not(any(feature = "create", feature = "modify")),

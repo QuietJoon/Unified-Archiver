@@ -394,10 +394,7 @@ fn test_commit_changes_no_modifications_succeeds() {
     let test_path = temp.path().join("test_commit_noop.zip");
 
     // Create a valid archive first
-    let options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&test_path, options).unwrap();
-    archive.add_file_from_data("file.txt", b"content").unwrap();
-    archive.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&test_path, &[("file.txt", b"content")]);
 
     // Open in modify mode and commit with no changes
     let archive = Archive::modify(&test_path).unwrap();
@@ -407,6 +404,7 @@ fn test_commit_changes_no_modifications_succeeds() {
 }
 
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_commit_changes_add_entry_roundtrip() {
     let temp = tempfile::tempdir().unwrap();
@@ -442,21 +440,11 @@ fn test_commit_changes_aborts_on_path_identity_change() {
     let archive_path = temp.path().join("identity.zip");
 
     // The archive this modify session will lock.
-    let options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&archive_path, options).unwrap();
-    archive
-        .add_file_from_data("original.txt", b"original")
-        .unwrap();
-    archive.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&archive_path, &[("original.txt", b"original")]);
 
     // A valid but unrelated ZIP to impersonate the pathname after the swap.
     let impostor_src = temp.path().join("impostor.zip");
-    let imp_options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut impostor = Archive::create(&impostor_src, imp_options).unwrap();
-    impostor
-        .add_file_from_data("impostor.txt", b"do not touch")
-        .unwrap();
-    impostor.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&impostor_src, &[("impostor.txt", b"do not touch")]);
     let impostor_bytes = std::fs::read(&impostor_src).unwrap();
 
     // Open for modification: captures the locked inode identity (dev, ino).
@@ -483,6 +471,7 @@ fn test_commit_changes_aborts_on_path_identity_change() {
 }
 
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_commit_changes_remove_entry_roundtrip() {
     let temp = tempfile::tempdir().unwrap();
@@ -515,10 +504,7 @@ fn test_commit_changes_rejects_file_under_existing_file() {
     // before any temp archive is written.
     let temp = tempfile::tempdir().unwrap();
     let test_path = temp.path().join("conflict_file_under_file.zip");
-    let options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&test_path, options).unwrap();
-    archive.add_file_from_data("a.txt", b"leaf file").unwrap();
-    archive.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&test_path, &[("a.txt", b"leaf file")]);
 
     let mut archive = Archive::modify(&test_path).unwrap();
     archive.add_entry("a.txt/sub.txt", b"under leaf").unwrap();
@@ -538,10 +524,7 @@ fn test_commit_changes_rejects_directory_then_file_at_same_path() {
     // file the other is a directory) must fail.
     let temp = tempfile::tempdir().unwrap();
     let test_path = temp.path().join("conflict_dir_vs_file.zip");
-    let options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&test_path, options).unwrap();
-    archive.add_file_from_data("seed.txt", b"seed").unwrap();
-    archive.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&test_path, &[("seed.txt", b"seed")]);
 
     let mut archive = Archive::modify(&test_path).unwrap();
     archive.add_directory_entry("collide").unwrap();
@@ -551,6 +534,7 @@ fn test_commit_changes_rejects_directory_then_file_at_same_path() {
 }
 
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_commit_changes_accepts_file_under_added_directory() {
     // `dir/` and `dir/file.txt` together is the normal case and
@@ -574,6 +558,7 @@ fn test_commit_changes_accepts_file_under_added_directory() {
 // ── AD 0062 A.4: typed EntrySource adds ──
 
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_entry_from_path_round_trip_zip() {
     let temp = tempfile::tempdir().unwrap();
@@ -599,6 +584,7 @@ fn test_add_entry_from_path_round_trip_zip() {
 }
 
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_entry_from_reader_with_size_zip() {
     let temp = tempfile::tempdir().unwrap();
@@ -628,6 +614,7 @@ fn test_add_entry_from_reader_with_size_zip() {
 }
 
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_entry_from_reader_unknown_size_zip() {
     let temp = tempfile::tempdir().unwrap();
@@ -652,6 +639,7 @@ fn test_add_entry_from_reader_unknown_size_zip() {
 }
 
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_replace_entry_from_path_swaps_payload() {
     let temp = tempfile::tempdir().unwrap();
@@ -684,10 +672,7 @@ fn test_replace_entry_from_path_swaps_payload() {
 fn test_validate_pending_commit_rejects_format_override_mismatch() {
     let temp = tempfile::tempdir().unwrap();
     let test_path = temp.path().join("preflight_format_mismatch.zip");
-    let options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&test_path, options).unwrap();
-    archive.add_file_from_data("seed.txt", b"seed").unwrap();
-    archive.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&test_path, &[("seed.txt", b"seed")]);
 
     let mut mod_opts = ModificationOptions::new();
     mod_opts.compression = Some(crate::options::CompressionOptions::for_writable(
@@ -713,10 +698,7 @@ fn test_validate_pending_commit_rejects_format_override_mismatch() {
 fn test_validate_pending_commit_rejects_password_in_options() {
     let temp = tempfile::tempdir().unwrap();
     let test_path = temp.path().join("preflight_password.zip");
-    let options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&test_path, options).unwrap();
-    archive.add_file_from_data("seed.txt", b"seed").unwrap();
-    archive.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&test_path, &[("seed.txt", b"seed")]);
 
     let mut compression = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
     compression.password = Some("secret".to_string().into());
@@ -784,6 +766,7 @@ fn test_validate_pending_commit_rejects_wild_retained_directory_path() {
 // ── R0079-0037: gate skips link entries the rewrite drops (FR-022) ──
 
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_commit_changes_allows_add_at_dropped_symlink_path() {
     use std::io::Write;
@@ -840,6 +823,7 @@ fn test_commit_changes_allows_add_at_dropped_symlink_path() {
 
 #[cfg(unix)]
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_commit_changes_preserves_archive_file_mode() {
     use std::os::unix::fs::PermissionsExt;
@@ -947,6 +931,7 @@ fn test_drain_into_tempfile_accepts_reader_at_cap() {
 }
 
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_commit_changes_emits_duplicate_directory_once() {
     // Adding the same directory path several times (including a
@@ -1039,12 +1024,7 @@ mod rename_tests {
 #[cfg_attr(not(feature = "libarchive"), allow(dead_code))]
 fn modify_handle_with_pending_change(dir: &std::path::Path, name: &str) -> Archive {
     let path = dir.join(name);
-    let options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&path, options).unwrap();
-    archive
-        .add_file_from_data("original.txt", b"original")
-        .unwrap();
-    archive.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&path, &[("original.txt", b"original")]);
 
     let mut modify = Archive::modify(&path).unwrap();
     modify.add_entry("added.txt", b"added").unwrap();
@@ -1182,10 +1162,7 @@ fn commit_plan_staging_names_are_unique_within_one_process() {
 fn commit_plan_returns_none_for_an_empty_tracker_and_creates_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("empty.zip");
-    let options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&path, options).unwrap();
-    archive.add_file_from_data("only.txt", b"x").unwrap();
-    archive.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&path, &[("only.txt", b"x")]);
 
     let mut modify = Archive::modify(&path).unwrap();
     modify.state_mut().mod_options = Some(ModificationOptions {
@@ -1218,10 +1195,7 @@ fn commit_plan_returns_none_for_an_empty_tracker_and_creates_nothing() {
 fn commit_plan_refuses_a_handle_that_is_not_in_modify_mode() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("read.zip");
-    let options = crate::options::CompressionOptions::for_writable(WritableFormat::ZIP);
-    let mut archive = Archive::create(&path, options).unwrap();
-    archive.add_file_from_data("a.txt", b"a").unwrap();
-    archive.finish().unwrap();
+    crate::test_utils::write_zip_fixture(&path, &[("a.txt", b"a")]);
 
     let mut reader = Archive::open(&path).unwrap();
     // Matched rather than `expect_err`: `CommitPlan` cannot be `Debug`,

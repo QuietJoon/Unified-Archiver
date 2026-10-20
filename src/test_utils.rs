@@ -30,3 +30,18 @@ pub(crate) fn build_zip_with_mode_and_mtime(path: &std::path::Path) {
     writer.write_all(b"#!/bin/sh\n").unwrap();
     writer.finish().unwrap();
 }
+
+/// Build test input independently of the library's optional ZIP writer.
+#[cfg(all(test, feature = "modify"))]
+pub(crate) fn write_zip_fixture(path: &std::path::Path, entries: &[(&str, &[u8])]) {
+    use std::io::Write as _;
+
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, contents) in entries {
+        writer.start_file(*name, options).unwrap();
+        writer.write_all(contents).unwrap();
+    }
+    writer.finish().unwrap();
+}

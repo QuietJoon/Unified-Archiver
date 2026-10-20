@@ -43,6 +43,7 @@ fn target_and_link(dir: &std::path::Path) -> (std::path::PathBuf, std::path::Pat
 #[cfg(feature = "create")]
 /// ZIP creation path. The refusal arrives from the facade gate; the ZIP
 /// writer's own check never runs for this input.
+#[cfg(feature = "zip-write")]
 #[test]
 fn zip_add_file_from_path_refuses_a_symlink_source() {
     let temp = tempfile::tempdir().expect("temp dir");
@@ -93,6 +94,7 @@ fn tar_add_file_from_path_refuses_a_symlink_source() {
 #[cfg(feature = "create")]
 /// The control: the same call on the real file succeeds. Without this, both
 /// tests above would still pass if `add_file_from_path` were broken outright.
+#[cfg(feature = "zip-write")]
 #[test]
 fn a_regular_file_is_still_accepted() {
     let temp = tempfile::tempdir().expect("temp dir");

@@ -26,6 +26,7 @@ mod common;
 // Note: ZIP creation uses the native Rust `zip` crate instead of libarchive,
 // fixing the known central directory issues. Since DCR-009 the same crate also
 // handles ZIP reading and extraction, so both directions share one backend.
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_create_and_extract_zip() {
     let temp = common::temp_test_dir();

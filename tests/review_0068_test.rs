@@ -125,6 +125,7 @@ fn r0068_0078_recursive_create_tar_gzip() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn r0068_0079_recursive_create_zip_root_preserving() {
     // Counterpart for the libarchive backends above — confirms the
@@ -214,13 +215,11 @@ fn r0068_0081_open_at_offset_preserves_caller_path() {
     // offset and assert that `Archive::path()` still reports the original
     // file, not the staging tempfile.
     let payload_path = temp.join("payload.zip");
-    let mut payload = Archive::create(
+    common::build_zip(
         &payload_path,
-        CompressionOptions::for_writable(WritableFormat::ZIP),
-    )
-    .unwrap();
-    payload.add_file_from_data("hello.txt", b"world").unwrap();
-    payload.finish().unwrap();
+        &[common::ZipMember::File("hello.txt", b"world")],
+        true,
+    );
     let payload_bytes = fs::read(&payload_path).expect("read payload");
 
     let composite_path = temp.join("composite.bin");
@@ -263,13 +262,11 @@ fn r0068_0082_multipart_detection_surfaces_dir_io_error() {
 
     // Place a real archive inside the locked directory.
     let archive_path = locked_dir.join("archive.zip");
-    let mut a = Archive::create(
+    common::build_zip(
         &archive_path,
-        CompressionOptions::for_writable(WritableFormat::ZIP),
-    )
-    .unwrap();
-    a.add_file_from_data("x.txt", b"x").unwrap();
-    a.finish().unwrap();
+        &[common::ZipMember::File("x.txt", b"x")],
+        true,
+    );
 
     let opened = Archive::open(&archive_path).expect("open archive before lockdown");
 
@@ -422,6 +419,7 @@ fn r0068_0085_recursive_create_rejects_symlinks_libarchive() {
 
 #[cfg(feature = "create")]
 #[cfg(unix)]
+#[cfg(feature = "zip-write")]
 #[test]
 fn r0068_0085_recursive_create_rejects_symlinks_zip() {
     use std::os::unix::fs::symlink;
@@ -461,13 +459,11 @@ fn r0068_0085_recursive_create_rejects_symlinks_zip() {
 fn r0068_0086_commit_changes_rejects_added_vs_added_dup() {
     let temp = common::temp_test_dir();
     let archive_path = temp.join("dup.zip");
-    let mut creator = Archive::create(
+    common::build_zip(
         &archive_path,
-        CompressionOptions::for_writable(WritableFormat::ZIP),
-    )
-    .unwrap();
-    creator.add_file_from_data("seed.txt", b"seed").unwrap();
-    creator.finish().unwrap();
+        &[common::ZipMember::File("seed.txt", b"seed")],
+        true,
+    );
 
     let mut modifier = Archive::modify(&archive_path).expect("open for modify");
     modifier.add_entry("dup.txt", b"first").unwrap();
@@ -490,15 +486,11 @@ fn r0068_0086_commit_changes_rejects_added_vs_added_dup() {
 fn r0068_0086_commit_changes_rejects_retained_vs_added_dup() {
     let temp = common::temp_test_dir();
     let archive_path = temp.join("dup_retained.zip");
-    let mut creator = Archive::create(
+    common::build_zip(
         &archive_path,
-        CompressionOptions::for_writable(WritableFormat::ZIP),
-    )
-    .unwrap();
-    creator
-        .add_file_from_data("collision.txt", b"original")
-        .unwrap();
-    creator.finish().unwrap();
+        &[common::ZipMember::File("collision.txt", b"original")],
+        true,
+    );
 
     let mut modifier = Archive::modify(&archive_path).expect("open for modify");
     // Add another entry with the same path as a retained one — should be
@@ -522,6 +514,7 @@ fn r0068_0086_commit_changes_rejects_retained_vs_added_dup() {
 #[cfg(feature = "create")]
 #[cfg(feature = "modify")]
 #[cfg(feature = "libarchive")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn r0068_0087_commit_changes_refuses_to_clobber_existing_backup() {
     use unified_archive::ModificationOptions;

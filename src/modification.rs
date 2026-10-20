@@ -1169,9 +1169,9 @@ impl ArchiveState {
         // surface this metadata; the side-car lookup keeps
         // round-trips faithful without switching backends.
         // The ZIP writer is the only backend that can carry these extras, so the
-        // filter — and the propagation below — compile only when it exists. A
-        // `modify` build without `zip-write` still commits; it simply has no ZIP
-        // writer to hand the side-car metadata to.
+        // filter and the propagation below compile only when it exists.
+        // Without `zip-write`, non-ZIP commits still work; a ZIP rewrite is
+        // refused by `create_private` before it reaches this point.
         #[cfg(feature = "zip-write")]
         let zip_extras = validated_zip_extras.filter(|_| {
             matches!(
@@ -2250,14 +2250,16 @@ mod tests;
 #[cfg(test)]
 mod commit_warning_and_cleanup_tests {
     use super::{ArchiveError, ArchiveState, buffered_ingest_reader};
-    #[cfg_attr(not(feature = "libarchive"), allow(unused_imports))]
-    use crate::error::{ArchiveWarning, EntrySkipReason, UnsupportedEntryKind};
+    #[cfg(feature = "zip-write")]
+    use crate::error::EntrySkipReason;
+    use crate::error::{ArchiveWarning, UnsupportedEntryKind};
     use crate::options::WritableFormat;
+    #[cfg(feature = "zip-write")]
     use std::io::Write;
 
     /// A ZIP carrying one regular file and one symlink, plus a
     /// hard-link-free baseline the rewrite can re-emit.
-    #[cfg_attr(not(feature = "libarchive"), allow(dead_code))]
+    #[cfg(feature = "zip-write")]
     fn zip_with_symlink(path: &std::path::Path) {
         let file = std::fs::File::create(path).unwrap();
         let mut writer = zip::ZipWriter::new(file);
@@ -2272,6 +2274,7 @@ mod commit_warning_and_cleanup_tests {
     /// silently: exactly one warning naming the path and the kind
     /// reaches the caller through `ResultWithWarnings`.
     #[cfg(feature = "libarchive")]
+    #[cfg(feature = "zip-write")]
     #[test]
     fn dropped_symlink_surfaces_as_a_warning_to_the_caller() {
         let temp = tempfile::tempdir().unwrap();
@@ -2324,6 +2327,7 @@ mod commit_warning_and_cleanup_tests {
     /// A kind-lossless rewrite reports no warnings at all, so a caller
     /// can treat a non-empty vector as "this round-trip lost entries".
     #[cfg(feature = "libarchive")]
+    #[cfg(feature = "zip-write")]
     #[test]
     fn lossless_commit_reports_no_warnings() {
         let temp = tempfile::tempdir().unwrap();
@@ -2352,6 +2356,7 @@ mod commit_warning_and_cleanup_tests {
     /// still commits; it discards the warnings by design, which is why
     /// the `_with_warnings` sibling exists.
     #[cfg(feature = "libarchive")]
+    #[cfg(feature = "zip-write")]
     #[test]
     fn plain_commit_changes_still_commits_a_dropping_rewrite() {
         let temp = tempfile::tempdir().unwrap();
@@ -2371,6 +2376,7 @@ mod commit_warning_and_cleanup_tests {
     /// A commit that fails *after* the staging archive exists must not
     /// leak it, and must leave the original byte-for-byte unchanged.
     #[cfg(feature = "libarchive")]
+    #[cfg(feature = "zip-write")]
     #[test]
     fn failed_commit_leaves_no_staging_file_and_keeps_the_original() {
         let temp = tempfile::tempdir().unwrap();
@@ -2421,10 +2427,10 @@ mod commit_warning_and_cleanup_tests {
     #[test]
     fn buffered_fallback_length_mismatch_is_corruption() {
         let temp = tempfile::tempdir().unwrap();
-        let out = temp.path().join("buffered.zip");
+        let out = temp.path().join("buffered.tar");
         let mut archive = ArchiveState::create(
             &out,
-            crate::options::CompressionOptions::for_writable(WritableFormat::ZIP),
+            crate::options::CompressionOptions::for_writable(WritableFormat::TAR),
         )
         .unwrap();
 
@@ -2468,6 +2474,7 @@ mod commit_warning_and_cleanup_tests {
     /// promise holds for a real modify commit and not just for the
     /// helper.
     #[cfg(feature = "libarchive")]
+    #[cfg(feature = "zip-write")]
     #[test]
     fn zip_commit_route_length_mismatch_is_corruption() {
         let temp = tempfile::tempdir().unwrap();

@@ -2,10 +2,7 @@
 //!
 //! Tests the creation API for creating new archives from files and data.
 
-#[cfg_attr(
-    not(any(feature = "create", feature = "modify")),
-    allow(unused_imports)
-)]
+#[cfg(all(feature = "create", feature = "zip-write"))]
 use std::fs;
 #[cfg_attr(
     not(any(feature = "create", feature = "modify")),
@@ -20,15 +17,17 @@ use unified_archive::{
 fn test_format_capability_check() {
     let temp = tempfile::tempdir().unwrap();
 
-    let result = Archive::create(
-        temp.path().join("test.zip"),
-        CompressionOptions::for_writable(WritableFormat::ZIP),
-    );
-    assert!(result.is_ok());
+    #[cfg(feature = "zip-write")]
+    {
+        let result = Archive::create(
+            temp.path().join("test.zip"),
+            CompressionOptions::for_writable(WritableFormat::ZIP),
+        );
+        assert!(result.is_ok());
+    }
 
-    // Only the TAR arms need the backend. Gating the whole test would drop the
-    // ZIP creation check from the minimal profile — the one format that build
-    // is *for* — and leave the lane green while doing it (AD 0058).
+    // Operation features do not select format writers (AD 0058). Exercise
+    // each enabled writer independently, including TAR when ZIP writing is off.
     #[cfg(feature = "libarchive")]
     {
         let result = Archive::create(
@@ -74,6 +73,7 @@ fn test_unsupported_format_rejected() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_existing_file_rejected() {
     let temp = tempfile::tempdir().unwrap();
@@ -89,6 +89,7 @@ fn test_existing_file_rejected() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_file_from_data() {
     let temp = tempfile::tempdir().unwrap();
@@ -112,6 +113,7 @@ fn test_add_file_from_data() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_file_from_path() {
     let temp = tempfile::tempdir().unwrap();
@@ -131,6 +133,7 @@ fn test_add_file_from_path() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_file_from_path_nonexistent() {
     let temp = tempfile::tempdir().unwrap();
@@ -142,6 +145,7 @@ fn test_add_file_from_path_nonexistent() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_file_from_path_as() {
     let temp = tempfile::tempdir().unwrap();
@@ -164,6 +168,7 @@ fn test_add_file_from_path_as() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_directory() {
     let temp = tempfile::tempdir().unwrap();
@@ -185,6 +190,7 @@ fn test_add_directory() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_directory_recursive() {
     let temp = tempfile::tempdir().unwrap();
@@ -220,6 +226,7 @@ fn test_add_directory_recursive() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_add_directory_recursive_nonexistent() {
     let temp = tempfile::tempdir().unwrap();
@@ -235,6 +242,7 @@ fn test_add_directory_recursive_nonexistent() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_empty_archive_finish() {
     let temp = tempfile::tempdir().unwrap();
@@ -248,6 +256,7 @@ fn test_empty_archive_finish() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_compression_levels() {
     let levels = vec![
@@ -285,6 +294,7 @@ fn test_compression_levels() {
 }
 
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 #[test]
 fn test_finish_succeeds() {
     let temp = tempfile::tempdir().unwrap();

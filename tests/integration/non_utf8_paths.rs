@@ -170,6 +170,7 @@ fn unrar_archive_path_preserves_pathbuf_through_open() {
               integration::non_utf8_paths`"
 )]
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 fn add_file_from_path_rejects_non_utf8_filename_loudly() {
     require_non_utf8_fs!();
     // AD 0064 / R0075-0007: silent to_string_lossy at this boundary is
@@ -213,6 +214,7 @@ fn add_file_from_path_rejects_non_utf8_filename_loudly() {
               integration::non_utf8_paths`"
 )]
 #[cfg(feature = "create")]
+#[cfg(feature = "zip-write")]
 fn add_file_from_path_as_accepts_non_utf8_source_with_explicit_name() {
     require_non_utf8_fs!();
     // The escape hatch: callers with a non-UTF-8 source can still add

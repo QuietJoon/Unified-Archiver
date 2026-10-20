@@ -18,7 +18,7 @@ use std::fs;
     not(any(feature = "create", feature = "modify")),
     allow(unused_imports)
 )]
-use unified_archive::{Archive, CompressionLevel, CompressionOptions, WritableFormat};
+use unified_archive::Archive;
 use walkdir::WalkDir;
 
 #[cfg_attr(not(any(feature = "create", feature = "modify")), allow(dead_code))]
@@ -41,16 +41,15 @@ fn entry_contents(index: usize) -> Vec<u8> {
 
 #[cfg(feature = "create")]
 fn build_large_zip_archive(path: &std::path::Path) {
-    let mut options = CompressionOptions::for_writable(WritableFormat::ZIP);
-    options = options.with_level(CompressionLevel::Store);
-
-    let mut archive = Archive::create(path, options).unwrap();
+    use std::io::Write as _;
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     for index in 0..ENTRY_COUNT {
-        archive
-            .add_file_from_data(&entry_path(index), &entry_contents(index))
-            .unwrap();
+        writer.start_file(entry_path(index), options).unwrap();
+        writer.write_all(&entry_contents(index)).unwrap();
     }
-    archive.finish().unwrap();
+    writer.finish().unwrap();
 }
 
 #[cfg_attr(not(any(feature = "create", feature = "modify")), allow(dead_code))]
