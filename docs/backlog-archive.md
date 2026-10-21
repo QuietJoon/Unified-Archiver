@@ -5,7 +5,7 @@ description: "Discharged backlog entries moved verbatim out of docs/backlog.md, 
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T13:21:02Z
+  at: 2026-10-21T20:37:53Z
 status: deprecated
 ---
 
@@ -6760,3 +6760,39 @@ Keeping a test-only helper is also mechanically possible, but adds no behavior b
 Ticket ca2ac0c8 is resolved in commit 5ef0a5c. All 13 native-profile Clippy commands and
 54 test executions across five focused commands passed. The native runtime matrix
 remains tracked separately by ticket 24b6c1e6.
+
+
+---
+
+> Archived 2026-10-22. Reason: ticgit `24b6c1e6-80c1-4912-97e8-1a92f12d87c5` resolved after [native matrix verification](verification/2026-10-22-9bc87f6-macos.md); the original entry follows verbatim.
+
+## Record the native backend matrix after the feature-profile repairs
+
+- **Type:** 1
+- **Verified:** yes — OI-0076-008's unticked matrix criterion and the current committed release recipe were re-read on 2026-10-19.
+- **Sources:** ticgit:24b6c1e6-80c1-4912-97e8-1a92f12d87c5, docs/project/open-issues.md#OI-0076-008 (backend-matrix verification), scripts/release-gate.sh, docs/verification/README.md
+- **First seen:** 2026-10-19
+- **Last seen:** 2026-10-19
+
+### Description
+
+Record execution of the native backend profiles and format-isolation lanes after the known profile build defect is repaired. The default and all-features workspace suites have passed at commit 76135b4, but those two feature configurations do not exercise every isolated configuration. The unticked matrix criterion needs a recorded native run with each lane's own terminal status.
+
+### Background
+
+OI-0076-008 grouped 22 correctness fixes from Review 0076. Its regression-coverage criterion is now verified by ticket 788159fe and the default and all-features workspace runs. Its second criterion is a different obligation: verification across the typical backend matrix. The release recipe gained isolated format and operation-feature lanes after the four existing September verification records. Those older records therefore do not show that the current matrix ran. Ticket ca2ac0c8 repairs three configurations that fail Clippy when warnings are errors. Compiling those configurations does not establish that their tests executed. This follow-up preserves that distinction when the repair tickets close. The feature-profile repair is now committed as 5ef0a5c and its ticket is closed after all 13 native-profile Clippy checks and five focused test commands passed. The native matrix is ready to run on this macOS host without enabling the held Windows or Linux cross lanes. The verification README explicitly allows a record assembled from individually run lanes when each native exit status is retained. Done means a fingerprinted native record and a truthfully resolved matrix checkbox, with platform omissions still stated.
+
+### Options
+
+- **Run the native lanes individually** (proposed by reopen). With ca2ac0c8 resolved, freeze the source inputs and execute the committed native lane commands with two test threads and the current approved temporary root. Preserve one execution record per stage and document these invocation differences. This produces the required evidence on the available host without changing release policy.
+- **Wait for another recorded native run** (source: the verification criterion and docs/verification/README.md). An operator can run the same recipe and supply the fingerprinted results. The matrix box stays unticked until that evidence exists; Clippy success alone cannot replace it.
+- **Descope the matrix requirement** would change the accepted verification contract and needs an owner decision. No such change is selected or needed to perform the native run.
+
+### Evidence
+
+- OI-0076-008: `- [ ] Gate green on the typical backend matrix`.
+- scripts/release-gate.sh: `profile-read-minimal`, `profile-read-zip`, `profile-read-all-formats`, `check-profile-create-pure`, `profile-create`, `profile-modify`, `profile-full`, and the format-isolation lanes name the required configurations.
+- docs/verification/README.md: "A hand-assembled record is acceptable when the lanes were run individually, provided each lane's own exit status is captured."
+- At 76135b4, default and all-features workspace runs each returned native exit 0 with 2356 passed and 12 ignored; archives 00456ac9f4105690 and fd029fa7364a8054. Those results are not represented as a full isolated-feature matrix.
+
+---

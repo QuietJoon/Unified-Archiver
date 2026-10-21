@@ -5,7 +5,7 @@ description: "Discharged OI entries moved verbatim out of open-issues.md, kept f
 tags: [project-control]
 generated:
   by: codex/gpt-6
-  at: 2026-10-19T06:47:23Z
+  at: 2026-10-21T20:37:53Z
 status: deprecated
 ---
 
@@ -2887,5 +2887,188 @@ threading 14 separate OIs through the planning queue.
 - AD 0058 (Feature-first footprint split)
 - AD 0062 (R0069 Group A v0.3 API shaping)
 - DEF-002 (Split archive creation deferral)
+
+---
+
+
+> Archived 2026-10-22. Reason: discharged — ticgit `24b6c1e6-80c1-4912-97e8-1a92f12d87c5` resolved, both verification boxes ticked; dated comments below retain earlier states.
+
+## OI-0076-008: Misc small correctness items (residual)
+
+- **Source:** R0076-0009, 0012, 0013, 0015, 0018, 0023, 0024, 0025, 0026, 0046, 0047, 0048, 0062, 0063, 0064, 0065, 0069, 0070, 0074, 0075, 0091, 0093 (Review 0076)
+- **Date:** 2026-05-01
+- **Decision:** ACCEPT (Phase 2 routing — auto mode default, residual small items deferred to keep this session bounded)
+- **Status:** RESOLVED (2026-10-22); regression verification completed 2026-10-19; code resolved 2026-07-06.
+- **Resolution:** ticgit:788159fe-eafa-459e-9f3e-9235e2e98b2a (regression coverage), ticgit:24b6c1e6-80c1-4912-97e8-1a92f12d87c5 (native backend matrix).
+  All 22 sub-items have the test, not-applicable or moot disposition recorded below.
+  The native backend matrix completed on 2026-10-22: all 21 required native scopes and
+  892 selected commands exited 0 at `9bc87f6`; see the
+  [verification record](../verification/2026-10-22-9bc87f6-macos.md) and its companion command ledger.
+  The feature-profile repair in ticket `ca2ac0c8` is committed as `5ef0a5c`;
+  all 13 native-profile Clippy checks and five focused test commands passed.
+  The native record includes the isolated feature profiles as well as the
+  all-features, formatting, lint, default-compile and manual-snippet prerequisites.
+  Per-item disposition:
+  - **0009 / 0062** — cap honoured *before* buffering via the new
+    `ffi::common::read_entry_to_memory_capped` (declared > cap rejected up
+    front, no over-reserve): Piz threads `max_bytes` through its memory chain
+    (`extract_to_memory_with_limits`), 7z through
+    `extract_to_memory_capped` + a `ReadBackend::extract_to_memory_with_limit`
+    override.
+  - **0012 / 0064 / 0065** — every cancellation path (extraction loop
+    boundaries, mid-entry chunk copies, creation notifies) now returns the
+    typed `ArchiveError::Cancelled { operation }` instead of
+    `Format`/`OperationBlocked`; AD 0021 amended, `API_REFERENCE.md` updated.
+    Thanks to the earlier helper consolidation this was 3 sites in
+    `ffi/common.rs`, not 10 per-backend ones.
+  - **0013** — `AtomicOutputFile::commit` parent-fsync failure now emits an
+    `eprintln!` warning (house style; no logging dep exists) instead of
+    `let _ =`. Still non-fatal per R0075-0037.
+  - **0015 / 0018** — ZIP writer: `add_file_from_data_with_metadata` shares
+    the chunked `write_data_chunked` notify loop; `Drop` warns on finalize
+    failure (mode_split style), panic-free.
+  - **0023** — investigated: `pkg-config` 0.3.32 self-emits
+    `cargo:rerun-if-env-changed` for every env var it consults
+    (`env_metadata: true`), so duplicating the set would force spurious
+    rebuilds; documented the delegation in `build.rs` and added the one
+    directly-read variable (`MAKE`).
+  - **0024 / 0025 / 0026** — UnRAR vendored build: staging dir recreated
+    from a clean slate; rerun-if-changed now walks sources recursively;
+    `MAKE` env honoured with `make` fallback.
+  - **0046 / 0047** — libarchive checksum classification centralized in
+    `is_libarchive_checksum_failure` with a tested marker set;
+    `copy_data` threads the caller op label (extract_all/extract_file).
+  - **0048** — ZIP by-name opens resolve through the normalized
+    central-directory index (`normalized_path_eq` fallback scan +
+    `by_index_decrypt`), so backslash-stored entries are reachable by their
+    listed name; regression test added.
+  - **0063** — moot: the overflow-prone manual chunk loop was replaced by
+    the shared `read_entry_to_memory_bounded` (take-bounded `read_to_end`,
+    saturating length checks) during the 2026-07-05 simplify pass.
+  - **0069 / 0070** — UnRAR FILETIME conversion preserves 100-ns sub-second
+    precision (secs + subsec-nanos split, overflow-free); progress byte
+    counter uses `saturating_add`. Three new unit tests pin the conversion.
+  - **0074 / 0075** — SFX fallback failures now surface a combined
+    diagnostic carrying both the original detection error and the SFX probe
+    outcome, symmetrically in `Archive::open` and `Archive::open_encrypted`;
+    unit tests cover both.
+  - **0091** — manifest-digest streaming bounded via
+    `with_hard_cap(declared size, 1 GiB fallback)` so an over-producing
+    decoder errors instead of feeding unbounded bytes to the hasher.
+  - **0093** — `ArchiveFormat::detect` falls back to extension detection for
+    files too small to carry magic bytes (2-byte `tiny.zip` → Zip);
+    normal-size precedence (magic wins) unchanged; tests updated.
+
+  Verified: `cargo clippy --all-targets --all-features -D warnings` clean;
+  full `--all-features` suite green (see also OI-0065-003 / OI-0078-001
+  resolved the same day).
+
+### Problem
+
+Review 0076's residual small fixes are individually mechanical but
+collectively significant. Grouped here so they don't get lost; each
+sub-item is independently mergeable.
+
+| Issue | Fix shape |
+|---|---|
+| R0076-0009 | Piz `extract_to_memory_with_max_mmap` reserves declared size before the trait-level `max_bytes` cap runs → reserve `min(declared, cap)` first |
+| R0076-0012, 0064, 0065 | Cancellation returns format errors → `ArchiveError::Cancelled { operation }` (3 sites: `src/ffi/common.rs:469`, `sevenz_wrapper.rs:317`, `wrapper.rs:535/620`) |
+| R0076-0013 | `AtomicOutputFile::commit` parent fsync error swallowed → `tracing::warn!` instead of `let _ =` |
+| R0076-0015 | ZIP `add_file_from_data_with_metadata` not interruptible → share chunked write loop with `add_file_from_data` |
+| R0076-0018 | `ZipWriter::Drop` hides finalize failures → emit warning |
+| R0076-0023 | `build.rs` missing `cargo:rerun-if-env-changed` for pkg-config / libarchive override variables |
+| R0076-0024 | UnRAR staging does not delete stale files → recreate / sync staging dir |
+| R0076-0025 | UnRAR rerun emits only top-level files → walk recursively |
+| R0076-0026 | UnRAR build hard-codes `make` → honour `MAKE` env var |
+| R0076-0046 | Libarchive checksum classification stringly typed → centralize classifier with explicit tested message set |
+| R0076-0047 | Libarchive `copy_data` hard-codes `EXTRACT` op → thread caller op label |
+| R0076-0048 | ZIP listing/extract by-name disagree on backslash → resolve by normalized index |
+| R0076-0062 | SevenZ memory reserves declared size before applying read cap → honour cap up front |
+| R0076-0063 | SevenZ memory loop counter overflow → checked arithmetic |
+| R0076-0069 | UnRAR FILETIME drops 100-ns precision → preserve nanos |
+| R0076-0070 | UnRAR progress byte counter overflow → saturating_add |
+| R0076-0074, 0075 | SFX fallback error precedence asymmetric → combined diagnostic |
+| R0076-0091 | Manifest digest can stream unbounded payloads → reuse bounded stream extractor |
+| R0076-0093 | Format detection skips extension fallback for tiny files → run extension check first |
+
+### Update (2026-10-09) — two sub-item descriptions name mechanisms the tree has since dropped
+
+Read while re-deciding the boxes (ticgit `d8f6b11a`). Both are drift in the 2026-07-06 prose, not
+regressions — the properties survived the substrate changes, and the Status above is left as
+written:
+
+- **0009 / 0062** credit `piz` with threading `max_bytes` through its memory chain. DCR-009 removed
+  that backend. The cap moved with it: `ZipArchive::extract_to_memory_capped`
+  (`src/ffi/zip_wrapper.rs`) and `SevenZArchive::extract_to_memory_capped`
+  (`src/ffi/sevenz_wrapper.rs`) both call `ffi::common::read_entry_to_memory_capped`, which still
+  rejects a declared size above the cap before it reserves.
+- **0023 / 0026** describe honouring `MAKE` with a `make` fallback. `build.rs` no longer invokes
+  `make` at all — the vendored UnRAR sources are compiled by the `cc` crate and the vendored
+  makefile "is no longer a build input" — so the `MAKE` handling is moot rather than regressed. The
+  recursive rerun-if-changed walk (0025) and the pkg-config delegation (0023's other half) are both
+  still in `build.rs`.
+
+### Verification
+
+- [x] Each sub-item has a regression where applicable — unit and integration coverage, with exceptions recorded below.  <!-- Reworded 2026-08-12: no `tests/` file references any of the 22 sub-items. Reopen also found five sub-items with no regression anywhere (R0076-0009/0062, R0076-0015 among them); those remain genuinely unverified and are NOT covered by this box. --> <!-- Still unticked 2026-10-09 (ticgit d8f6b11a): half the named gap closed, half did not. R0076-0009 / R0076-0062 now have regressions — `tests/stream_bound_test.rs`'s `cap_below_declared_size_is_refused_by_staging_backends` (test.zip + test.7z) and `cap_below_declared_size_is_refused_by_rar` assert a `Cap(4)` below the declared size is refused before the entry is staged, in the `read_entry_to_memory_capped` phrasing whose rustdoc in `src/ffi/common.rs` carries both ids. R0076-0015 is unchanged: `ZipWriter::add_file_from_data_with_metadata` does route through `write_data_chunked` (`src/ffi/zip_writer.rs`), but nothing exercises it — no test names either symbol, and since AD-0071 put every format's modification on the libarchive backend no in-crate caller does either, while `pub mod ffi` keeps the method publicly reachable, so a regression is still applicable. Two more are uncovered: R0076-0013's `eprintln!` in `AtomicOutputFile::commit` has no test, and `test_zip_writer_drop_finishes` exercises only the success path of R0076-0018's `Drop`. Box stays unticked with that half named. -->
+<!-- Reviewed 2026-10-19 (ticgit 788159fe): disposition of all 22 sub-items.
+0009 / 0062 covered: tests/stream_bound_test.rs,
+cap_below_declared_size_is_refused_by_staging_backends (ZIP and 7z);
+cap_below_declared_size_is_refused_by_rar is an additional backend control.
+0012 / 0064 / 0065 covered: tests/review_0076_regressions.rs,
+review_0076_loop_cancel_{zip,sevenz,tar} and review_0076_mid_cancel_{zip,tar};
+tests/creation_progress_test.rs, progress_callback_break_cancels_creation_zip.
+They assert the Cancelled variant and literal extract_all/create operation.
+0013 not applicable to an automated warning regression here: forcing parent fsync
+failure and observing stderr require fault-injection and capture seams that production
+code does not have. Those seams cost more than this warning-only regression buys;
+AtomicOutputFile::commit still warns and keeps the failure non-fatal, verified in source.
+0015 covered: src/ffi/zip_writer.rs,
+review_0076_metadata_write_can_cancel_after_first_chunk checks the first count is
+65536 rather than the 262144-byte payload and asserts Cancelled/create. The leaf is
+now crate-private; the internal test still protects its implementation.
+0018 failure-warning half not applicable for the same fault-injection/output-capture
+cost reason as 0013. Drop's warning branch was inspected; test_zip_writer_drop_finishes
+covers successful finalization only and is not counted as a warning regression.
+0023: pkg-config environment tracking is delegated to the dependency; validating Cargo
+invalidation needs an external build-harness test, not an ordinary crate unit test,
+so that part is not applicable here. Its MAKE half is moot after the cc migration.
+0024 / 0026 moot: cc compiles directly into OUT_DIR; no staging-copy or make path remains.
+0025 not applicable to ordinary unit regression coverage: the recursive source/header
+rerun walk remains in build.rs; proving Cargo invalidation needs an external build
+harness. cargo test can execute build.rs, but does not itself test that policy.
+0046 covered: src/ffi/libarchive_wrapper.rs,
+checksum_failure_classifier_matches_known_messages includes positive and negative cases.
+0047 covered: review_0076_unknown_size_disk_cap_keeps_the_public_operation_label;
+a raw-gzip fixture proves size is None, reads correctly without a cap, then reaches
+copy_data's decoded-byte cap with both extract_all and extract_file operation labels.
+0048 covered: src/ffi/zip_wrapper/tests.rs,
+test_zip_wrapper_backslash_entry_opens_by_listed_name checks the extracted bytes.
+0063 moot: the old manual counter loop was replaced by the shared bounded reader.
+0069 covered: src/ffi/wrapper/tests.rs, filetime_conversion_preserves_subsecond_ticks,
+filetime_conversion_none_for_zero_and_pre_epoch, filetime_conversion_whole_seconds.
+0070 covered: review_0076_declared_progress_saturates and
+review_0076_payload_and_reported_progress_saturate in the same unit-test module.
+0074 / 0075 covered: src/archive/sfx_fallback_error_tests.rs, both open variants
+assert that the original detection error and SFX failure are present.
+0091 covered: tests/digest_exactness_test.rs (truncation, healthy, unknown-size and
+sparse controls) and src/streaming.rs HardCapReader ceiling/exact overrun tests.
+0093 covered: src/format.rs tiny ZIP/TAR extension tests and unknown-extension refusal.
+Mutation checks: a single metadata write and plain RAR additions produced three
+failures; Format cancellation helpers and a hard-coded copy_data operation produced
+six integration failures plus one creation failure (native exit 101 in each run).
+After restoring every mutation, the focused unit/integration/creation runs passed
+3/6/1 tests with native exit 0. The ticket's all-features gate remains pending;
+this checkbox records regression applicability, not the backend-matrix gate below.
+-->
+<!-- Verification completed 2026-10-19 (ticgit 788159fe): at commit 76135b4, cargo test --workspace -- --test-threads=2 and cargo test --workspace --all-features -- --test-threads=2 each passed 2356 tests, with 12 ignored and native exit 0. Evidence archives: 00456ac9f4105690 and fd029fa7364a8054. The approved Scratch TMPDIR replaces the older ticket example. Ticket 788159fe is resolved; the separate backend-matrix box remains unticked under ticket 24b6c1e6. -->
+
+- [x] Gate green on the typical backend matrix  <!-- Reworded 2026-09-03 (AD-0070). This read "CI green ..." and was marked "cannot be satisfied ... the repository has no CI configuration at all". AD-0070 retires that: CI here means a committed recipe run on an observing host with the native exit status recorded against a fingerprint, and `scripts/release-gate.sh` is the recipe. The backend matrix is observable on the dev host, so this box is now decidable rather than blocked -- it needs a recorded run under docs/verification/, not a service. Only the Windows arm needs a different machine (OI-0065-001). --> <!-- Still unticked 2026-10-09 (ticgit d8f6b11a): the recipe half holds, the recorded-run half does not. `docs/verification/` holds four records, all 2026-09-03 (`32b19be`, `f89c938`, `7120dee`, `905628d`), and their lane tables are the pre-matrix set: fmt, clippy, clippy-no-default-features, test-all-features, test-no-default-features, check-default. The lanes that make the gate a matrix landed afterwards -- `36f7323` (2026-09-06) through `841cabd` (2026-09-08): the five format-isolation lanes, the six profile lanes and test-v2-api-only -- so no record covers them, and HEAD is 152 commits past the newest record, 53 of them in `src/`. One of those lanes cannot pass today: `benches/integrity_validation_bench.rs` lists `bench_validation_7z` in `criterion_group!` unconditionally while defining it under `#[cfg(feature = "sevenzip")]` and declares no `test = false`, so `test-v2-api-only` (`read,zip-read,rar-support,v2-api`) fails to build -- ticgit `ca2ac0`, still open, and carried live in `docs/backlog.md`. The Windows arm stays owner-held (OI-0065-001). -->
+
+<!-- Backend-matrix verification completed 2026-10-22 (ticgit 24b6c1e6-80c1-4912-97e8-1a92f12d87c5): all 21 required native scopes at commit 9bc87f6f82b543f990a3b454ce0be76fa66885af passed; 892 selected native commands have exact argv and terminal receipts in docs/verification/2026-10-22-9bc87f6-macos.json. Thirteen complete runtime profiles each account for the library, all 65 integration targets and doctests; compile-only scopes are identified separately. The record documents two test threads, the approved Scratch temporary root, unchanged effective Cargo target directory, earlier failures and execution-context exclusions. Windows cfg, Linux cross, non-macOS runtime and strict manual synchronization remain not run under their existing holds or scope. -->
+
+### Related
+
+- AD 0059, AD 0064, OI-0075-001
 
 ---
