@@ -13,6 +13,13 @@ fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
+/// The exact content of the `test_file.txt` member in `test.rar`,
+/// `test.zip` and `test.7z`, as `tests/fixtures/README.md` documents it
+/// (18 bytes, CRC-32 `0x054607BC`). Taken from the fixture documentation,
+/// not from what the stream returns, so every streaming test compares the
+/// full buffer against an independent source (R0003-0046).
+const TEST_FILE_PAYLOAD: &[u8] = b"Hello, RAR World!\n";
+
 #[cfg(feature = "rar-support")]
 #[test]
 #[serial_test::file_serial(rar)]
@@ -24,20 +31,16 @@ fn test_streaming_extraction_rar() {
         .extract_to_stream("test_file.txt", StreamBound::Unbounded)
         .expect("Failed to create stream");
 
-    // Verify we can read data
     let mut buffer = Vec::new();
     stream
         .read_to_end(&mut buffer)
         .expect("Failed to read from stream");
 
-    // Verify content
-    assert!(!buffer.is_empty(), "Stream should contain data");
-
-    // Verify content contains expected text (may have newline variations)
-    let content = String::from_utf8_lossy(&buffer);
-    assert!(
-        content.contains("Hello") || content.contains("World") || content.len() >= 10,
-        "Stream should contain readable text content"
+    // The whole stream, byte for byte: a truncated, padded or corrupted
+    // decode must not pass.
+    assert_eq!(
+        buffer, TEST_FILE_PAYLOAD,
+        "RAR stream must yield exactly the documented test_file.txt payload"
     );
 }
 
@@ -61,15 +64,13 @@ fn test_streaming_extraction_zip() {
     let mut rest = Vec::new();
     stream.read_to_end(&mut rest).expect("Failed to read rest");
 
-    // Verify we got all data (length may vary due to newlines)
+    // The first chunk plus the rest must reassemble the exact payload, so
+    // a stream that stops early, repeats itself or damages the tail fails.
     let full_content = [&buffer[..n], &rest[..]].concat();
-    assert!(
-        full_content.len() >= 17,
-        "Should have read at least 17 bytes"
+    assert_eq!(
+        full_content, TEST_FILE_PAYLOAD,
+        "ZIP stream must yield exactly the documented test_file.txt payload"
     );
-
-    let text = String::from_utf8_lossy(&full_content);
-    assert!(text.contains("Hello"), "Should contain 'Hello'");
 }
 
 #[cfg(feature = "sevenzip")]
@@ -82,13 +83,15 @@ fn test_streaming_extraction_7z() {
         .extract_to_stream("test_file.txt", StreamBound::Unbounded)
         .expect("Failed to create stream");
 
-    // Verify we can read data
     let mut buffer = Vec::new();
     stream
         .read_to_end(&mut buffer)
         .expect("Failed to read from stream");
 
-    assert!(!buffer.is_empty(), "Stream should contain data");
+    assert_eq!(
+        buffer, TEST_FILE_PAYLOAD,
+        "7z stream must yield exactly the documented test_file.txt payload"
+    );
 }
 
 #[cfg(feature = "rar-support")]
@@ -102,44 +105,76 @@ fn test_streaming_progress_tracking() {
         .extract_to_stream("test_file.txt", StreamBound::Unbounded)
         .expect("Failed to create stream");
 
+    // R0003-0047: every checkpoint requires `progress()` to be `Some` and
+    // pins its value, so progress that goes missing, or that is computed
+    // against the wrong denominator, fails here instead of being skipped.
+    const PROGRESS_EPSILON: f64 = 1e-9;
+
     // Check initial state
     assert_eq!(stream.bytes_read(), 0, "Should start with 0 bytes read");
-    assert!(stream.total_size().is_some(), "Should know total size");
+    let total = stream
+        .total_size()
+        .expect("Should know total size of the RAR entry");
+    assert_eq!(
+        total,
+        TEST_FILE_PAYLOAD.len() as u64,
+        "total_size must be the entry's documented uncompressed size"
+    );
 
-    if let Some(progress) = stream.progress() {
-        assert_eq!(progress, 0.0, "Initial progress should be 0%");
-    }
+    let progress = stream
+        .progress()
+        .expect("progress must be reported at the start when total_size is known");
+    assert_eq!(progress, 0.0, "Initial progress should be exactly 0.0");
 
     // Read some data
     let mut buffer = [0u8; 10];
     let n = stream.read(&mut buffer).expect("Failed to read");
 
-    assert!(stream.bytes_read() > 0, "Should have read some bytes");
+    assert!(
+        n > 0 && (n as u64) < total,
+        "the first 10-byte read must be partial for the middle checkpoint to mean anything (read {} of {} bytes)",
+        n,
+        total
+    );
     assert_eq!(
         stream.bytes_read(),
         n as u64,
         "bytes_read should match actual read"
     );
 
-    // Progress should be between 0 and 1
-    if let Some(progress) = stream.progress() {
-        assert!(
-            progress > 0.0 && progress <= 1.0,
-            "Progress should be between 0 and 1"
-        );
-    }
+    // Progress after a partial read is bytes read over the total size.
+    let progress = stream
+        .progress()
+        .expect("progress must be reported after a partial read when total_size is known");
+    let expected = n as f64 / total as f64;
+    assert!(
+        (progress - expected).abs() < PROGRESS_EPSILON,
+        "progress after reading {} of {} bytes must be {}, got {}",
+        n,
+        total,
+        expected,
+        progress
+    );
 
     // Read to end
     let mut rest = Vec::new();
     stream.read_to_end(&mut rest).expect("Failed to read rest");
+    assert_eq!(
+        stream.bytes_read(),
+        total,
+        "bytes_read must reach total_size at the end of the stream"
+    );
 
-    // Final progress should be 100%
-    if let Some(progress) = stream.progress() {
-        assert!(
-            (progress - 1.0).abs() < 0.01,
-            "Final progress should be ~100%"
-        );
-    }
+    // Final progress is 1.0.
+    let progress = stream
+        .progress()
+        .expect("progress must be reported at the end when total_size is known");
+    assert!(
+        (progress - 1.0).abs() < PROGRESS_EPSILON,
+        "Final progress must be 1.0 (within {}), got {}",
+        PROGRESS_EPSILON,
+        progress
+    );
 }
 
 #[cfg(feature = "rar-support")]
@@ -166,7 +201,7 @@ fn test_streaming_chunked_reading() {
         .expect("Failed to create stream");
 
     // Read in very small chunks
-    let mut total_read = 0;
+    let mut content = Vec::new();
     let mut chunks = 0;
     let mut buffer = [0u8; 3]; // Very small buffer
 
@@ -174,21 +209,21 @@ fn test_streaming_chunked_reading() {
         match stream.read(&mut buffer) {
             Ok(0) => break, // EOF
             Ok(n) => {
-                total_read += n;
+                content.extend_from_slice(&buffer[..n]);
                 chunks += 1;
             }
             Err(e) => panic!("Read error: {}", e),
         }
     }
 
-    assert!(total_read > 0, "Should have read some data");
     assert!(chunks > 1, "Should have read multiple chunks");
 
-    // File size may vary slightly (17-19 bytes due to newline differences)
-    assert!(
-        (17..=20).contains(&total_read),
-        "Should have read complete file (got {} bytes)",
-        total_read
+    // R0003-0046: the fixture's payload has one fixed length, so there is
+    // no newline variation to tolerate; a length range would only hide a
+    // truncated or padded stream.
+    assert_eq!(
+        content, TEST_FILE_PAYLOAD,
+        "3-byte chunks must reassemble exactly the documented payload"
     );
 }
 
@@ -231,10 +266,9 @@ fn test_streaming_chunked_read_processing() {
         chunks_processed > 1,
         "Should have processed multiple chunks"
     );
-    assert!(
-        String::from_utf8_lossy(&content).contains("Hello, RAR World!"),
-        "Chunked reads should reassemble entry content (got {:?})",
-        String::from_utf8_lossy(&content)
+    assert_eq!(
+        content, TEST_FILE_PAYLOAD,
+        "Chunked reads should reassemble exactly the entry content"
     );
 }
 
@@ -253,7 +287,10 @@ fn test_extract_to_stream_returns_hard_capped_reader() {
 
     let mut buf = Vec::new();
     bounded.read_to_end(&mut buf).expect("read_to_end");
-    assert!(!buf.is_empty(), "bounded stream must still yield bytes");
+    assert_eq!(
+        buf, TEST_FILE_PAYLOAD,
+        "bounded stream must yield exactly the entry's payload before EOF"
+    );
 
     let mut tail = [0u8; 16];
     let n = bounded.read(&mut tail).expect("post-bound read");
