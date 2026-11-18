@@ -18,6 +18,11 @@
 //! it.** Cleanup ran on any error, including the error that says the pathname
 //! was already occupied. `create_new` refusing to create a file is precisely
 //! the case where the file is *not* ours.
+//!
+//! **The backup copy** (`ModificationOptions::with_backup`) is created
+//! owner-only, like the staging file, and given the original archive's mode
+//! before any byte is copied into it, so it ends with exactly the original's
+//! permissions.
 #![cfg(all(feature = "modify", feature = "zip-write"))]
 #![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
 // cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
@@ -235,4 +240,56 @@ fn an_ordinary_create_still_honours_the_umask() {
         mode & 0o400 != 0,
         "the owner must at least be able to read what they created (mode {mode:o})"
     );
+}
+
+/// The backup copy ends with the original archive's permissions: owner-only
+/// for an owner-only archive, and the original's wider mode where it has one.
+#[cfg(unix)]
+#[test]
+fn the_backup_copy_ends_with_the_original_archive_mode() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use unified_archive::ModificationOptions;
+
+    for original_mode in [0o600u32, 0o640, 0o644] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let archive_path = temp.path().join("archive.zip");
+        let mut archive = Archive::create(&archive_path, zip_options()).expect("create");
+        archive
+            .add_file_from_data("keep.txt", b"keep")
+            .expect("add");
+        archive.finish().expect("finish");
+        std::fs::set_permissions(
+            &archive_path,
+            std::fs::Permissions::from_mode(original_mode),
+        )
+        .expect("set the original's mode");
+        let original_bytes = std::fs::read(&archive_path).expect("read the original");
+
+        let mut archive = Archive::modify_with_options(
+            &archive_path,
+            ModificationOptions::new().with_backup(".bak"),
+        )
+        .expect("open for modify");
+        archive
+            .add_entry("added.txt", b"added")
+            .expect("stage an addition");
+        archive.commit_changes().expect("commit");
+
+        let backup = temp.path().join("archive.zip.bak");
+        let mode = std::fs::metadata(&backup)
+            .expect("the backup must exist")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            format!("{mode:o}"),
+            format!("{original_mode:o}"),
+            "the backup must end with the original archive's mode"
+        );
+        assert_eq!(
+            std::fs::read(&backup).expect("read the backup"),
+            original_bytes,
+            "the backup must hold the original archive's bytes"
+        );
+    }
 }

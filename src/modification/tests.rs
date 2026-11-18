@@ -934,6 +934,7 @@ fn test_drain_into_tempfile_accepts_reader_at_cap() {
 #[cfg(feature = "zip-write")]
 #[test]
 fn test_commit_changes_emits_duplicate_directory_once() {
+    use crate::write_namespace::normalize_dup_check_path;
     // Adding the same directory path several times (including a
     // trailing-slash spelling that normalizes to the same key) must
     // emit a single directory entry in the rewritten archive
@@ -1207,5 +1208,337 @@ fn commit_plan_refuses_a_handle_that_is_not_in_modify_mode() {
     assert!(
         err.to_string().contains("Modify mode"),
         "the refusal must name the mode requirement: {err}"
+    );
+}
+
+// ── Backup copy of the original archive ──
+
+/// The backup copy is created owner-only, whatever the process umask, and
+/// only then receives the original's mode (R0081-0036) and its bytes.
+///
+/// The umask is process-wide, so the check runs in a child copy of this test
+/// binary that a shell starts under `umask 000`; changing it here would race
+/// every other test creating files on the parallel test threads. The child
+/// first proves the umask really is permissive — a plain exclusive create
+/// comes out 0666 — or the 0600 it then asserts would prove nothing.
+#[cfg(unix)]
+#[test]
+fn the_backup_copy_is_created_owner_only_under_a_permissive_umask() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const CHILD: &str = "UNIFIED_ARCHIVE_BACKUP_UMASK_CHILD";
+
+    let mode = |meta: std::fs::Metadata| meta.permissions().mode() & 0o777;
+
+    if std::env::var_os(CHILD).is_some() {
+        let temp = tempfile::tempdir().unwrap();
+        let probe = temp.path().join("probe");
+        let plain = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+            .unwrap();
+        assert_eq!(
+            format!("{:o}", mode(plain.metadata().unwrap())),
+            "666",
+            "the child must run under umask 000 for this check to mean anything"
+        );
+
+        let backup = temp.path().join("archive.zip.bak");
+        let claimed = ArchiveState::claim_backup_path(&backup).unwrap();
+        assert_eq!(
+            format!("{:o}", mode(claimed.metadata().unwrap())),
+            "600",
+            "the backup copy must be created owner-only"
+        );
+        return;
+    }
+
+    let test_name = concat!(
+        module_path!(),
+        "::the_backup_copy_is_created_owner_only_under_a_permissive_umask"
+    );
+    // Test filters omit the crate name that `module_path!` starts with.
+    let test_name = test_name
+        .split_once("::")
+        .map_or(test_name, |(_, rest)| rest);
+    let output = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("umask 000 && exec \"$0\" \"$@\"")
+        .arg(std::env::current_exe().unwrap())
+        .args([test_name, "--exact", "--nocapture", "--test-threads=1"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the child check failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("1 passed"),
+        "the child must have run exactly this check\nstdout:\n{stdout}"
+    );
+}
+
+/// A failed backup removes the backup this commit created, and only that.
+///
+/// A backup path that is already taken is refused with `AlreadyExists` and
+/// left exactly as it was. Once the claim has succeeded, any later failure
+/// — here, a handle that has lost its lock descriptor, which the step after
+/// the claim needs — removes the file the claim created (R0069-0066).
+#[cfg(feature = "libarchive")]
+#[test]
+fn a_failed_backup_removes_only_the_backup_this_commit_created() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut modify = modify_handle_with_pending_change(temp.path(), "cleanup.zip");
+    let archive_path = temp.path().join("cleanup.zip");
+    let original = std::fs::read(&archive_path).unwrap();
+    let backup = temp.path().join("cleanup.zip.bak");
+    let staging = temp.path().join("cleanup.zip.never-written");
+    let options = ModificationOptions {
+        create_backup: true,
+        backup_suffix: ".bak".to_string(),
+        ..Default::default()
+    };
+    let identity = modify
+        .state()
+        .modifications
+        .as_ref()
+        .unwrap()
+        .locked_identity;
+
+    std::fs::write(&backup, b"someone else's backup").unwrap();
+    let err = modify
+        .state()
+        .commit_swap(&staging, &options, identity)
+        .unwrap_err();
+    assert!(
+        matches!(&err, ArchiveError::Io { source, .. }
+            if source.kind() == std::io::ErrorKind::AlreadyExists),
+        "an occupied backup path must be refused as AlreadyExists, got {err:?}"
+    );
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        b"someone else's backup",
+        "a backup this commit did not create must be left untouched"
+    );
+    std::fs::remove_file(&backup).unwrap();
+
+    let lock = modify.state_mut()._lock_file.take();
+    let err = modify
+        .state()
+        .commit_swap(&staging, &options, identity)
+        .unwrap_err();
+    assert!(
+        matches!(err, ArchiveError::OperationBlocked { .. }),
+        "the step after the claim must fail on the missing lock descriptor, got {err:?}"
+    );
+    assert!(
+        !backup.exists(),
+        "the backup this commit created must be removed when a later step fails"
+    );
+    assert_eq!(
+        std::fs::read(&archive_path).unwrap(),
+        original,
+        "a failed backup must not touch the original"
+    );
+    drop(lock);
+}
+
+// ── Replaying retained entries: one walk of the source (R0003-0028) ──
+
+/// Which replay route [`replay_with`] drives.
+#[cfg(all(feature = "libarchive", feature = "zip-write"))]
+#[derive(Clone, Copy)]
+enum ReplayRoute {
+    /// What `commit_changes` runs: the single walk where the source backend
+    /// has one.
+    Commit,
+    /// One source stream per retained file.
+    PerEntry,
+}
+
+/// Replay `source`'s retained entries into a fresh staging archive at
+/// `staging` through `route`, and report how many source walks that took and
+/// what the finished staging archive lists, in order.
+#[cfg(all(feature = "libarchive", feature = "zip-write"))]
+fn replay_with(
+    source: &ArchiveState,
+    staging: &std::path::Path,
+    route: ReplayRoute,
+) -> Result<(usize, Vec<String>)> {
+    let mut new_archive = ArchiveState::create_private(
+        staging,
+        crate::options::CompressionOptions::try_new(source.format)?,
+    )?;
+    let removed = source
+        .modifications
+        .as_ref()
+        .expect("a modify handle")
+        .removed
+        .clone();
+    let mut warnings = Vec::new();
+    let walks = {
+        let mut sink = replay::RetainedSink {
+            new_archive: &mut new_archive,
+            removed: &removed,
+            preserve: true,
+            zip_extras: None,
+            warnings: &mut warnings,
+            source_path: &source.path,
+        };
+        match route {
+            ReplayRoute::Commit => source.replay_retained_entries(&mut sink)?,
+            ReplayRoute::PerEntry => source.replay_per_entry(source.list_files()?, &mut sink)?,
+        }
+    };
+    new_archive.finish()?;
+    let listed = Archive::open(staging)?
+        .list_files()?
+        .iter()
+        .map(|e| e.path.clone())
+        .collect();
+    Ok((walks, listed))
+}
+
+/// A rewrite reads the source in one walk however many entries it keeps.
+///
+/// The per-entry route opened a stream per kept file, and each stream walked
+/// the source from its first header — quadratic in the entry count. The
+/// per-entry figure is asserted too, so this test can tell the two routes
+/// apart, and both must write the same entries in the same order.
+#[cfg(all(feature = "libarchive", feature = "zip-write"))]
+#[test]
+fn the_rewrite_walks_the_source_once_however_many_entries_it_keeps() {
+    let sources = [
+        Some((ArchiveFormat::Zip, "walks.zip")),
+        cfg!(feature = "sevenzip").then_some((ArchiveFormat::SevenZip, "walks.7z")),
+    ];
+    for (format, name) in sources.into_iter().flatten() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(name);
+        {
+            let mut archive = Archive::create(
+                &path,
+                crate::options::CompressionOptions::try_new(format).unwrap(),
+            )
+            .unwrap();
+            for i in 0..64 {
+                if i % 8 == 0 {
+                    archive.add_directory(&format!("d{}", i / 8)).unwrap();
+                }
+                archive
+                    .add_file_from_data(
+                        &format!("d{}/f{i:02}.txt", i / 8),
+                        format!("payload {i}").as_bytes(),
+                    )
+                    .unwrap();
+            }
+            archive.finish().unwrap();
+        }
+
+        let mut modify = Archive::modify(&path).unwrap();
+        assert_eq!(modify.remove_entry("d0/f03.txt").unwrap(), 1);
+        let state = modify.state();
+
+        let (walks, listed) = replay_with(
+            state,
+            &temp.path().join(format!("one-{name}")),
+            ReplayRoute::Commit,
+        )
+        .unwrap();
+        let (per_entry_walks, per_entry_listed) = replay_with(
+            state,
+            &temp.path().join(format!("each-{name}")),
+            ReplayRoute::PerEntry,
+        )
+        .unwrap();
+
+        assert_eq!(
+            walks, 1,
+            "{format:?}: a rewrite keeping 63 files must walk the source once"
+        );
+        assert_eq!(
+            per_entry_walks, 63,
+            "{format:?}: the per-entry route opens one stream per kept file"
+        );
+        assert_eq!(
+            listed, per_entry_listed,
+            "{format:?}: both routes must write the same entries in the same order"
+        );
+        assert_eq!(listed.len(), 64 + 8 - 1, "{format:?}: {listed:?}");
+    }
+}
+
+/// Two stored ZIPs of identical length whose entry names differ, so that an
+/// in-place rewrite of one with the other keeps the file's identity (inode
+/// and length) while changing what the walk reads.
+#[cfg(all(unix, feature = "libarchive", feature = "zip-write"))]
+fn same_length_zips(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let listed = dir.join("listed.zip");
+    crate::test_utils::write_zip_fixture(&listed, &[("a.txt", b"a"), ("b.txt", b"b")]);
+    let other = dir.join("other.zip");
+    crate::test_utils::write_zip_fixture(&other, &[("x.txt", b"x"), ("y.txt", b"y")]);
+    assert_eq!(
+        std::fs::metadata(&listed).unwrap().len(),
+        std::fs::metadata(&other).unwrap().len(),
+        "the two fixtures must have the same length"
+    );
+    (listed, other)
+}
+
+/// The single walk reads only the file the listing came from.
+///
+/// Driven below `commit_session`, whose own identity gate would refuse the
+/// swap first; this pins the walk's own binding.
+#[cfg(all(unix, feature = "libarchive", feature = "zip-write"))]
+#[test]
+fn the_single_walk_reads_only_the_file_the_listing_came_from() {
+    let temp = tempfile::tempdir().unwrap();
+    let (path, other) = same_length_zips(temp.path());
+
+    let mut modify = Archive::modify(&path).unwrap();
+    assert_eq!(modify.remove_entry("b.txt").unwrap(), 1);
+    std::fs::rename(&path, temp.path().join("aside.zip")).unwrap();
+    std::fs::copy(&other, &path).unwrap();
+
+    let err = replay_with(
+        modify.state(),
+        &temp.path().join("staging.zip"),
+        ReplayRoute::Commit,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, ArchiveError::OperationBlocked { reason, .. }
+            if reason.contains("identity changed")),
+        "a walk of a different file must be refused, got {err:?}"
+    );
+}
+
+/// The single walk refuses a header whose name disagrees with the listing.
+///
+/// The file keeps its identity — same inode, same length — but now holds
+/// other names, which only the walk's per-header name check can notice.
+#[cfg(all(unix, feature = "libarchive", feature = "zip-write"))]
+#[test]
+fn the_single_walk_refuses_a_header_the_listing_does_not_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let (path, other) = same_length_zips(temp.path());
+
+    let mut modify = Archive::modify(&path).unwrap();
+    assert_eq!(modify.remove_entry("b.txt").unwrap(), 1);
+    // Rewrite in place: `fs::write` truncates the same inode.
+    std::fs::write(&path, std::fs::read(&other).unwrap()).unwrap();
+
+    let err = replay_with(
+        modify.state(),
+        &temp.path().join("staging.zip"),
+        ReplayRoute::Commit,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, ArchiveError::Format { message, .. } if message.contains("listing drift")),
+        "a header the listing does not name must be refused, got {err:?}"
     );
 }

@@ -13,7 +13,7 @@ use crate::error::{
     ArchiveError, ArchiveWarning, Result, ResultWithWarnings, UnsupportedEntryKind,
 };
 use crate::format::ArchiveFormat;
-use crate::write_namespace::{NamespaceTracker, normalize_dup_check_path};
+use crate::write_namespace::NamespaceTracker;
 use fs4::FileExt;
 use std::collections::HashSet;
 use std::fs::OpenOptions;
@@ -189,9 +189,13 @@ impl Default for ModificationOptions {
 ///   is retryable indefinitely because the bytes are owned by the
 ///   tracker.
 /// - **Live filesystem path (`Path`):** opened and streamed at
-///   commit time. When `preserve_metadata = true` the writer's
-///   path-based helper preserves source mtime / atime / btime /
-///   Unix permissions automatically. Only the path is captured, not
+///   commit time through the writer's path-based helper, which takes
+///   the entry's metadata from the source file itself whether or not
+///   `preserve_metadata` is set. The ZIP writer keeps the mtime as a
+///   DOS timestamp and, on Unix, the file mode, but no access or
+///   creation time; the libarchive writer also passes atime and birth
+///   time, kept as far as the target format's header can hold them.
+///   Only the path is captured, not
 ///   the bytes: commit reopens the path and archives whatever it
 ///   names then (the live-path design, AD 0062 A.4). A same-path
 ///   replacement written before commit is therefore picked up
@@ -1188,190 +1192,36 @@ impl ArchiveState {
             None
         };
 
-        // Copy all entries from original except removed ones. The
-        // `ValidatedSource` token (D3) replaces the prior
-        // `_unchecked` calls — its existence is the type-level
-        // proof that the listing the loop iterates was sourced
-        // from `self`. Removal is keyed by entry ID so
-        // duplicate-named entries stay distinct.
+        // Copy all entries from original except removed ones, in listing
+        // order — see `replay` for the single traversal of the source that
+        // supplies the payloads (R0003-0028) and the namespace ledger every
+        // retained entry is recorded in (R0003-0010). Removal is keyed by
+        // entry ID so duplicate-named entries stay distinct.
         //
-        // Branch on `EntryType` (R0070-0006 / R0070-0007). The
-        // previous loop ran every retained entry through the
-        // file-payload pipeline, so retained directories became
-        // zero-byte files and retained symlinks/hardlinks had
-        // their link payloads materialized as regular files. Both
-        // violate the FR-022 link-skip policy and the round-trip
-        // contract documented on `commit_changes`.
         // R0080-0044: the retained-entry replay reads the source
         // through the pathname-based backend. Revalidate once before the
-        // loop that the pathname still names the locked inode so retained
+        // replay that the pathname still names the locked inode so retained
         // bytes cannot be sourced from a post-validation replacement.
         revalidate_locked_identity(ops::COMMIT_CHANGES, &self.path, locked_identity)?;
-        use crate::entry::EntryType;
-        let src = self.validated_source();
-        let entries = self.list_files()?;
-        for entry in entries {
-            if modifications.removed.contains(&entry.id) {
-                continue;
-            }
-
-            // link/special entries are dropped per FR-022;
-            // documented on the public `commit_changes` rustdoc.
-            // The shared predicate keeps this loop and the
-            // `validate_pending_commit` namespace gate in lockstep
-            // (R0079-0037).
-            //
-            // Dropping is lossy, so it must not be silent: emit one
-            // warning per dropped entry naming the path and the
-            // kind. `dropped_entry_kind` is the same function
-            // `rewrite_drops_entry_type` is defined in terms of, so
-            // a dropped entry can never fail to produce a warning.
-            if let Some(kind) = dropped_entry_kind(entry.entry_type) {
-                warnings.push(ArchiveWarning::dropped_unsupported_entry(
-                    entry.path.as_str(),
-                    kind,
-                ));
-                continue;
-            }
-
-            match entry.entry_type {
-                EntryType::Directory => {
-                    // R0002-0028: a retained directory carries mtime and mode
-                    // like a retained file does, and `preserve_metadata` is
-                    // supposed to govern both. `add_directory` writes neither,
-                    // so a rewrite that changed one file silently reset every
-                    // directory in the archive to the backend's defaults.
-                    //
-                    // Routed through the same backend match the file arm uses,
-                    // for the same reason: `preserve` must select only the
-                    // writer method, so the two cannot drift.
-                    if preserve {
-                        match &mut new_archive.backend {
-                            #[cfg(feature = "zip-write")]
-                            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => w
-                                .add_directory_entry_with_metadata(
-                                    &entry.path,
-                                    entry.modified,
-                                    entry.permissions,
-                                )?,
-                            #[cfg(feature = "libarchive")]
-                            ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => b
-                                .add_directory_entry_with_metadata(
-                                    &entry.path,
-                                    entry.modified,
-                                    entry.permissions,
-                                )?,
-                            #[allow(unreachable_patterns)]
-                            _ => new_archive.add_directory(&entry.path)?,
-                        }
-                    } else {
-                        new_archive.add_directory(&entry.path)?;
-                    }
-                    continue;
-                }
-                // Handled by the FR-022 skip above; the arm stays
-                // so a new `EntryType` variant forces a decision
-                // here.
-                EntryType::Symlink | EntryType::HardLink | EntryType::Other => continue,
-                EntryType::File => {}
-            }
-
-            let streamable_size = entry.size;
-            #[cfg(not(feature = "libarchive"))]
-            let _ = streamable_size;
-            // Only the ZIP writer consumes this; without `zip-write` the
-            // side-car lookup has no destination.
-            // The field only exists under `zip-read`, and its only consumer is
-            // the `zip-write` writer below (R0002-0059).
-            #[cfg(feature = "zip-read")]
-            #[cfg_attr(not(feature = "zip-write"), allow(unused_variables))]
-            let compression_override = zip_extras
-                .as_ref()
-                .and_then(|extras| extras.per_index.get(entry.id).map(|v| v.compression));
-            #[cfg(not(feature = "zip-read"))]
-            #[allow(unused_variables)]
-            let compression_override: Option<()> = None;
-
-            // One match on the backend routing; `preserve` only
-            // selects the writer method at each call site, so the
-            // streaming/staging decisions cannot drift between the
-            // metadata-preserving and plain variants.
-            match &mut new_archive.backend {
-                #[cfg(feature = "zip-write")]
-                ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
-                    let mut stream = Self::retained_stream(&src, entry)?;
-                    if preserve {
-                        w.add_file_from_reader_with_metadata(
-                            &entry.path,
-                            &mut stream,
-                            entry,
-                            compression_override,
-                        )?;
-                    } else {
-                        w.add_file_from_reader(&entry.path, &mut stream)?;
-                    }
-                }
-                #[cfg(feature = "libarchive")]
-                ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
-                    match streamable_size {
-                        Some(size) => {
-                            let mut stream = Self::retained_stream(&src, entry)?;
-                            if preserve {
-                                b.add_file_from_reader_with_metadata(
-                                    &entry.path,
-                                    &mut stream,
-                                    size,
-                                    entry,
-                                )?;
-                            } else {
-                                b.add_file_from_reader(&entry.path, &mut stream, size)?;
-                            }
-                        }
-                        None => {
-                            // R0069-0065: libarchive needs a known
-                            // entry size in the header, but the
-                            // source format reports `None`
-                            // (streaming-only formats whose
-                            // uncompressed size isn't known until
-                            // the decoder finishes). Stage to a
-                            // tempfile so RAM is bounded by the
-                            // streaming chunk, learn the size, then
-                            // hand the staged file to the writer.
-                            let (mut staged, size) = stage_unknown_size_entry(&src, entry)?;
-                            if preserve {
-                                b.add_file_from_reader_with_metadata(
-                                    &entry.path,
-                                    &mut staged,
-                                    size,
-                                    entry,
-                                )?;
-                            } else {
-                                b.add_file_from_reader(&entry.path, &mut staged, size)?;
-                            }
-                        }
-                    }
-                }
-                _ => {
-                    let mut stream = Self::retained_stream(&src, entry)?;
-                    let mut data = Vec::new();
-                    std::io::Read::read_to_end(&mut stream, &mut data)
-                        .map_err(|e| ArchiveError::io(ops::COMMIT_CHANGES, self.path.clone(), e))?;
-                    new_archive.add_file_from_data(&entry.path, &data)?;
-                }
-            }
-        }
+        let mut sink = replay::RetainedSink {
+            new_archive: &mut new_archive,
+            removed: &modifications.removed,
+            preserve,
+            zip_extras: zip_extras.as_ref(),
+            warnings,
+            source_path: &self.path,
+        };
+        self.replay_retained_entries(&mut sink)?;
 
         // Add new directory entries. A directory path is emitted
-        // at most once (R0081-0038): the namespace tracker
-        // coalesces duplicate directory reservations, but
-        // `added_directories` still retains each queued occurrence,
-        // so dedup the normalized path here before the backend
-        // writes a redundant central-directory record.
-        let mut emitted_dirs = std::collections::HashSet::new();
+        // at most once (R0081-0038): `added_directories` retains each
+        // queued occurrence, and `add_directory` skips a path whose header
+        // the staging namespace already records as written. That ledger
+        // also holds every directory the replay above wrote, so a queued
+        // directory the source already had is not written a second time,
+        // and the retained record keeps its metadata (R0003-0010).
         for dir_path in std::mem::take(&mut modifications.added_directories) {
-            if emitted_dirs.insert(normalize_dup_check_path(&dir_path)) {
-                new_archive.add_directory(&dir_path)?;
-            }
+            new_archive.add_directory(&dir_path)?;
         }
 
         // Add new entries. Branches over the typed `EntrySource`
@@ -1380,9 +1230,18 @@ impl ArchiveState {
         //
         // - `Buffered`: writer's `add_file_from_data` (snapshot
         //   semantic preserved).
-        // - `Path`: writer's `add_file_from_path` so source
-        //   mtime / atime / btime / Unix permissions flow
-        //   through automatically.
+        // - `Path`: writer's `add_file_from_path`, which takes the
+        //   entry's metadata from the source file's own `stat`, with
+        //   or without `preserve_metadata`. What survives depends on
+        //   the output backend: the ZIP writer stores the mtime as a
+        //   DOS timestamp (two-second grain, 1980–2107; an mtime
+        //   outside that range is not carried and the writer's
+        //   default is stored instead) and, on Unix, the file mode —
+        //   no access or creation time, since it writes no
+        //   extended-timestamp field on this path. The libarchive
+        //   writer also hands over atime and birth time, and the
+        //   target format keeps whichever of them its header can
+        //   hold.
         // - `Reader { size: Some(n) }`: writer's
         //   `add_file_from_reader(... size = n)`.
         // - `Reader { size: None }`: drain the reader through
@@ -1520,6 +1379,31 @@ impl ArchiveState {
         Ok(())
     }
 
+    /// Claim `backup_path` for the backup copy of the original archive.
+    ///
+    /// Noclobber: the path is claimed atomically with `O_CREAT|O_EXCL`. If
+    /// another process or thread holds it, `create_new` returns
+    /// `AlreadyExists` without touching the existing file, so the cleanup in
+    /// [`Self::commit_swap`] only ever removes a file this call created
+    /// (R0069-0066).
+    ///
+    /// The file is created owner-only on Unix, through the same helper as the
+    /// staging file (R0002-0006), and receives the original's mode in
+    /// `commit_swap` before any byte is copied into it (R0081-0036).
+    fn claim_backup_path(backup_path: &Path) -> Result<std::fs::File> {
+        crate::ffi::common::create_new_file(backup_path, true).map_err(|e| {
+            let wrapped = if e.kind() == std::io::ErrorKind::AlreadyExists {
+                std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "backup target already exists; remove or rename it before committing",
+                )
+            } else {
+                e
+            };
+            ArchiveError::io("backup", backup_path, wrapped)
+        })
+    }
+
     /// Install the staging archive over the original.
     ///
     /// The first statement is the identity gate and every statement after it
@@ -1557,25 +1441,7 @@ impl ArchiveState {
         // call above ensures we only delete files we actually created.
         let backup_path_committed: Option<std::path::PathBuf> = if mod_options.create_backup {
             let backup_path = backup_path_for(&self.path, &mod_options.backup_suffix);
-            // Noclobber: atomically claim the backup path via O_CREAT|O_EXCL.
-            // If another process/thread wins the race, `create_new` returns
-            // AlreadyExists without touching the existing file — closing
-            // the TOCTOU window a plain exists()+copy() would leave open.
-            let mut dst = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&backup_path)
-                .map_err(|e| {
-                    let wrapped = if e.kind() == std::io::ErrorKind::AlreadyExists {
-                        std::io::Error::new(
-                            std::io::ErrorKind::AlreadyExists,
-                            "backup target already exists; remove or rename it before committing",
-                        )
-                    } else {
-                        e
-                    };
-                    ArchiveError::io("backup", &backup_path, wrapped)
-                })?;
+            let mut dst = Self::claim_backup_path(&backup_path)?;
             // Everything from here on runs with the backup path already
             // claimed by `create_new`, so every failure below must remove
             // it. Trapped in one closure rather than handled per-site:
@@ -1587,17 +1453,15 @@ impl ArchiveState {
             // still on disk. A retry then tripped the noclobber gate above
             // on a file this code had written and abandoned.
             let staged = (|| -> Result<()> {
-                // R0081-0036: `create_new` opened the backup with
-                // umask-default permissions, so a restrictive original
-                // (e.g. 0600) would otherwise be copied into a wider
-                // 0644 backup — widening access to the archive's bytes,
-                // the same anti-widening violation R0079-0021 closes on
-                // the committed archive. Carry the locked descriptor's
-                // mode onto the backup before any bytes are written.
-                // Fatal on Unix (the mode is the access-control surface
-                // this preserves); best-effort elsewhere. Ownership and
-                // xattrs are out of scope — the load-bearing guarantee
-                // is denying the widen.
+                // R0081-0036: the backup was created owner-only; give it
+                // the original's mode, read from the locked descriptor,
+                // before any bytes are written, so it ends with the same
+                // access as the archive it copies — the carry R0079-0021
+                // applies to the committed archive. Fatal on Unix (the
+                // mode is the access-control surface this preserves);
+                // best-effort elsewhere. Ownership and xattrs are out of
+                // scope — the load-bearing guarantee is that the backup is
+                // never more open than the original.
                 {
                     let lock_file = self._lock_file.as_ref().ok_or_else(|| {
                         ArchiveError::operation_blocked(
@@ -1914,22 +1778,20 @@ fn cross_check_source_listing(
 /// Stage an entry whose uncompressed size is unknown into a tempfile so
 /// libarchive's writer (which needs an entry size in the header) can
 /// pull it without the rewrite buffering the whole payload in RAM
-/// (R0069-0065). The streaming reader is drained chunk-by-chunk into
-/// the staging file; the file is rewound and returned alongside the
-/// observed size.
+/// (R0069-0065). The retained entry's payload — read by stable id, like
+/// every other retained-entry read (R0002-0029) — is drained
+/// chunk-by-chunk into the staging file; the file is rewound and
+/// returned alongside the observed size.
 #[cfg_attr(not(feature = "libarchive"), allow(dead_code))]
 fn stage_unknown_size_entry(
-    src: &crate::extraction::ValidatedSource<'_>,
-    entry: &crate::entry::ArchiveEntry,
+    payload: &mut dyn Read,
+    entry_path: &str,
 ) -> Result<(std::fs::File, u64)> {
-    // R0002-0029: by stable id, like every other retained-entry read.
-    let entry_path = entry.path.as_str();
-    let stream = ArchiveState::retained_stream(src, entry)?;
     // R0081-0037: bound the staging of an unknown-size retained entry
     // at the standard unknown-size fallback ceiling so a
     // streaming-only source cannot fill the disk during the rewrite.
     drain_into_tempfile(
-        stream,
+        payload,
         entry_path,
         crate::security::ExtractionLimits::default()
             .max_file_size()
@@ -2016,8 +1878,9 @@ fn drain_into_tempfile<R: Read>(
     let mut buf = [0u8; 64 * 1024];
     let mut total: u64 = 0;
     loop {
-        let n = source
-            .read(&mut buf)
+        // R0003-0023: an `Interrupted` read is retried, not reported, so the
+        // staged total and the cap below count real data only.
+        let n = crate::ffi::common::read_retrying(&mut source, &mut buf)
             .map_err(|e| ArchiveError::io("modify_stage_read", entry_path, e))?;
         if n == 0 {
             break;
@@ -2237,6 +2100,8 @@ fn backup_path_for(archive_path: &Path, suffix: &str) -> std::path::PathBuf {
 // Atomic rename helper lives in `crate::ffi::common::rename_with_overwrite` —
 // imported and called below.
 use crate::ffi::common::rename_with_overwrite;
+
+mod replay;
 
 #[cfg(test)]
 mod tests;
