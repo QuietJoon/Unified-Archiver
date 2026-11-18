@@ -4561,7 +4561,7 @@ Clearing it from this repository alone is not possible: a macOS run cannot satis
 - **Type:** 3
 - **Verified:** yes — follow-up a design change record (DCR) calls for; checked undone against the tree on 2026-10-18
 - **Blocked by:** Ticket 7dd69d12 (five `Archive` methods with no v2 counterpart: add them to the v2 handles or record that each is deliberately not carried over), and a released version (0.5.0 per the CHANGELOG) that ships the `#[deprecated]` attributes first, since the deprecation and the removal must not ride one release.
-- **Sources:** ticgit:3eb4c5dc-ae44-447e-8d1c-d1cd34aaad49, ticgit:9448d81e-8c74-41f0-a7c8-61871be60d04 (closed: resolved), docs/records/DCR-004-oi-0076-004-v2-api-parity-and-drop-ownership.md (Migration / Follow-up), docs/records/AD-0053-r0068-group-d-architectural-pass-design-baseline.md (D2 migration step 4)
+- **Sources:** ticgit:3eb4c5dc-ae44-447e-8d1c-d1cd34aaad49, docs/records/DCR-004-oi-0076-004-v2-api-parity-and-drop-ownership.md (Migration / Follow-up), docs/records/AD-0053-r0068-group-d-architectural-pass-design-baseline.md (D2 migration step 4)
 - **First seen:** 2026-10-18
 - **Last seen:** 2026-11-18
 
@@ -4672,7 +4672,7 @@ OI-0002-001 is an entry in `docs/project/open-issues.md` from Review 0002 (findi
 - **Type:** 3
 - **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
 - **Blocked by:** The owner's 2026-09-01 ruling that both remaining items stay deferred while present exposure is zero, plus the standing owner deferral of Windows-dependent work. Either lifting clears it. The module also compiles on nothing on the macOS dev host, so the work could not be built or tested here in any case.
-- **Sources:** ticgit:e69bb2e8-7fb9-4d1d-8d50-efcff1fb7e5d, ticgit:642488a0-70c5-40e5-b42d-2593f4843304 (closed: resolved), docs/project/open-issues.md#OI-0076-006
+- **Sources:** ticgit:e69bb2e8-7fb9-4d1d-8d50-efcff1fb7e5d, docs/project/open-issues.md#OI-0076-006
 - **First seen:** 2026-08-04
 - **Last seen:** 2026-11-18
 
