@@ -326,7 +326,17 @@ fn is_known_compression_flag(flag: &str) -> bool {
 ///    included, with or without the switch in front of it. Counting the
 ///    overlapping occurrences removes every character of the password even
 ///    where it also matches at an earlier position, as a password that
-///    repeats the switch letters in front of it does.
+///    repeats the switch letters in front of it does. A run also takes in
+///    the rest of its line in two cases, both judged on the text as given.
+///    When it ends inside the `-hp` of an echoed switch, or right after it,
+///    the switch letters are gone before pass 2 looks for them, and what
+///    follows them on the line is that switch's payload, in whatever form
+///    it was echoed. When the run covers the start of an echoed switch and
+///    another echoed switch follows the run on its line, the text between
+///    the run and that later switch belongs to the same echo. Otherwise the
+///    text after a run stays, so a password with a switch-shaped word
+///    inside it, named on a line that has no switch after it, leaves the
+///    rest of that line readable.
 /// 2. Every echoed `-hp` switch is replaced by [`REDACTED_PASSWORD_ARG`]
 ///    together with the rest of its line. This covers an echo whose payload
 ///    is not the password as passed — re-quoted, escaped, or from a call
@@ -366,7 +376,10 @@ pub fn redact_password_text(text: &str, password: Option<&str>) -> String {
 /// replaced, overlapping occurrences included: one
 /// [`REDACTED_PASSWORD_VALUE`] per run of occurrences that overlap one
 /// another, so adjacent occurrences keep a marker each, as with
-/// [`str::replace`]. `password` must not be empty.
+/// [`str::replace`]. A run that ends inside the letters of an echoed switch
+/// or right after them, or that covers the start of an echoed switch and is
+/// followed by another on its line, reaches on to the end of that line (see
+/// [`redact_password_text`]). `password` must not be empty.
 fn replace_every_occurrence(text: &str, password: &str) -> String {
     // Offset of the password's second character: the next search starts
     // there, so an occurrence overlapping the previous one is still found.
@@ -375,32 +388,64 @@ fn replace_every_occurrence(text: &str, password: &str) -> String {
         .nth(1)
         .map_or(password.len(), |(at, _)| at);
     let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
+    let mut run_start = 0;
     let mut run_end = 0;
     let mut from = 0;
     while let Some(found) = text[from..].find(password) {
         let start = from + found;
         if start >= run_end {
-            out.push_str(&text[copied..start]);
-            out.push_str(REDACTED_PASSWORD_VALUE);
+            // The run before this occurrence is complete.
+            run_end = run_end_through_switch(text, run_start, run_end);
+            if start >= run_end {
+                out.push_str(&text[run_end..start]);
+                out.push_str(REDACTED_PASSWORD_VALUE);
+                run_start = start;
+            }
         }
-        run_end = start + password.len();
-        copied = run_end;
+        run_end = run_end.max(start + password.len());
         from = start + step;
     }
-    out.push_str(&text[copied..]);
+    out.push_str(&text[run_end_through_switch(text, run_start, run_end)..]);
     out
+}
+
+/// Where a run of password occurrences over the byte range `start..end` of
+/// `text` ends once the switch rules are applied: at the end of its line
+/// when `end` falls inside the letters of an echoed switch or right after
+/// them, or when the run covers the start of an echoed switch and another
+/// one follows the run on its line; otherwise at `end`.
+fn run_end_through_switch(text: &str, start: usize, end: usize) -> usize {
+    let line_end = || {
+        text[end..]
+            .find(['\r', '\n'])
+            .map_or(text.len(), |at| end + at)
+    };
+    let has_switch = |from: usize, to: usize| (from..to).any(|at| is_echoed_switch_at(text, at));
+    if has_switch(end.saturating_sub(3), end)
+        || (has_switch(start, end) && has_switch(end, line_end()))
+    {
+        line_end()
+    } else {
+        end
+    }
 }
 
 /// Byte offset of the first `-hp` in `text` that no letter or digit
 /// precedes — the start of an echoed password switch.
 fn find_echoed_switch(text: &str) -> Option<usize> {
-    text.match_indices("-hp").map(|(at, _)| at).find(|&at| {
-        text[..at]
+    text.match_indices("-hp")
+        .map(|(at, _)| at)
+        .find(|&at| is_echoed_switch_at(text, at))
+}
+
+/// Whether an echoed password switch starts at byte offset `at` of `text`:
+/// `-hp` is there and no letter or digit precedes it.
+fn is_echoed_switch_at(text: &str, at: usize) -> bool {
+    text.get(at..).is_some_and(|rest| rest.starts_with("-hp"))
+        && text[..at]
             .chars()
             .next_back()
             .is_none_or(|before| !before.is_alphanumeric())
-    })
 }
 
 /// Render an argument vector for logging or for embedding in an error,
@@ -620,6 +665,115 @@ mod redaction_tests {
     fn child_output_keeps_a_word_that_only_contains_the_switch_letters() {
         let text = "rar: cannot open my-hpfile.txt\nrar: cannot open c:\\x-hp\\y.txt";
         assert_eq!(redact_password_text(text, None), text);
+    }
+
+    /// Every echoed switch goes, not only the first: each line that carries
+    /// one loses it to the end of that line, a second switch on the same line
+    /// goes with the first, and the lines in between stay readable.
+    #[test]
+    fn child_output_loses_every_echoed_switch_on_every_line() {
+        let text = "x \"-hpa \\\"b\" -r\r\n\
+                    rar: cannot open a.txt\n\
+                    y \"-hpa \\\"b\" -r\n\
+                    z -hpone -hptwo -r\n\
+                    rar: done";
+        for password in [Some("a \"b"), None] {
+            assert_eq!(
+                redact_password_text(text, password),
+                "x \"-hp<redacted>\r\n\
+                 rar: cannot open a.txt\n\
+                 y \"-hp<redacted>\n\
+                 z -hp<redacted>\n\
+                 rar: done",
+                "password {password:?}"
+            );
+        }
+    }
+
+    /// A password can begin with the text in front of its own echoed switch —
+    /// here the blank and the opening quote of the Windows command line — so
+    /// a match can start before the `-hp` and end inside it or right after
+    /// it. The rest of that line goes with the match, so nothing of the
+    /// switch's payload stays, in the escaped form it was echoed in or any
+    /// other, while the lines around it stay readable. The same command line
+    /// echoed twice loses it both times, and a later match on the same line
+    /// goes with the rest of that line.
+    #[test]
+    fn child_output_loses_the_line_after_a_match_that_ends_in_a_switch() {
+        for (password, kept) in [
+            (" \"-", "rar a -m3"),
+            (" \"-h", "rar a -m3"),
+            (" \"-hp", "rar a -m3"),
+            ("3 \"-", "rar a -m"),
+            ("3 \"-h", "rar a -m"),
+            ("3 \"-hp", "rar a -m"),
+        ] {
+            // Quoted for the blank, with the inner quote escaped.
+            let echoed = password.replace('"', "\\\"");
+            let echo_line =
+                format!("command line: rar a -m3 \"-hp{echoed}\" -r -- out.rar a.txt\r\n");
+            let text =
+                format!("rar: cannot open a.txt\r\n{echo_line}{echo_line}rar: no files to add\r\n");
+            let kept_line = format!("command line: {kept}<redacted>\r\n");
+            assert_eq!(
+                redact_password_text(&text, Some(password)),
+                format!("rar: cannot open a.txt\r\n{kept_line}{kept_line}rar: no files to add\r\n"),
+                "password {password:?}"
+            );
+        }
+
+        // The file name after the switch holds the password again; the line
+        // is cut at the first match all the same.
+        assert_eq!(
+            redact_password_text(
+                "command line: rar a -m3 \"-hp \\\"-\" -r -- out.rar \"-a b.txt\"\r\nrar: done",
+                Some(" \"-"),
+            ),
+            "command line: rar a -m3<redacted>\r\nrar: done"
+        );
+    }
+
+    /// A match can also start in front of an echoed switch and reach past
+    /// its letters. When another echoed switch follows it on the same line,
+    /// the text between the two goes as well, so nothing of the switch's
+    /// payload stays in the escaped form it was echoed in, also when the same
+    /// command line is echoed twice. Named on a line with no switch after
+    /// it, the same password leaves the rest of that line readable.
+    #[test]
+    fn child_output_loses_the_line_after_a_match_that_covers_a_switch() {
+        for (password, echoed, kept) in [
+            (" \"-hp ", r#"rar a -m3 "-hp \"-hp " -r"#, "rar a -m3"),
+            (" \"-hp \\", r#"rar a -m3 "-hp \"-hp \\" -r"#, "rar a -m3"),
+            ("3 \"-hp3", r#"rar a -m3 "-hp3 \"-hp3" -r"#, "rar a -m"),
+        ] {
+            let echo_line = format!("command line: {echoed} -- out.rar a.txt\r\n");
+            let text =
+                format!("rar: cannot open a.txt\r\n{echo_line}{echo_line}rar: no files to add\r\n");
+            let kept_line = format!("command line: {kept}<redacted>\r\n");
+            assert_eq!(
+                redact_password_text(&text, Some(password)),
+                format!("rar: cannot open a.txt\r\n{kept_line}{kept_line}rar: no files to add\r\n"),
+                "password {password:?}"
+            );
+
+            let named = format!("password '{password}' was rejected\nrar: done");
+            assert_eq!(
+                redact_password_text(&named, Some(password)),
+                "password '<redacted>' was rejected\nrar: done",
+                "password {password:?}"
+            );
+        }
+
+        // Each match is judged on its own range: one that covers no switch
+        // keeps the text up to a later switch on its line, though a switch
+        // stands earlier in the text.
+        assert_eq!(
+            redact_password_text(
+                "x \"-hpa b\" -r\npassword 'a b' named in -hpa b\n",
+                Some("a b"),
+            ),
+            "x \"-hp<redacted>\npassword '<redacted>' named in -hp<redacted>\n"
+        );
     }
 }
 
