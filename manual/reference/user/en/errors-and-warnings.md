@@ -17,6 +17,7 @@ sources:
   - { id: inspection, resource: src/inspection.rs }
   - { id: backend-trait, resource: src/backend.rs }
   - { id: zip-backend, resource: src/ffi/zip_wrapper.rs }
+  - { id: sevenz-backend, resource: src/ffi/sevenz_wrapper.rs }
 synced_hash: 46ef41fe34385cd3324954646d0bf7bf3a8c59fe097ff0169a4804c8e7c024fb
 ---
 
@@ -146,6 +147,19 @@ reports a short decode against an authoritative declared size, and `map_entry_re
 translates a decoder-reported checksum failure into `Corruption` with the details
 `CRC32 mismatch reported by the entry decoder` rather than into `Io`.
 
+On the 7z backend's extraction and validation routes, every error an entry's decoder raises is
+`Corruption`, not only a checksum mismatch — for example lzma-rust2's `dist overflow` and `end reached but not decoder finished`,
+and sevenz-rust2's `ChecksumVerificationFailed`. Its `details` begin `the entry decoder failed:`
+followed by the decoder's message, and `path` names the entry whose payload failed; on a solid
+archive that can be a member decoded only to reach the one you asked for. This holds on every
+extraction route (`extract_all`, `extract_by_ids` and the other selective calls,
+`extract_file`, `extract_to_memory`, `extract_to_stream`), and `validate_integrity` records a
+regular file that fails this way as a failed entry. A failed read of the archive file
+underneath the decoder is `Io` instead, even when the decoder has already turned it into an
+error of its own: the backend watches every read of the archive file, so it reports the file's
+error rather than what the decoder made of it. The v2 member-fingerprint scan does not follow
+this rule yet and can still report a decoder failure as `Io`.
+
 CRC32 checking during extraction only happens when `ExtractionOptions::with_verify_crc32(true)`
 was set; `v2::ReadArchive::validate_integrity` always checks. See
 [How to verify an archive's integrity](../../../how-to/user/en/verify-archive-integrity.md).
@@ -219,8 +233,21 @@ On Windows with the non-default `external-rar-create` feature, a missing RAR com
 tool also maps to `CodecUnavailable`, through `impl From<RarCliError> for ArchiveError` in
 `src/external/rar.rs`.
 
-No read path constructs it: a decoder that is missing at extraction time surfaces as the
-backend's ordinary read error.
+One read path constructs it: the 7z backend, when a block uses a coder its built-in
+sevenz-rust2 decoder does not have. This build has no Deflate, Deflate64, zstd, Brotli or LZ4
+decoder, and sevenz-rust2 also refuses some coder chains it cannot assemble. Such an archive
+opens and lists normally, because the table of contents names the method without needing it;
+every route that decodes a payload — `extract_all`, `extract_by_ids` and the other selective
+calls, `extract_file`, `extract_to_memory`, `extract_to_stream`, and `validate_integrity` —
+then fails with `CodecUnavailable`. `codec` is sevenz-rust2's name for what is missing (for a
+Deflate archive, `DEFLATE`), `format` is `SevenZip`, and `install_instructions` explains that
+no system package adds a method to the built-in decoder and suggests 7-Zip or re-creating the
+archive with a method this build reads; it does not come from the codec mapping below. The
+same error is raised when the archive's header itself is packed with such a method. A damaged
+header still fails as `Format`.
+
+The other backends construct it on no read path: a decoder that is missing at extraction time
+surfaces as the backend's ordinary read error.
 
 ### `WriteModeOnly`
 
