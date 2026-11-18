@@ -575,8 +575,7 @@ fn stage_sfx_payload(
         let mut buf = [0u8; 64 * 1024];
         let mut copied: u64 = 0;
         loop {
-            let n = bounded
-                .read(&mut buf)
+            let n = crate::ffi::common::read_retrying(&mut bounded, &mut buf)
                 .map_err(|e| ArchiveError::io("copy", path_ref, e))?;
             if n == 0 {
                 break;

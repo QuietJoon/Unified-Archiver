@@ -107,8 +107,7 @@ pub(super) fn drain_entry_crc32_counted<R: Read + ?Sized>(
     let mut bytes_read: u64 = 0;
 
     loop {
-        let n = reader
-            .read(&mut buffer)
+        let n = crate::ffi::common::read_retrying(reader, &mut buffer)
             .map_err(|e| crate::ffi::common::map_entry_read_error(e, error_path))?;
         if n == 0 {
             break;
