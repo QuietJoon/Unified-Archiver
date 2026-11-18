@@ -89,10 +89,17 @@ fn unquote(s: &str) -> String {
 /// worth it. The shape assertion is the guard: if the 2026-07-23 generator's
 /// output format ever changes this fails loudly instead of silently parsing
 /// zero records — which would make every check downstream pass vacuously.
+///
+/// A repeated record id, or a field repeated inside one record, is an error
+/// naming the line (R0003-0041). [`record_index`] keys a map by id, so a
+/// second entry for an id would silently replace the first and every
+/// citation of it would resolve to whichever came last.
 pub fn parse_index(text: &str) -> Result<Vec<Record>, String> {
     let mut records: Vec<Record> = Vec::new();
     let mut cur: Option<(String, BTreeMap<String, String>)> = None;
     let mut saw_header = false;
+    // Record id -> the line that declared it.
+    let mut seen_ids: BTreeMap<String, usize> = BTreeMap::new();
 
     fn finish(
         cur: Option<(String, BTreeMap<String, String>)>,
@@ -135,6 +142,11 @@ pub fn parse_index(text: &str) -> Result<Vec<Record>, String> {
             {
                 return Err(format!("line {lineno}: unparseable record id `{id}`"));
             }
+            if let Some(first) = seen_ids.insert(id.to_string(), lineno) {
+                return Err(format!(
+                    "line {lineno}: duplicate record id `{id}` (first declared on line {first})"
+                ));
+            }
             finish(cur.take(), &mut records)?;
             cur = Some((id.to_string(), BTreeMap::new()));
             continue;
@@ -146,10 +158,16 @@ pub fn parse_index(text: &str) -> Result<Vec<Record>, String> {
             let Some((k, v)) = kv.split_once(": ") else {
                 return Err(format!("line {lineno}: not a `key: value` pair: {line:?}"));
             };
-            let Some((_, fields)) = cur.as_mut() else {
+            let Some((id, fields)) = cur.as_mut() else {
                 return Err(format!("line {lineno}: field outside a record: {line:?}"));
             };
-            fields.insert(k.trim().to_string(), v.trim().to_string());
+            let key = k.trim();
+            if fields.contains_key(key) {
+                return Err(format!(
+                    "line {lineno}: duplicate field `{key}:` in record `{id}`"
+                ));
+            }
+            fields.insert(key.to_string(), v.trim().to_string());
             continue;
         }
         return Err(format!(
@@ -165,9 +183,15 @@ pub fn parse_index(text: &str) -> Result<Vec<Record>, String> {
 
 /// Reads `docs/records/redirects.yaml`: the authority for what a
 /// pre-consolidation `AD 00NN` used to mean.
+///
+/// A key repeated anywhere in the file is an error naming both lines: the
+/// map keeps one target per key, so a second line would silently replace the
+/// first (R0003-0041).
 pub fn parse_redirects(text: &str) -> Result<BTreeMap<String, String>, String> {
     let mut out = BTreeMap::new();
     let mut saw_header = false;
+    // Redirect key -> the line that declared it.
+    let mut seen_keys: BTreeMap<String, usize> = BTreeMap::new();
     for (n, line) in text.lines().enumerate() {
         let lineno = n + 1;
         if line.trim().is_empty() || line.starts_with('#') {
@@ -200,6 +224,11 @@ pub fn parse_redirects(text: &str) -> Result<BTreeMap<String, String>, String> {
             };
             (k.trim().to_string(), v.trim().to_string())
         };
+        if let Some(first) = seen_keys.insert(key.clone(), lineno) {
+            return Err(format!(
+                "line {lineno}: duplicate redirect key `{key}` (first declared on line {first})"
+            ));
+        }
         out.insert(key, value);
     }
     if !saw_header {
@@ -304,35 +333,97 @@ pub fn filename_id_prefix(name: &str) -> Option<String> {
     Some(name[..end].to_string())
 }
 
+/// How a ledger file declares its entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedgerForm {
+    /// One Markdown heading per entry, starting with the id:
+    /// `## OI-0058-001: Feature-first footprint split`. The open-issue
+    /// register, its archive and the resolved batch all use it.
+    Headings,
+    /// One table row per entry, the id alone in the first cell and possibly
+    /// struck through: `| DEF-001 | ...` or `| ~~DEF-003~~ | ...`. The stub
+    /// manifest uses it.
+    TableRows,
+}
+
+/// The ledger files and the form each declares its ids in.
+pub const LEDGER_FILES: &[(&str, LedgerForm)] = &[
+    ("docs/project/open-issues.md", LedgerForm::Headings),
+    ("docs/project/open-issues-archive.md", LedgerForm::Headings),
+    ("docs/project/open-issues-resolved.md", LedgerForm::Headings),
+    ("docs/project/stub-manifest.md", LedgerForm::TableRows),
+];
+
+/// The `OI-*` / `DEF-*` ids `text` *declares*, in the given form.
+///
+/// Only a declaration counts (R0003-0075). The registers cross-reference each
+/// other constantly, so collecting every id-shaped token turned a mistyped
+/// reference into its own proof of existence: a sentence saying `OI-9999-999`
+/// anywhere in a register made that id resolve.
+pub fn declared_ledger_ids(text: &str, form: LedgerForm) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for line in text.lines() {
+        let candidate = match form {
+            LedgerForm::Headings => {
+                let hashes = line.bytes().take_while(|b| *b == b'#').count();
+                if hashes == 0 || hashes > 6 {
+                    continue;
+                }
+                let Some(heading) = line[hashes..].strip_prefix(' ') else {
+                    continue;
+                };
+                heading.trim_start()
+            }
+            LedgerForm::TableRows => {
+                let Some(row) = line.trim_start().strip_prefix('|') else {
+                    continue;
+                };
+                let Some((cell, _)) = row.split_once('|') else {
+                    continue;
+                };
+                let cell = cell.trim();
+                let cell = cell
+                    .strip_prefix("~~")
+                    .and_then(|c| c.strip_suffix("~~"))
+                    .unwrap_or(cell)
+                    .trim();
+                // The id must be the whole cell, not a mention inside one.
+                match scan_ids(cell, &["OI", "DEF"], 0).as_slice() {
+                    [m] if m.raw == cell => cell,
+                    _ => continue,
+                }
+            }
+        };
+        // The id must open the heading or cell: `## OI-0058-001: ...`, not
+        // `## Notes on OI-0058-001`.
+        if let Some(m) = scan_ids(candidate, &["OI", "DEF"], 0).first()
+            && m.offset == 0
+        {
+            out.insert(m.id.clone());
+        }
+    }
+    out
+}
+
 /// Ledger ids that live outside `docs/records/`: `OI-*` open issues and
-/// `DEF-*` deferred-work stubs.
+/// `DEF-*` deferred-work stubs, as the registers in [`LEDGER_FILES`] declare
+/// them.
+///
+/// `docs/records/index.yaml` is deliberately not a source: its `ois:` lists
+/// name the issues a record answers, which are references, not declarations.
 pub fn ledger_ids() -> &'static BTreeSet<String> {
     static CELL: OnceLock<BTreeSet<String>> = OnceLock::new();
     CELL.get_or_init(|| {
         let mut out = BTreeSet::new();
         let root = repo_root();
-        let sources = [
-            "docs/project/open-issues.md",
-            "docs/project/open-issues-archive.md",
-            "docs/project/open-issues-resolved.md",
-            "docs/project/stub-manifest.md",
-        ];
-        for s in sources {
-            let Ok(text) = fs::read_to_string(root.join(s)) else {
-                continue;
-            };
-            for m in scan_ids(&text, &["OI", "DEF"], 0) {
-                out.insert(m.id);
-            }
-        }
-        // The index itself lists the OI ids a record answers.
-        for r in index_records() {
-            let _ = r;
-        }
-        if let Ok(text) = fs::read_to_string(root.join("docs/records/index.yaml")) {
-            for m in scan_ids(&text, &["OI", "DEF"], 0) {
-                out.insert(m.id);
-            }
+        for (file, form) in LEDGER_FILES {
+            // The registers are tracked, so an unreadable one is a broken
+            // checkout; skipping it would turn every id it declares into an
+            // unresolved citation with a misleading message.
+            let path = root.join(file);
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+            out.extend(declared_ledger_ids(&text, *form));
         }
         out
     })
@@ -442,20 +533,40 @@ pub fn scan_ids(text: &str, series_list: &[&str], from: usize) -> Vec<IdMatch> {
 }
 
 /// Byte offset where the body begins: after a leading YAML frontmatter block.
+///
+/// The block opens on the first line and closes on the next line that is
+/// exactly `---` (R0003-0076). Both delimiter lines may end in `\n` or `\r\n`
+/// and carry trailing spaces or tabs, and the first may follow a UTF-8 byte
+/// order mark, so a CRLF checkout or a BOM-prefixed file is read the same as
+/// an LF one. A longer line such as `----` or `---foo` is content and never
+/// closes the block. With no opening line, or no closing one, the whole text
+/// is body and the offset is 0. The offset always indexes the original text,
+/// so callers can use it with [`line_of`] and [`window`] unchanged.
 pub fn body_start(text: &str) -> usize {
-    if !text.as_bytes().starts_with(b"---\n") {
+    let mut lines = text.split_inclusive('\n');
+    let Some(first) = lines.next() else {
+        return 0;
+    };
+    if !is_frontmatter_delimiter(first.strip_prefix('\u{feff}').unwrap_or(first)) {
         return 0;
     }
-    match text[4..].find("\n---") {
-        Some(i) => {
-            let after = 4 + i + 4;
-            match text.get(after.min(text.len())..).and_then(|t| t.find('\n')) {
-                Some(j) => (after + j + 1).min(text.len()),
-                None => text.len(),
-            }
+    let mut offset = first.len();
+    for line in lines {
+        offset += line.len();
+        if is_frontmatter_delimiter(line) {
+            return offset;
         }
-        None => 0,
     }
+    0
+}
+
+/// A frontmatter delimiter line: `---`, optionally followed by spaces or tabs
+/// and a `\n` or `\r\n` terminator.
+fn is_frontmatter_delimiter(line: &str) -> bool {
+    line.trim_end_matches('\n')
+        .trim_end_matches('\r')
+        .trim_end_matches([' ', '\t'])
+        == "---"
 }
 
 pub fn line_of(text: &str, offset: usize) -> usize {

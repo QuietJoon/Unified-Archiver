@@ -992,6 +992,60 @@ fn index_shape_assertion_rejects_malformed_yaml() {
 }
 
 #[test]
+fn index_and_redirects_reject_repeated_keys() {
+    // R0003-0041: `record_index` and the redirect map keep one value per
+    // key, so a repeat used to replace the earlier line without a word and
+    // citations resolved to whichever came last. Each repeat is now an error
+    // that names the line.
+    let doubled_id = "records:\n\
+                      \x20 - id: AD-0001\n    type: AD\n    title: \"x\"\n    status: active\n    file: a.md\n\
+                      \x20 - id: AD-0001\n    type: AD\n    title: \"y\"\n    status: active\n    file: b.md\n";
+    let err = records::parse_index(doubled_id).unwrap_err();
+    assert!(
+        err.contains("line 7") && err.contains("duplicate record id `AD-0001`"),
+        "a repeated id must be rejected with its line: {err}"
+    );
+    assert!(
+        err.contains("line 2"),
+        "the error must name the first declaration: {err}"
+    );
+
+    let doubled_field = "records:\n  - id: AD-0001\n    type: AD\n    title: \"x\"\n    \
+                         file: a.md\n    status: active\n    file: b.md\n";
+    let err = records::parse_index(doubled_field).unwrap_err();
+    assert!(
+        err.contains("line 7")
+            && err.contains("duplicate field `file:`")
+            && err.contains("AD-0001"),
+        "a field repeated inside one record must be rejected with its line: {err}"
+    );
+
+    // The same field names in two different records are not a repeat.
+    let two_records = "records:\n\
+                       \x20 - id: AD-0001\n    type: AD\n    title: \"x\"\n    status: active\n    file: a.md\n\
+                       \x20 - id: AD-0002\n    type: AD\n    title: \"y\"\n    status: active\n    file: b.md\n";
+    assert_eq!(records::parse_index(two_records).unwrap().len(), 2);
+
+    // Redirect keys are unique across the whole file, including across its
+    // two sections, and quoted and bare keys are checked alike.
+    let across_sections = "redirects:\n  \"a/b.md\": AD-0001-x.md\n\
+                           legacy_log_split:\n  \"a/b.md\": AD-0002-y.md\n";
+    let err = records::parse_redirects(across_sections).unwrap_err();
+    assert!(
+        err.contains("line 4")
+            && err.contains("duplicate redirect key `a/b.md`")
+            && err.contains("line 2"),
+        "a repeated redirect key must be rejected with both lines: {err}"
+    );
+    let bare = "redirects:\n  old: AD-0001-x.md\n  old: AD-0002-y.md\n";
+    let err = records::parse_redirects(bare).unwrap_err();
+    assert!(
+        err.contains("line 3") && err.contains("duplicate redirect key `old`"),
+        "{err}"
+    );
+}
+
+#[test]
 fn matcher_is_boundary_anchored() {
     // The exact trap this ticket was filed over: a substring search for
     // `AD-0027` matches inside `MADR-0027`, and `ADR-NNNN` is a legitimate
@@ -1062,6 +1116,66 @@ fn frontmatter_tags_are_not_citations() {
     let all = records::scan_ids(doc, KNOWN_SERIES, 0);
     assert_eq!(all.len(), 1, "{all:?}");
     assert_eq!(all[0].id, "AD-0006");
+
+    // R0003-0076: the same document checked out with CRLF line endings.
+    // `body_start` used to require a literal `---\n` prefix, so it returned 0
+    // and the `AD-0006` tag was scanned as a body citation.
+    let crlf = doc.replace('\n', "\r\n");
+    let start = body_start(&crlf);
+    assert_eq!(
+        &crlf[start..],
+        "\r\nBody text with no citation at all.\r\n",
+        "CRLF frontmatter was not detected"
+    );
+    let hits = records::scan_ids(&crlf, KNOWN_SERIES, start);
+    assert!(
+        hits.is_empty(),
+        "CRLF frontmatter must not yield citations: {hits:?}"
+    );
+}
+
+#[test]
+fn body_start_reads_exact_delimiter_lines() {
+    // R0003-0076. Each case is (document, the text the body must start with);
+    // an empty expectation means the whole document is body (offset 0).
+    let cases: &[(&str, &str)] = &[
+        // LF, CRLF, and a UTF-8 byte order mark before either.
+        ("---\ntitle: x\n---\nbody\n", "body\n"),
+        ("---\r\ntitle: x\r\n---\r\nbody\r\n", "body\r\n"),
+        ("\u{feff}---\ntitle: x\n---\nbody\n", "body\n"),
+        ("\u{feff}---\r\ntitle: x\r\n---\r\nbody\r\n", "body\r\n"),
+        // Trailing blanks on a delimiter line do not make it content.
+        ("--- \ntitle: x\n---\t\r\nbody\n", "body\n"),
+        // A longer line inside the block is content: the old
+        // `find("\n---")` closed the block on `----`.
+        (
+            "---\ntitle: x\n----\n---foo\nmore: y\n---\nbody\n",
+            "body\n",
+        ),
+        // A closing line at the end of the file with no newline.
+        ("---\ntitle: x\n---", ""),
+    ];
+    for (doc, body) in cases {
+        let start = body_start(doc);
+        assert_eq!(&doc[start..], *body, "wrong body start for {doc:?}");
+        assert!(start > 0, "frontmatter not detected in {doc:?}");
+    }
+    // No frontmatter at all, an opener that is not exactly `---`, and a block
+    // with no closing line: the whole text is body.
+    for doc in [
+        "",
+        "title: x\n---\nbody\n",
+        "----\ntitle: x\n---\nbody\n",
+        " ---\ntitle: x\n---\nbody\n",
+        "---\ntitle: x\n----\nbody\n",
+        "---\r\ntitle: x\r\n",
+    ] {
+        assert_eq!(
+            body_start(doc),
+            0,
+            "{doc:?} must read as having no frontmatter"
+        );
+    }
 }
 
 #[test]
