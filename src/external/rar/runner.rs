@@ -44,6 +44,11 @@ pub struct CommandOutcome {
     /// Captured standard output.
     pub stdout: Vec<u8>,
     /// Captured standard error.
+    ///
+    /// Diagnostics redact the whole stream and only then cut an excerpt from
+    /// it (see [`super::session::create_archive`]). A bound on what is
+    /// captured has to keep every occurrence of the password whole as well —
+    /// for instance by ending on a line break, which a password cannot hold.
     pub stderr: Vec<u8>,
 }
 
@@ -81,6 +86,11 @@ impl CommandOutcome {
     /// Truncation matters because `rar` can emit one diagnostic line per
     /// failed entry; an unbounded copy would put megabytes of text into
     /// an error value.
+    ///
+    /// No redaction is applied. For the output of an invocation that carried
+    /// a password, redact the whole decoded stream with
+    /// [`super::argv::redact_password_text`] and cut the excerpt from the
+    /// result with [`excerpt`], as [`super::session::create_archive`] does.
     pub fn stderr_excerpt(&self, limit: usize) -> String {
         excerpt(&String::from_utf8_lossy(&self.stderr), limit)
     }
@@ -92,6 +102,9 @@ impl CommandOutcome {
 /// Used for every piece of child output that ends up inside an error
 /// value: `rar` emits one diagnostic line per failed entry, and an
 /// unbounded copy would put megabytes of text into an error.
+///
+/// Cut the excerpt after any redaction, never before it; see
+/// [`CommandOutcome::stderr_excerpt`].
 pub fn excerpt(text: &str, limit: usize) -> String {
     let trimmed = text.trim();
     if trimmed.len() <= limit {

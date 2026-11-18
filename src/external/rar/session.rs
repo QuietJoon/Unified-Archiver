@@ -182,7 +182,8 @@ where
     // creating under an exclusive temporary name and installing the
     // result with `rename_noclobber` — which already exists in
     // `ffi::common`, with unix, Windows and fallback arms — and is
-    // tracked as the remaining half of OI-0076-006 / ticgit 642488.
+    // tracked as the remaining half of OI-0076-006 (open owner: ticgit
+    // e69bb2e8).
     if output_exists(request.output) {
         return Err(RarCliError::OutputExists {
             output: request.output.to_path_buf(),
@@ -208,10 +209,15 @@ where
             // credential in a diagnostic. Scrub before the text enters an
             // error value the caller is expected to log — the argv is
             // already redacted above, and child output is the same secret
-            // arriving from the other direction.
-            stderr: argv::redact_password_text(
-                &outcome.stderr_excerpt(OUTPUT_EXCERPT_LIMIT),
-                request.password,
+            // arriving from the other direction. The whole capture is
+            // scrubbed and the excerpt is cut from the result, so the scrub
+            // sees every occurrence of the password whole.
+            stderr: runner::excerpt(
+                &argv::redact_password_text(
+                    &String::from_utf8_lossy(&outcome.stderr),
+                    request.password,
+                ),
+                OUTPUT_EXCERPT_LIMIT,
             ),
         });
     }
@@ -346,6 +352,76 @@ mod tests {
                     assert_eq!(stderr, "diagnostic text");
                 }
                 other => panic!("exit code {code} must fail the run, got {other:?}"),
+            }
+        }
+    }
+
+    /// The longest prefix of `password` that occurs anywhere in `text`.
+    fn longest_prefix_in<'p>(text: &str, password: &'p str) -> Option<&'p str> {
+        (1..=password.len())
+            .rev()
+            .filter(|&end| password.is_char_boundary(end))
+            .map(|end| &password[..end])
+            .find(|prefix| text.contains(prefix))
+    }
+
+    /// The stderr excerpt is cut from text that has already been redacted, so
+    /// wherever the excerpt limit falls, no part of the password reaches the
+    /// error. Every split point of the password across the limit is tried, for
+    /// a bare mention and for a quoted switch.
+    ///
+    /// The password is upper case and digits and the surrounding diagnostic is
+    /// lower case, so any password character in the result can only have come
+    /// from the password.
+    #[test]
+    fn stderr_is_redacted_before_it_is_cut_to_the_excerpt_limit() {
+        const PASSWORD: &str = "QZXJ KWVB 7Y";
+        let diagnostic = "rar: cannot open entry.txt\n".repeat(OUTPUT_EXCERPT_LIMIT / 16);
+        let entries = entries();
+        // (shape, text before the password, text after it)
+        let shapes = [("bare", "'", "' rejected\n"), ("switch", "\"-hp", "\"\n")];
+
+        for (shape, opener, closer) in shapes {
+            for before_cut in 1..PASSWORD.len() {
+                // `opener` ends exactly `before_cut` bytes short of the limit,
+                // so the cut falls inside the password.
+                let head = &diagnostic[..OUTPUT_EXCERPT_LIMIT - before_cut - opener.len()];
+                let captured = format!("{head}{opener}{PASSWORD}{closer}rar: done\n");
+                assert!(captured.len() > OUTPUT_EXCERPT_LIMIT);
+
+                let stub = StubRunner::new();
+                stub.push_run(Some(0), RAR6, "");
+                stub.push_run(Some(2), "", &captured);
+                let mut spec = request(Path::new("out.rar"), &entries);
+                spec.password = Some(PASSWORD);
+
+                let stderr = match create_archive(&stub, &rar_path(), &spec, |_: &Path| false) {
+                    Err(RarCliError::CommandFailed { stderr, .. }) => stderr,
+                    other => panic!("exit 2 must fail the run, got {other:?}"),
+                };
+                // The diagnostic is thousands of bytes; its end is the part
+                // worth printing on a failure.
+                let chars = stderr.chars().count();
+                let tail: String = stderr.chars().skip(chars.saturating_sub(80)).collect();
+                assert_eq!(
+                    longest_prefix_in(&stderr, PASSWORD),
+                    None,
+                    "{shape}, {before_cut} password bytes before the cut: …{tail:?}"
+                );
+                assert!(
+                    !stderr
+                        .chars()
+                        .any(|c| c.is_ascii_uppercase() || c.is_ascii_digit()),
+                    "{shape}, {before_cut} password bytes before the cut: …{tail:?}"
+                );
+                // Still bounded, and still a diagnostic.
+                assert!(stderr.ends_with("… (truncated)"), "…{tail:?}");
+                assert!(
+                    stderr.len() <= OUTPUT_EXCERPT_LIMIT + "… (truncated)".len(),
+                    "{}",
+                    stderr.len()
+                );
+                assert!(stderr.starts_with("rar: cannot open entry.txt"));
             }
         }
     }
