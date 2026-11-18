@@ -81,7 +81,7 @@ assertions or noisy baseline prints. Performance baselines live behind
 performance spot-check marked `#[ignore]` — `contract_list_files_performance`. The
 `UA_RUN_PERF_CONTRACT_TEST` env opt-in it used to sit behind was removed by
 OI-0056-010. Run it with
-`TMPDIR=/Volumes/Temp/claude cargo test --test contract_tests --all-features -- --ignored --test-threads=1 contract_list_files_performance`
+`TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> cargo test --test contract_tests --all-features -- --ignored --test-threads=1 contract_list_files_performance`
 (R0074-0071). True benchmarks belong in `benches/` (R0074-0070).
 
 ## Temp directories
@@ -91,3 +91,15 @@ existing `common::temp_test_dir()` helper in `tests/common/`).
 Machine-specific absolute scratch paths were removed (R0074-0074, and
 the R0060 owner reversal) and should not return — they conflict with
 the project's portable tempdir convention.
+
+Where scratch lands is chosen when the tests run. `tempfile` and
+`std::env::temp_dir()` follow `TMPDIR`; `temp_test_dir()` takes
+`UNIFIED_ARCHIVE_TEMP_DIR` first, then `temp_dir` in the untracked
+`.unified-archive.toml`, then the system temp directory, and creates
+its per-test directories under `7zip/` there. On the maintainers' macOS
+machine, point both at a task directory inside the running agent's own
+store for this project — `/Volumes/Temp/<agent>/Unified-Archiver/<task>`,
+or `/Volumes/Scratch/Temp/<agent>/Unified-Archiver/<task>` for large
+runs, where `<agent>` is `claude`, `codex`, `opencode` or `omp` — never
+at an agent root (`/Volumes/Temp/<agent>` itself). Local runs there use
+at most two test threads (`--test-threads=2`).

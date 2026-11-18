@@ -532,9 +532,10 @@ mod stub_script {
 /// default.
 #[test]
 #[ignore = "requires a licensed rar binary; run with: \
-            UA_RAR_EXE=/absolute/path/to/rar TMPDIR=/Volumes/Temp/claude \
+            UA_RAR_EXE=/absolute/path/to/rar \
+            TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> \
             cargo test --all-features --test external_rar_cli_contract -- \
-            --ignored --test-threads=4"]
+            --ignored --test-threads=2"]
 fn a_real_rar_binary_identifies_itself_and_creates_an_archive() {
     let rar_exe = PathBuf::from(
         std::env::var_os(REAL_RAR_ENV)

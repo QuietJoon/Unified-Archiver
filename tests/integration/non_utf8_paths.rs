@@ -59,8 +59,8 @@ fn fs_supports_non_utf8_names() -> bool {
 /// point, the fixture cannot exist there):
 ///
 /// ```text
-/// TMPDIR=/Volumes/Temp/claude cargo test --test integration_tests --all-features \
-///     -- --ignored --test-threads=4 integration::non_utf8_paths
+/// TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> cargo test --test integration_tests \
+///     --all-features -- --ignored --test-threads=2 integration::non_utf8_paths
 /// ```
 #[allow(unused_macros)]
 macro_rules! require_non_utf8_fs {
@@ -80,8 +80,9 @@ macro_rules! require_non_utf8_fs {
 #[cfg_attr(
     target_os = "macos",
     ignore = "macOS APFS/HFS+ reject non-UTF-8 filenames (EILSEQ), so the fixture cannot exist \
-              here; run on Linux, or force it with `TMPDIR=/Volumes/Temp/claude cargo test \
-              --test integration_tests --all-features -- --ignored --test-threads=4 \
+              here; run on Linux, or force it with \
+              `TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> cargo test \
+              --test integration_tests --all-features -- --ignored --test-threads=2 \
               integration::non_utf8_paths`"
 )]
 #[cfg(feature = "create")]
@@ -165,8 +166,9 @@ fn unrar_archive_path_preserves_pathbuf_through_open() {
 #[cfg_attr(
     target_os = "macos",
     ignore = "macOS APFS/HFS+ reject non-UTF-8 filenames (EILSEQ), so the fixture cannot exist \
-              here; run on Linux, or force it with `TMPDIR=/Volumes/Temp/claude cargo test \
-              --test integration_tests --all-features -- --ignored --test-threads=4 \
+              here; run on Linux, or force it with \
+              `TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> cargo test \
+              --test integration_tests --all-features -- --ignored --test-threads=2 \
               integration::non_utf8_paths`"
 )]
 #[cfg(feature = "create")]
@@ -209,8 +211,9 @@ fn add_file_from_path_rejects_non_utf8_filename_loudly() {
 #[cfg_attr(
     target_os = "macos",
     ignore = "macOS APFS/HFS+ reject non-UTF-8 filenames (EILSEQ), so the fixture cannot exist \
-              here; run on Linux, or force it with `TMPDIR=/Volumes/Temp/claude cargo test \
-              --test integration_tests --all-features -- --ignored --test-threads=4 \
+              here; run on Linux, or force it with \
+              `TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> cargo test \
+              --test integration_tests --all-features -- --ignored --test-threads=2 \
               integration::non_utf8_paths`"
 )]
 #[cfg(feature = "create")]
@@ -248,8 +251,9 @@ fn add_file_from_path_as_accepts_non_utf8_source_with_explicit_name() {
 #[cfg_attr(
     target_os = "macos",
     ignore = "macOS APFS/HFS+ reject non-UTF-8 filenames (EILSEQ), so the fixture cannot exist \
-              here; run on Linux, or force it with `TMPDIR=/Volumes/Temp/claude cargo test \
-              --test integration_tests --all-features -- --ignored --test-threads=4 \
+              here; run on Linux, or force it with \
+              `TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> cargo test \
+              --test integration_tests --all-features -- --ignored --test-threads=2 \
               integration::non_utf8_paths`"
 )]
 #[cfg(feature = "create")]

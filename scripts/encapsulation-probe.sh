@@ -15,7 +15,7 @@
 # on purpose — none of which belongs inside `cargo test`.
 #
 # Usage:
-#   TMPDIR=/Volumes/Temp/claude scripts/encapsulation-probe.sh
+#   TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> scripts/encapsulation-probe.sh
 #
 # Exit 0 = every probe was rejected with the expected error code.
 # Exit 1 = a probe lacked the expected rejection; inspect its diagnostics.

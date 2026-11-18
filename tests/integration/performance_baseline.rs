@@ -6,7 +6,8 @@
 //! `benches/extraction_ratio.rs`, run with:
 //!
 //! ```text
-//! TMPDIR=/Volumes/Temp/claude cargo bench --bench extraction_ratio --features read,zip-read
+//! TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> cargo bench --bench extraction_ratio \
+//!     --features read,zip-read
 //! ```
 //!
 //! `benches/` was its documented destination (R0074-0070) and OI-0056-010

@@ -416,8 +416,9 @@ fn contract_validate_integrity_valid_7z() {
 // ignored, and the reason carries the command.
 #[test]
 #[ignore = "timing-dependent spot-check, not a behavioural contract (R0074-0071); run with \
-            `TMPDIR=/Volumes/Temp/claude cargo test --test contract_tests --all-features -- \
-            --ignored --test-threads=1 contract_list_files_performance`"]
+            `TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> cargo test \
+            --test contract_tests --all-features -- --ignored --test-threads=1 \
+            contract_list_files_performance`"]
 fn contract_list_files_performance() {
     use std::time::Instant;
 

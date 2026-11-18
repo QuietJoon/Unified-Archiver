@@ -18,7 +18,8 @@
 //! Run it with:
 //!
 //! ```text
-//! TMPDIR=/Volumes/Temp/claude cargo bench --bench extraction_ratio --features read,zip-read
+//! TMPDIR=/Volumes/Temp/<agent>/Unified-Archiver/<task> cargo bench --bench extraction_ratio \
+//!     --features read,zip-read
 //! ```
 //!
 //! ## What it reports, and why it reports more than a ratio
