@@ -344,53 +344,75 @@ fn test_concurrent_validation_same_archive() {
 #[test]
 #[serial_test::file_serial(rar)]
 fn test_concurrent_validation_different_archives() {
-    // Test validating multiple different archives concurrently
-    let archives = vec![
+    // Test validating multiple different archives concurrently.
+    //
+    // R0003-0053: every enabled input must come back with a clean report.
+    // Workers keep their open and validation errors instead of turning them
+    // into "no result", and a worker panic is reported rather than dropped,
+    // so one lost worker fails the test with its fixture name and its error.
+    let archives: Vec<&'static str> = [
         "tests/fixtures/test.zip",
         "tests/fixtures/test.rar",
         "tests/fixtures/test_rar5.rar",
         "tests/fixtures/test.7z",
-    ];
-    let archives: Vec<_> = archives
-        .into_iter()
-        .filter(|f| common::backend_available(f))
-        .collect();
+    ]
+    .into_iter()
+    .filter(|f| common::backend_available(f))
+    .collect();
 
     let handles: Vec<_> = archives
-        .into_iter()
-        .map(|path| {
-            let path_owned = path.to_string();
-            thread::spawn(move || {
-                if let Ok(archive) = Archive::open(&path_owned) {
-                    archive
-                        .validate_integrity()
-                        .map(|r| (path_owned.clone(), r.validated(), r.failed().len()))
-                        .ok()
-                } else {
-                    None
-                }
-            })
+        .iter()
+        .map(|&path| {
+            let worker = thread::spawn(move || {
+                let archive = Archive::open(path).map_err(|e| ("open", e))?;
+                archive
+                    .validate_integrity()
+                    .map_err(|e| ("validate_integrity", e))
+            });
+            (path, worker)
         })
         .collect();
 
-    let results: Vec<_> = handles
+    // Join every worker before asserting anything, so no thread is still
+    // running (and holding the RAR backend) when the test fails.
+    let outcomes: Vec<_> = handles
         .into_iter()
-        .filter_map(|h| h.join().ok().flatten())
+        .map(|(path, worker)| (path, worker.join()))
         .collect();
 
-    assert!(
-        results.len() >= 2,
-        "At least 2 archives should validate concurrently"
-    );
-
-    for (path, validated, failed) in &results {
-        assert_eq!(*failed, 0, "{} should have no failures", path);
-        assert!(*validated > 0, "{} should validate files", path);
+    let mut validated_archives = 0;
+    for (path, outcome) in outcomes {
+        let report = match outcome {
+            Ok(Ok(report)) => report,
+            Ok(Err((stage, err))) => panic!("{}: {} failed: {:?}", path, stage, err),
+            Err(payload) => {
+                let message = payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .unwrap_or("<non-string panic payload>");
+                panic!("{}: validation worker panicked: {}", path, message)
+            }
+        };
+        assert!(
+            report.failed().is_empty(),
+            "{} should have no failures, got {:?}",
+            path,
+            report.failed()
+        );
+        assert!(report.validated() > 0, "{} should validate files", path);
+        validated_archives += 1;
     }
+
+    assert_eq!(
+        validated_archives,
+        archives.len(),
+        "every enabled input must produce exactly one clean report"
+    );
 
     println!(
         "✓ Concurrent different archives: {} archives validated",
-        results.len()
+        validated_archives
     );
 }
 
