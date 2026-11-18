@@ -109,3 +109,36 @@ with the facade and its best-effort `Drop`-finalize intact. The removal was not 
 schedulable as written: the typed handles are implemented by *wrapping* `Archive`
 (`ReadArchive { inner: Archive }`), so removing the facade needs the backend split AD 0053's D2
 describes and nobody has built. Tracked as ticgit `9448d8`.
+
+## Amendment (2026-11-18, the facade removal is owned by open ticgit `3eb4c5dc`)
+
+The amendment above ends "Tracked as ticgit `9448d8`." That ticket, `9448d81e`, was closed as
+resolved on 2026-09-10 with its fourth criterion — the removal — explicitly not done ("The removal
+is criterion 4 and is still not done"), so the pointer has since named a closed ticket for open
+work.
+
+**Owner.** The removal of the legacy `Archive` facade — AD-0053 D2 migration step 4, which also
+retires the facade's best-effort `Drop`-finalize that this record's Migration / Follow-up section
+keeps for source compatibility — is owned by ticgit `3eb4c5dc-ae44-447e-8d1c-d1cd34aaad49`, "Remove
+the legacy `Archive` facade and the `v2-api` feature flag (AD-0053 D2 migration step 4)", filed
+2026-11-18 and open in the `blocked` state.
+
+**Blockers.** Both must clear before the removal can land:
+
+1. **Ticket `7dd69d12-b8f8-49bf-bb89-aa8a5457780c`.** Five `Archive` methods have no v2
+   counterpart: `open_sfx_with_limits`, `open_at_offset_with_limits`,
+   `open_with_sfx_progress_and_limits`, `payload_access` and `commit_changes_with_warnings`. Each
+   needs either a counterpart on the typed handles or a recorded decision that it is deliberately
+   not carried over; until then the facade is the only way to call them.
+2. **The 0.5.0 deprecations ship first.** 65 of the facade's 70 public methods carry
+   `#[deprecated(since = "0.5.0", ...)]`, but `Cargo.toml` still reads `0.4.0`, so no released
+   version carries them yet. The deprecation and the removal must not ride one release, so the
+   removal can land no earlier than the release after 0.5.0.
+
+**One premise of the amendment above has also moved.** It said the removal "needs the backend split
+AD 0053's D2 describes and nobody has built", because the typed handles were then built by wrapping
+`Archive`. Ticket `9448d81e` built it on 2026-09-10 (recorded in AD-0053's amendment of that date):
+the implementation moved into the crate-private `ArchiveState`, `Archive` became
+`pub struct Archive { state: ArchiveState }` with one-line forwarders, and `ReadArchive`,
+`WriteArchive` and `ModifyArchive` now hold an `ArchiveState` directly. The structural obstacle is
+gone; the two blockers above are what remain.
