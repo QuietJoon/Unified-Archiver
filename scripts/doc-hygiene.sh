@@ -26,12 +26,23 @@
 # shrink, and may not grow. Growing one is the exact event R2 exists to prevent, so
 # the remedy is to write the successor record, never to bump the pin.
 #
-# Exit 0 clean, 1 on a finding, 2 on a usage or environment error.
+# Exit 0 clean, 1 on a finding, 2 on a usage or environment error. A missing or
+# unreadable input is an environment error: a rule that read nothing has not passed.
 
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repo_root}" || { echo "cannot cd to ${repo_root}" >&2; exit 2; }
+
+env_error() { echo "doc-hygiene: $*" >&2; exit 2; }
+
+# Every input is required. Presence is checked here; a read failure is caught
+# where each input is read, because an `if` condition or a process substitution
+# hides a failing command from set -e.
+[[ -d docs/records ]] || env_error "required directory docs/records is missing"
+for required in docs/backlog.md docs/project/open-issues.md; do
+    [[ -f "${required}" ]] || env_error "required file ${required} is missing"
+done
 
 MAX_AMENDMENTS=5
 MAX_LINES=400
@@ -53,9 +64,15 @@ fail() { findings=$((findings + 1)); echo "FINDING: $*"; }
 pin_for() { awk -F'\t' -v k="$1" '$1==k {print $2"\t"$3; found=1} END{if(!found) print ""}' <<<"${PINNED}"; }
 
 echo "== R2: record amendment cap =="
+records="$(find docs/records -maxdepth 1 -name '*.md' ! -name '*.ko.md' | sort)" \
+    || env_error "cannot list docs/records"
+[[ -n "${records}" ]] || env_error "docs/records holds no records"
 while IFS= read -r f; do
     base="$(basename "${f}")"
-    n="$(grep -c '^## Amendment' "${f}" || true)"
+    # grep -c exits 1 for a count of zero; only a higher status is a read error.
+    grep_status=0
+    n="$(grep -c '^## Amendment' "${f}")" || grep_status=$?
+    (( grep_status <= 1 )) || env_error "cannot read ${f} (grep exit ${grep_status})"
     l="$(wc -l < "${f}" | tr -d ' ')"
     pin="$(pin_for "${base}")"
     if [[ -n "${pin}" ]]; then
@@ -80,30 +97,34 @@ while IFS= read -r f; do
         fail "${base} is ${l} lines (cap ${MAX_LINES})."
         note "Its next correction must be a focused successor record."
     fi
-done < <(find docs/records -maxdepth 1 -name '*.md' ! -name '*.ko.md' | sort)
+done <<<"${records}"
 
 echo "== R1: live registers hold live work =="
 python3 -B scripts/test_doc_hygiene.py
-if grep -q '^## Closed since the previous run' docs/backlog.md 2>/dev/null; then
+python3 -B scripts/test_doc_hygiene_inputs.py
+# grep -q exits 1 for no match; only a higher status is a read error.
+backlog_status=0
+grep -q '^## Closed since the previous run' docs/backlog.md || backlog_status=$?
+if (( backlog_status == 0 )); then
     fail "docs/backlog.md has regrown a 'Closed since the previous run' section."
     note "/reopen's contract specifies upsert and remove only; this section is not in it."
     note "Remedy: move the discharged entries to docs/backlog-archive.md. Check first that"
     note "none is owned by an open TicGit ticket — at the 2026-09-13 pass, 16 open tickets"
     note "had no live entry because theirs had been filed as closed."
+elif (( backlog_status > 1 )); then
+    env_error "cannot read docs/backlog.md (grep exit ${backlog_status})"
 fi
 
-if [[ -f docs/project/open-issues.md ]]; then
-    # Zero R1 exemptions as of 2026-10-19. Ambiguous terminal entries must declare
-    # their remaining work; historical prose is not a grandfathering mechanism.
-    # A checker read/usage error propagates as exit 2 through set -e.
-    r1_findings="$(python3 -B scripts/doc_hygiene_r1.py docs/project/open-issues.md)"
-    if [[ -n "${r1_findings}" ]]; then
-        while IFS= read -r finding; do
-            fail "${finding}"
-        done <<<"${r1_findings}"
-        note "See docs/records/README.md, 'Open-issue completion declarations (R1)'."
-        note "Preserve per-box evidence comments when moving a discharged entry."
-    fi
+# Zero R1 exemptions as of 2026-10-19. Ambiguous terminal entries must declare
+# their remaining work; historical prose is not a grandfathering mechanism.
+# A checker read/usage error propagates as exit 2 through set -e.
+r1_findings="$(python3 -B scripts/doc_hygiene_r1.py docs/project/open-issues.md)"
+if [[ -n "${r1_findings}" ]]; then
+    while IFS= read -r finding; do
+        fail "${finding}"
+    done <<<"${r1_findings}"
+    note "See docs/records/README.md, 'Open-issue completion declarations (R1)'."
+    note "Preserve per-box evidence comments when moving a discharged entry."
 fi
 
 echo
