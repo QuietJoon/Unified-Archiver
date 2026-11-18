@@ -120,6 +120,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are complete; `MissingVolume` when they show a gap (an incomplete set was refused before too, as
   `OperationBlocked`). A lone `.001` is not a set and keeps the parser's own handling.
 
+- **A 7z member coded with a method this build cannot decode is `CodecUnavailable`, not
+  `Format`** (ticgit `1d8e9e75`). The sevenz-rust2 build this crate links has no Deflate,
+  Deflate64, zstd, Brotli or LZ4 coder. Such an archive lists normally; extraction, and any other
+  route that builds the block's decoder (an encoded header included), used to fail with `Format`,
+  which reads as damage. It now fails with `ArchiveError::CodecUnavailable` on every read route. A
+  caller matching `Format` for these archives has to match `CodecUnavailable` instead.
+
+- **A 7z payload that fails to decode is `Corruption`, not `Io`** (ticgit `f748a5fc`). An error the
+  entry's decoder raises while a member's payload is read (lzma-rust2's `dist overflow` or
+  `end reached but not decoder finished`, sevenz-rust2's checksum failure) is now `Corruption`
+  naming the entry, on `extract_all`, the selective calls, `extract_file`, `extract_to_memory`,
+  `extract_to_stream` and `validate_integrity`. A failed read of the archive file underneath the
+  decoder stays `Io`. The v2 member-fingerprint scan does not follow this rule yet.
+
 ### Added
 
 - `v2::ReadArchive::resolve_member_fingerprints` resolves selected listing IDs,
@@ -174,6 +188,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a caller who does not care about defects should not have to.
 
 ### Fixed
+
+- **ZIP extraction restores directory modes and times** (ticgit `9dd5ac1d`). `preserve_permissions`
+  and `preserve_times` now reach explicit directory entries, applied after the walk, deepest
+  directory first, as the 7z backend already did. A directory record whose mode carries no
+  permission bits keeps the mode it was created with.
+
+- **An interrupted read is retried** (ticgit `039fc634`). Creating an archive from a caller's
+  reader (ZIP, 7z, TAR), committing a modify with reader entries, the CRC and ZIP AES drains, and
+  SFX payload staging retry `ErrorKind::Interrupted` instead of failing the entry and leaving the
+  writer unusable. Every other read error keeps its variant and operation.
+
+- **libarchive entry readers keep a failed read failed** (ticgit `5b48b94b`). A read after a
+  decoder failure returns the same error instead of `Ok(0)`, so a payload cut short by a decoder
+  failure no longer reads as a short, complete one.
+
+- **`commit_changes` replays retained entries from one walk of the source** (ticgit `2adc0839`).
+  Each retained file used to reopen the source from its first header, so a rewrite grew with the
+  square of the entry count (a 4,400-entry ZIP took 32.4 s in a debug build; it now takes 0.25 s).
+  Rewritten ZIP output is byte-identical to before.
+
+- **A retained directory that is also queued for addition is written once** (ticgit `b72770b9`),
+  with the retained entry's metadata. A ZIP rewrite with metadata preservation used to fail with
+  the writer's duplicate-name refusal.
+
+- **A RAR member-fingerprint scan names a volume that goes missing mid-walk** (ticgit `e14287ce`).
+  The scan restored UnRAR's volume callback without its context after each selected member, so a
+  volume missing past the first member surfaced as `MissingVolume` with no volume named.
+
+- **A split archive opened under a different letter case counts its first volume once** (ticgit
+  `8e671ef0`), and the expected-name diagnostics of a split set no longer depend on directory
+  listing order (ticgit `35d045a8`).
+
+- **End-relative seeks on a volume chain of 2^63 bytes or more work** (ticgit `dd01a1eb`). They
+  were refused as a negative position.
+
+- **Error messages name public methods** (ticgit `89665f0c`). The duplicate-path refusals of
+  `extract_file` and `extract_files`, the SFX staging refusal and the drop-time finalize warning no
+  longer name the crate-internal `ArchiveState`.
 
 - **ZIP and 7z bulk extraction report skipped special entries** (ticgit
   `af16a63a`). Selected FIFO, socket, device, and unknown special modes now return
