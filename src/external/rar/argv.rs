@@ -308,12 +308,6 @@ fn is_known_compression_flag(flag: &str) -> bool {
     matches!(flag, "-m0" | "-m1" | "-m2" | "-m3" | "-m4" | "-m5")
 }
 
-/// Render an argument vector for logging or for embedding in an error,
-/// with any `-hp…` element replaced by [`REDACTED_PASSWORD_ARG`].
-///
-/// This is the **only** sanctioned way to turn the vector into text.
-/// Formatting the raw `Vec<OsString>` with `{:?}` would write the
-/// password into logs and error strings.
 /// Remove an invocation's password from text captured from the child
 /// process, before that text is stored in an error (R0002-0012).
 ///
@@ -323,36 +317,98 @@ fn is_known_compression_flag(flag: &str) -> bool {
 /// into an error value that the caller is expected to log. That is the same
 /// credential, on the same boundary, arriving from the other direction.
 ///
-/// Two passes, because either alone leaves a hole. `-hp…` tokens are rewritten
-/// whole, which catches an echoed switch even if the password does not match
-/// what we passed (a shell-mangled or re-quoted form). Then every remaining
-/// occurrence of the password itself is replaced, which catches output that
-/// names the credential without the switch.
+/// Two passes, in this order:
+///
+/// 1. Every occurrence of the password as passed, overlapping occurrences
+///    included, is replaced by [`REDACTED_PASSWORD_VALUE`]; a run of
+///    occurrences that overlap one another becomes one marker. It runs
+///    first, on the text as given, so it matches the whole password, spaces
+///    included, with or without the switch in front of it. Counting the
+///    overlapping occurrences removes every character of the password even
+///    where it also matches at an earlier position, as a password that
+///    repeats the switch letters in front of it does.
+/// 2. Every echoed `-hp` switch is replaced by [`REDACTED_PASSWORD_ARG`]
+///    together with the rest of its line. This covers an echo whose payload
+///    is not the password as passed — re-quoted, escaped, or from a call
+///    with no password to match. [`build`] refuses CR and LF in a password,
+///    so the payload ends at the line break at the latest. What follows the
+///    switch on its line is normally the rest of the command line, which the
+///    error already carries in redacted form. A `-hp` counts as a switch
+///    unless a letter or digit precedes it, so a quoted or bracketed echo is
+///    covered while a word such as `my-hpfile.txt` is left alone.
+///
+/// Give it the complete captured text and cut any excerpt from the result,
+/// never the reverse, so both passes see every occurrence whole (see
+/// [`super::session::create_archive`]).
 ///
 /// A very short password degrades the message — a one-character password
 /// replaces that character everywhere. That is the acceptable direction: the
 /// result is a less useful diagnostic, never a leaked one.
 pub fn redact_password_text(text: &str, password: Option<&str>) -> String {
-    let mut out = text
-        .split_inclusive(char::is_whitespace)
-        .map(|token| {
-            if token.trim_end().starts_with("-hp") {
-                let trailing = &token[token.trim_end().len()..];
-                format!("{REDACTED_PASSWORD_ARG}{trailing}")
-            } else {
-                token.to_string()
-            }
-        })
-        .collect::<String>();
+    let text = match password {
+        Some(password) if !password.is_empty() => replace_every_occurrence(text, password),
+        _ => text.to_owned(),
+    };
 
-    if let Some(password) = password
-        && !password.is_empty()
-    {
-        out = out.replace(password, REDACTED_PASSWORD_VALUE);
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(start) = find_echoed_switch(rest) {
+        out.push_str(&rest[..start]);
+        out.push_str(REDACTED_PASSWORD_ARG);
+        let switch = &rest[start..];
+        rest = &switch[switch.find(['\r', '\n']).unwrap_or(switch.len())..];
     }
+    out.push_str(rest);
     out
 }
 
+/// `text` with every character that lies inside an occurrence of `password`
+/// replaced, overlapping occurrences included: one
+/// [`REDACTED_PASSWORD_VALUE`] per run of occurrences that overlap one
+/// another, so adjacent occurrences keep a marker each, as with
+/// [`str::replace`]. `password` must not be empty.
+fn replace_every_occurrence(text: &str, password: &str) -> String {
+    // Offset of the password's second character: the next search starts
+    // there, so an occurrence overlapping the previous one is still found.
+    let step = password
+        .char_indices()
+        .nth(1)
+        .map_or(password.len(), |(at, _)| at);
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut run_end = 0;
+    let mut from = 0;
+    while let Some(found) = text[from..].find(password) {
+        let start = from + found;
+        if start >= run_end {
+            out.push_str(&text[copied..start]);
+            out.push_str(REDACTED_PASSWORD_VALUE);
+        }
+        run_end = start + password.len();
+        copied = run_end;
+        from = start + step;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// Byte offset of the first `-hp` in `text` that no letter or digit
+/// precedes — the start of an echoed password switch.
+fn find_echoed_switch(text: &str) -> Option<usize> {
+    text.match_indices("-hp").map(|(at, _)| at).find(|&at| {
+        text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|before| !before.is_alphanumeric())
+    })
+}
+
+/// Render an argument vector for logging or for embedding in an error,
+/// with any `-hp…` element replaced by [`REDACTED_PASSWORD_ARG`].
+///
+/// This is the **only** sanctioned way to turn the vector into text.
+/// Formatting the raw `Vec<OsString>` with `{:?}` would write the
+/// password into logs and error strings.
 pub fn redact_argv(args: &[OsString]) -> Vec<String> {
     args.iter()
         .map(|arg| {
@@ -458,6 +514,112 @@ mod redaction_tests {
         // A switch we did not supply the value for is still redacted whole.
         let echoed = redact_password_text("used -hpsomethingelse here", None);
         assert!(!echoed.contains("somethingelse"), "got: {echoed}");
+    }
+
+    /// `build` accepts spaces in a password, so every word of it has to go,
+    /// whether it is echoed inside the switch or named on its own.
+    #[test]
+    fn child_output_loses_every_word_of_a_spaced_password() {
+        let scrubbed = redact_password_text(
+            "rar: cannot open a.txt\nargv was: rar a -m3 -hpcorrect horse -- out.rar a.txt\n",
+            Some("correct horse"),
+        );
+        for word in ["correct", "horse"] {
+            assert!(
+                !scrubbed.contains(word),
+                "'{word}' survived the scrub: {scrubbed}"
+            );
+        }
+        assert!(scrubbed.contains(REDACTED_PASSWORD_ARG), "{scrubbed}");
+        assert!(scrubbed.contains("cannot open a.txt"), "{scrubbed}");
+
+        let bare = redact_password_text(
+            "password 'correct horse battery staple' was rejected",
+            Some("correct horse battery staple"),
+        );
+        for word in ["correct", "horse", "battery", "staple"] {
+            assert!(!bare.contains(word), "'{word}' survived the scrub: {bare}");
+        }
+        assert!(bare.contains("was rejected"), "{bare}");
+    }
+
+    /// The whole password is matched before any switch is: a password with a
+    /// switch-shaped word inside it is still removed from its first word on.
+    #[test]
+    fn child_output_loses_a_password_that_contains_a_switch() {
+        let scrubbed = redact_password_text(
+            "password 'open -hpsesame' was rejected\nrar: done",
+            Some("open -hpsesame"),
+        );
+        assert_eq!(scrubbed, "password '<redacted>' was rejected\nrar: done");
+    }
+
+    /// A password may repeat the characters in front of it, so it can also
+    /// match at an earlier, overlapping position. Every character covered by
+    /// any match goes, so nothing of the echoed payload is left behind.
+    #[test]
+    fn child_output_loses_a_password_made_of_the_switch_letters() {
+        for (password, expected) in [
+            ("pp", "rar a -m3 -h<redacted> -r -- out.rar a.txt"),
+            ("ppp", "rar a -m3 -h<redacted> -r -- out.rar a.txt"),
+            ("hph", "rar a -m3 -<redacted> -r -- out.rar a.txt"),
+            ("hphp", "rar a -m3 -<redacted> -r -- out.rar a.txt"),
+            ("-hp-", "rar a -m3 <redacted> -r -- out.rar a.txt"),
+            (" -hp -", "rar a -m3<redacted> -r -- out.rar a.txt"),
+        ] {
+            let echoed = format!("rar a -m3 -hp{password} -r -- out.rar a.txt");
+            assert_eq!(
+                redact_password_text(&echoed, Some(password)),
+                expected,
+                "password {password:?}"
+            );
+        }
+
+        // The same holds for a bare mention that follows its own prefix.
+        assert_eq!(
+            redact_password_text("password 'xyxyxy' was rejected", Some("xyxy")),
+            "password '<redacted>' was rejected"
+        );
+    }
+
+    /// An echoed switch whose payload is not the password as passed — here
+    /// re-quoted the way the Windows command line carries
+    /// `-hptiger lily"moon` — is removed up to the end of its line, while the
+    /// lines around it stay readable.
+    #[test]
+    fn child_output_loses_a_requoted_switch_to_the_end_of_its_line() {
+        let text = "rar: cannot open a.txt\r\n\
+                    command line: rar a -m3 \"-hptiger lily\\\"moon\" -r -- out.rar a.txt\r\n\
+                    rar: no files to add\r\n";
+        for password in [Some("tiger lily\"moon"), None] {
+            let scrubbed = redact_password_text(text, password);
+            for word in ["tiger", "lily", "moon"] {
+                assert!(
+                    !scrubbed.contains(word),
+                    "'{word}' survived the scrub with password {password:?}: {scrubbed}"
+                );
+            }
+            assert!(scrubbed.contains(REDACTED_PASSWORD_ARG), "{scrubbed}");
+            assert_eq!(
+                scrubbed,
+                "rar: cannot open a.txt\r\n\
+                 command line: rar a -m3 \"-hp<redacted>\r\n\
+                 rar: no files to add\r\n",
+                "only the switch and the rest of its own line may go"
+            );
+        }
+
+        // Single-quoted in a diagnostic, with no password to match.
+        let quoted = redact_password_text("switch '-hpwrong guess' was rejected\nnext", None);
+        assert_eq!(quoted, "switch '-hp<redacted>\nnext");
+    }
+
+    /// A `-hp` that follows a letter or digit is part of a word, not a switch,
+    /// so a path that merely contains those characters stays readable.
+    #[test]
+    fn child_output_keeps_a_word_that_only_contains_the_switch_letters() {
+        let text = "rar: cannot open my-hpfile.txt\nrar: cannot open c:\\x-hp\\y.txt";
+        assert_eq!(redact_password_text(text, None), text);
     }
 }
 
