@@ -151,8 +151,13 @@ There is also `take_bounded(self, fallback: u64) -> io::Take<Self>`, which
 consumes the extractor and clamps it at `total_size()` or `fallback` when the
 size is unknown. It is the silent variant: `io::Take` reaches EOF at the limit
 and reports no error, so use it only when you layer it on
-`StreamBound::Unbounded` and are content with truncation, or when you compare
-the observed byte count against the expected size yourself.
+`StreamBound::Unbounded` and are content with truncation. It cannot signal
+over-emission either: `io::Take` stops at the limit without reading the next
+byte, so the wrapped extractor's `bytes_read()` equals the limit whether the
+entry ended there or had more bytes behind it, and comparing that count with
+the expected size never detects an overrun. For exact-size enforcement,
+extract with `StreamBound::DeclaredSize`, which reports over-production as an
+error instead of an EOF (see "Choose the bound" above).
 
 ## Plan for the backend you are on
 
