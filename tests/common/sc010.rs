@@ -51,7 +51,13 @@ pub const MAX_RATIO: f64 = 1.2;
 /// question. An absent baseline is now a setup error.
 pub const BASELINE_CANDIDATES: [&str; 2] = ["7zz", "7z"];
 
-/// Samples per side, and discarded warm-up passes (R0002-0081).
+/// Discarded warm-up passes and measured samples per side (R0002-0081).
+///
+/// `benches/extraction_ratio.rs` runs them as pairs that time both sides once
+/// and alternate which side goes first, so each order needs the same count:
+/// it rounds both up to the next even number, which makes 2 warm-up pairs and
+/// 6 measured pairs today (R0003-0064). Its baseline-startup probe has no
+/// order to balance and takes [`SAMPLES`] samples as written.
 pub const WARMUPS: usize = 1;
 pub const SAMPLES: usize = 5;
 
@@ -173,12 +179,15 @@ pub const RECORDED_ON: &str = "Apple arm64, macOS 25.6; 7-Zip 26.03 (arm64); \
 
 /// The defined SC-010 fixture set.
 ///
-/// Sizes are bounded deliberately: the comparison writes
-/// `total_bytes * (WARMUPS + SAMPLES) * 2` and is normally run against
-/// `/Volumes/Temp`, so a 1 GiB shape — which `research.md` prescribes for the
-/// full-scale measurement — would exhaust the destination before it finished.
-/// Each output directory is removed between samples, outside the timer, so
-/// peak usage stays near one fixture plus one extraction.
+/// Sizes are bounded deliberately. The bench extracts each shape once per
+/// side in every warm-up and measured pair, and rounds [`WARMUPS`] and
+/// [`SAMPLES`] up to even pair counts, so it writes
+/// `total_bytes * (WARMUPS.next_multiple_of(2) + SAMPLES.next_multiple_of(2)) * 2`:
+/// sixteen copies of each shape with today's constants. It is normally run
+/// against `/Volumes/Temp`, so a 1 GiB shape — which `research.md` prescribes
+/// for the full-scale measurement — would exhaust the destination before it
+/// finished. Each output directory is removed between samples, outside the
+/// timer, so peak usage stays near one fixture plus one extraction.
 ///
 /// The ratio is a function of average entry size, which the original
 /// single-shape fixture could not see: at ten entries the per-entry cost is
