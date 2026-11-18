@@ -153,30 +153,65 @@ fn test_open_encrypted_rar_without_password() {
 #[test]
 #[serial_test::file_serial(rar)]
 fn test_password_does_not_leak_in_errors() {
-    // Verify that passwords are not exposed in error messages.
+    // Verify that the caller's password is not exposed in the error raised
+    // when decryption with that password fails.
+    //
+    // R0003-0048: the error has to come from the decryption path. Asking for
+    // a member the archive does not contain fails at the member lookup,
+    // before the password is ever used, so it says nothing about the errors
+    // that matter. Extract a member that exists, with a password that is
+    // wrong for the fixture (its password is `test123`) and distinctive
+    // enough for a substring search to mean something.
+    const WRONG_PASSWORD: &str = "secretpassword123";
+    const MEMBER: &str = "test_file.txt";
+
     let archive = Archive::open_encrypted(
         fixtures_dir().join("test_encrypted_data.rar"),
-        "secretpassword123",
+        WRONG_PASSWORD,
     )
     .expect("open_encrypted defers password validation and must succeed (AD 0014)");
 
-    // Force an error by trying to extract a non-existent file.
+    // Headers are not encrypted, so the listing shows the member without a
+    // valid password; the extraction below therefore gets past the lookup.
+    let entries = archive
+        .list_files()
+        .expect("listing a RAR with non-encrypted headers must succeed");
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.path() == MEMBER && e.is_encrypted()),
+        "fixture must list {} as an encrypted member, got {:?}",
+        MEMBER,
+        entries.iter().map(|e| e.path()).collect::<Vec<_>>()
+    );
+
     let temp_dest = std::env::temp_dir().join("password_leak_test");
     fs::create_dir_all(&temp_dest).ok();
 
     let options = common::default_extraction_options(temp_dest.clone());
 
-    let outcome = archive.extract_file("nonexistent.txt", options);
+    let outcome = archive.extract_file(MEMBER, options);
     fs::remove_dir_all(&temp_dest).ok();
 
-    // Extracting a non-existent entry must fail, and the password must never
-    // appear in the resulting error message.
-    let err = outcome.expect_err("extracting a non-existent entry must fail");
-    let error_string = format!("{:?}", err);
+    // The extraction must fail as a password error, and the password must
+    // appear in neither the user-facing nor the debug rendering of it.
+    let err = outcome.expect_err("extracting an encrypted member with a wrong password must fail");
     assert!(
-        !error_string.contains("secretpassword123"),
-        "Password leaked in error message: {}",
-        error_string
+        matches!(err, ArchiveError::Password { .. }),
+        "a wrong password must surface as ArchiveError::Password, got {:?}",
+        err
+    );
+    let display = format!("{}", err);
+    let debug = format!("{:?}", err);
+    assert!(
+        !display.contains(WRONG_PASSWORD),
+        "Password leaked in the Display rendering of the error: {}",
+        display
+    );
+    assert!(
+        !debug.contains(WRONG_PASSWORD),
+        "Password leaked in the Debug rendering of the error: {}",
+        debug
     );
 }
 
