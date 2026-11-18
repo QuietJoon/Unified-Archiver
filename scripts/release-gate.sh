@@ -523,13 +523,13 @@ run_lane check-default cargo check --all-targets
 # 2026-09-10 to 2026-10-14 eleven documented snippets did not compile and
 # nothing said so.
 #
-# Two commands in one lane, because the second means nothing without the
-# first. The test compiles against the rlib `cargo build` leaves in the profile
-# directory. `cargo test` rebuilds the library under deps/ but never refreshes
-# that copy, so without the build the lane would check the manual against
-# whatever crate the last `cargo build` produced. The test refuses an rlib
-# older than the sources, so a missing build turns this lane red, not
-# silently green.
+# The test builds the library itself (`cargo build --lib`, with the test
+# binary's own features and profile) and type-checks the snippets against the
+# metadata and dependency directories cargo's JSON report names for that
+# build. It refuses metadata that names another checkout's src/lib.rs, a
+# feature set other than its own, or inputs newer than the build, so a stale or
+# foreign library turns this lane red, not silently green (R0003-0017). The
+# leading `cargo build` predates that and is now redundant but harmless.
 #
 # Default features, not --all-features: the user manual is written for the
 # crate `cargo add` gives a reader, and --all-features adds only
