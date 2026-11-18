@@ -853,8 +853,9 @@ Each is a real boundary defect:
 - **Source:** R0076-0072, 0073 (Review 0076)
 - **Date:** 2026-05-01
 - **Decision:** ACCEPT (Phase 2 routing — auto mode default, design-level fix)
-- **Status:** OPEN, **narrowed 2026-08-21** — the shell-out around the two design holes was
-  hardened (ticgit `642488a0`, closed), but **neither of the two holes this entry names is
+- **Status:** OPEN, **narrowed 2026-08-21**, **deferred by owner ruling 2026-09-01** (open owner:
+  ticgit `e69bb2e8`, blocked; see the update of 2026-11-18) — the shell-out around the two design
+  holes was hardened (ticgit `642488a0`, closed), but **neither of the two holes this entry names is
   closed**. What landed: `src/external/rar/` split into `argv` / `discovery` / `version` / `exit` /
   `runner` / `session` / `error`; arguments assembled as a `Vec<OsString>` handed to the process API
   with a `--` sentinel and leading-dash paths re-rooted, so there is no command string and no
@@ -872,6 +873,40 @@ Each is a real boundary defect:
   `output` and `entries` and no cwd or base-path field, no `-ep`/`-ep1` switch is emitted, and
   nothing in the module documents which archive layout v0.4 promises. Required Action 3 —
   `tests/integration/external_rar_layout.rs` does not exist.
+
+### Update (2026-11-18) — deferred by owner ruling, and owned by an open ticket
+
+Until this update the Status line named only ticgit `642488a0`, which was closed `resolved` on
+2026-08-21 ("Hardened and closed 2026-08-21, fallback included"). That ticket's criteria were
+argument quoting, exit codes and binary detection; none of the three Required Actions below was in
+its scope, so its closure did not discharge this entry, and from then until this update no open
+ticket owned what remains. The entry and TicGit therefore disagreed, which ticgit `3d5ebbb6` reported.
+
+**The remaining work is deferred by owner ruling.** On 2026-09-01 the project owner ruled that both
+remaining design items — Required Action 1 (output staging and installation) and Required Action 2
+(a path-layout policy) — stay deferred, priority unchanged. The ruling is recorded in
+`docs/backlog-archive.md`, entry "External RAR creator design hardening — partial (ticgit
+`642488`)". Its grounds: the module compiles only under
+`cfg(all(target_os = "windows", feature = "external-rar-create"))`, the feature is in neither
+`default` nor `full`, nothing inside the crate calls it, and no version of the crate has been
+published to a registry. Required Action 3 (the layout test) covers the same work and needs a
+Windows host with a real `rar`, so it waits with them; the owner's standing hold on
+Windows-dependent work keeps all three parked. The 2026-09-02 preamble paragraph at the top of this
+register already said these items are open "by an owner deferral ruling rather than by oversight";
+this update records the ruling, its date and who made it in the entry itself.
+
+**Owner.** Ticket `e69bb2e8-7fb9-4d1d-8d50-efcff1fb7e5d`, filed 2026-11-18, owns all three Required
+Actions and is open in the `blocked` state until the owner lifts the 2026-09-01 deferral and the
+Windows hold. The Status stays OPEN: the work is unfinished and deferred rather than declined, and
+its owning ticket is open, so the entry and the ticket now say the same thing.
+
+**Re-read at HEAD on 2026-11-18** rather than carried forward from 2026-08-21: the comment in
+`create_archive` (`src/external/rar/session.rs`) still names the output installation step as "the
+remaining half of OI-0076-006"; the request type is now `argv::AddArgv` (the separate
+`CreateRequest` described in the Status line was merged into it by ticgit `a5b31f`), its fields are
+still `compression_flag`, `password`, `recurse`, `output` and `entries`, and nothing under
+`src/external/` sets a path layout; `tests/integration/external_rar_layout.rs` does not exist. All
+three Verification boxes therefore stay unticked.
 
 ### Problem
 
