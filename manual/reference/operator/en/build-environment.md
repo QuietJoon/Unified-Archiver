@@ -16,7 +16,7 @@ sources:
   - { id: open-issues, resource: docs/project/open-issues.md }
   - { id: libarchive-bindings, resource: src/ffi/libarchive.rs }
   - { id: libarchive-writer, resource: src/ffi/libarchive_wrapper/writer.rs }
-  - { id: cargo-config, resource: .cargo/config.toml }
+  - { id: cargo-config, resource: .cargo/config.toml.example }
   - { id: test-config, resource: tests/common/config.rs }
 synced_hash: 1a10c1623050066b404239ca9a7880ec79043277745ff1f0e3d0be0569173442
 ---
@@ -202,9 +202,9 @@ Per-format detail is in
 All native artifacts — UnRAR object files and the static `unrar` library — are written
 under `OUT_DIR`. The vendored source tree is left untouched by the build.
 
-The repository ships `.cargo/config.toml.example`, not a working `.cargo/config.toml`.
-The real file is machine-local and git-ignored, so a fresh clone builds into `./target`
-with no configuration at all. Copy the example and edit it only if you want a shared
+The repository ships `.cargo/config.toml.example`, not a working configuration: the
+real `config.toml` beside it is machine-local and git-ignored, so a fresh clone builds
+into `./target` with no configuration at all. Copy the example and edit it only if you want a shared
 target directory; because `[build]` `target-dir` there is an absolute path, a value
 that is not writable on your machine makes Cargo fail before it compiles anything.
 
