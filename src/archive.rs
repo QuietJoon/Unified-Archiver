@@ -543,7 +543,7 @@ fn stage_sfx_payload(
                     "staging the {payload_size}-byte SFX payload needs more free space than \
                      {} has available ({available} bytes); the payload can be read in place \
                      without staging for archive formats that support it — see \
-                     ArchiveState::payload_access",
+                     Archive::payload_access()",
                     staging_dir.display()
                 ),
             ));
@@ -2361,8 +2361,8 @@ impl ArchiveState {
             // instead of returning `Ok(())`. Mark the handle finalized on
             // the failure path too — the caller *did* call `finish()` and
             // already holds the error, so letting `Drop` re-enter would
-            // print the "silent finalize during Drop … Call
-            // Archive::finish()" advice to someone who followed it.
+            // print the "silent finalize during Drop … Call finish() or
+            // close()" advice to someone who followed it.
             let result = finalize_write_backend(&mut self.backend);
             self.finalized = true;
             result?;
@@ -2478,7 +2478,8 @@ impl Drop for ArchiveState {
             } else if let Err(e) = finalize_write_backend(&mut self.backend) {
                 eprintln!(
                     "unified-archive: silent finalize during Drop for `{}` failed: {}. \
-                     Call ArchiveState::finish() / ArchiveState::close() to surface this error explicitly.",
+                     Call finish() or close() on the handle before dropping it to surface this \
+                     error explicitly.",
                     self.path.display(),
                     e
                 );
