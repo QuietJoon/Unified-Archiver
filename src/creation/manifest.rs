@@ -329,10 +329,20 @@ impl SourceManifest {
     /// walk observed the mtime and mode of *each* directory, and a
     /// non-empty directory that contributes no entry loses that
     /// metadata for good (extraction then recreates it with whatever
-    /// defaults the extractor picks). The libarchive backend carries the
-    /// recorded mtime/mode; the ZIP writer has no metadata-carrying
-    /// directory emit yet, so ZIP directory entries still land with the
-    /// writer's default options.
+    /// defaults the extractor picks). Both backends receive the recorded
+    /// mtime and mode through their `add_directory_entry_with_metadata`
+    /// (DCR-013), and each stores what its format can represent. The ZIP
+    /// writer stores the mtime as a DOS timestamp, with two-second
+    /// granularity, skips an mtime outside the DOS-timestamp range rather
+    /// than clamping it, and applies the mode only on Unix, because the
+    /// external attributes are only meaningful with a Unix host
+    /// indicator. The libarchive writer sets both on the entry it writes,
+    /// and the target format's header decides what survives and at what
+    /// precision. Where the walk recorded no value (there is no mode off
+    /// Unix), the libarchive writer substitutes wall-clock time and
+    /// `0o755`, and the ZIP writer keeps its default options. Each
+    /// writer's method documents its own limits; this is a summary, not
+    /// the authority.
     ///
     /// Entries are emitted in walk order, so a directory always
     /// precedes its contents — including the source root itself, whose
