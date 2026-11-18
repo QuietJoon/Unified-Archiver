@@ -29,6 +29,9 @@
 //!
 //! Usage:
 //!   cargo run --example archive_crc -- <archive_file> [--digest]
+//!
+//! Exits with status 1 when the archive cannot be opened or listed, or when
+//! the archive CRC or the requested digest cannot be computed.
 
 #![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::env;
@@ -55,6 +58,11 @@ fn main() {
 
     let archive_path = positional[0];
     println!("Opening archive: {}\n", archive_path);
+
+    // R0003-0067: a value this run was asked for that cannot be computed
+    // fails the run, as the open and list failures below do. The flag lets
+    // `--digest` still run after a failed archive CRC, so both errors print.
+    let mut computation_failed = false;
 
     match Archive::open(archive_path) {
         Ok(archive) => {
@@ -135,6 +143,7 @@ fn main() {
                         }
                         Err(e) => {
                             eprintln!("Failed to calculate archive CRC: {:?}", e);
+                            computation_failed = true;
                         }
                     }
 
@@ -188,6 +197,7 @@ fn main() {
                             }
                             Err(e) => {
                                 eprintln!("Failed to calculate content digest: {:?}", e);
+                                computation_failed = true;
                             }
                         }
                     }
@@ -202,5 +212,9 @@ fn main() {
             eprintln!("Failed to open archive: {:?}", e);
             std::process::exit(1);
         }
+    }
+
+    if computation_failed {
+        std::process::exit(1);
     }
 }
