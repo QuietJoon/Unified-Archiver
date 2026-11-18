@@ -146,9 +146,30 @@ fn contract_metadata_entry_ids_sequential() {
 
 #[test]
 fn contract_metadata_consistent_across_formats() {
-    // The same content archived in different formats should have consistent metadata
+    // The same content archived in different formats should have consistent metadata.
+    //
+    // R0003-0071: the TAR half used to assert only a non-empty listing, so a
+    // TAR member with the wrong name, the wrong size, or no relation to the
+    // ZIP's passed. `test.zip` and `test.tar` both carry the fixtures' shared
+    // payload as `test_file.txt`, 18 bytes, so that member is compared field
+    // by field. It is looked up by name rather than by comparing whole
+    // listings: `test.tar` also holds a `._test_file.txt` AppleDouble record,
+    // which libarchive folds into metadata on macOS and may list as its own
+    // member elsewhere.
+    const SHARED_MEMBER: &str = "test_file.txt";
     let zip = Archive::open(fixture("test.zip")).unwrap();
     let zip_entries = zip.list_files().unwrap();
+    let zip_member = zip_entries
+        .iter()
+        .find(|e| e.path() == SHARED_MEMBER)
+        .unwrap_or_else(|| panic!("test.zip must list '{SHARED_MEMBER}': {zip_entries:?}"));
+    // Anchored to the fixture, so both listings being wrong the same way
+    // cannot pass the comparison below.
+    assert_eq!(
+        (zip_member.size(), zip_member.entry_type()),
+        (Some(18), unified_archive::EntryType::File),
+        "test.zip's '{SHARED_MEMBER}' is an 18-byte regular file"
+    );
 
     // Only the TAR half needs libarchive. Gating the whole test would take the
     // ZIP size assertions below out of the minimal profile and leave the lane
@@ -157,10 +178,46 @@ fn contract_metadata_consistent_across_formats() {
     {
         let tar = Archive::open(fixture("test.tar")).unwrap();
         let tar_entries = tar.list_files().unwrap();
-        assert!(!tar_entries.is_empty());
+        let tar_member = tar_entries
+            .iter()
+            .find(|e| e.path() == SHARED_MEMBER)
+            .unwrap_or_else(|| panic!("test.tar must list '{SHARED_MEMBER}': {tar_entries:?}"));
+
+        assert_eq!(
+            (
+                tar_member.path(),
+                tar_member.size(),
+                tar_member.entry_type()
+            ),
+            (
+                zip_member.path(),
+                zip_member.size(),
+                zip_member.entry_type()
+            ),
+            "TAR and ZIP must agree on path, size and entry type of the shared member"
+        );
+        // TAR stores no checksum, so a TAR CRC-32 is optional; one that is
+        // reported must agree with the ZIP's stored value.
+        if let Some(tar_crc) = tar_member.crc32() {
+            assert_eq!(
+                Some(tar_crc),
+                zip_member.crc32(),
+                "a CRC-32 reported for the TAR member must match the ZIP's"
+            );
+        }
+        // Modification times agree within ZIP's documented two-second DOS
+        // granularity; TAR keeps whole (or finer) seconds.
+        let zip_mtime = zip_member.modified().expect("ZIP member records an mtime");
+        let tar_mtime = tar_member.modified().expect("TAR member records an mtime");
+        let skew = zip_mtime
+            .duration_since(tar_mtime)
+            .unwrap_or_else(|e| e.duration());
+        assert!(
+            skew <= std::time::Duration::from_secs(2),
+            "TAR and ZIP modification times differ by {skew:?}, beyond the 2 s ZIP granularity"
+        );
     }
 
-    // Both should contain files (may differ in exact entries due to format differences)
     assert!(!zip_entries.is_empty());
 
     // File entries should have non-None sizes
@@ -312,27 +369,24 @@ fn contract_validate_integrity_valid_zip() {
 #[cfg(feature = "integrity")]
 #[test]
 fn contract_validate_integrity_corrupted_zip() {
-    let archive = Archive::open(fixture("corrupted_crc.zip"));
-    match archive {
-        Ok(archive) => {
-            let report = archive.validate_integrity();
-            match report {
-                Ok(report) => {
-                    // Corrupted archive should be detected
-                    assert!(
-                        !report.failed().is_empty() || report.validated() < report.total_entries(),
-                        "Corrupted archive should fail integrity check"
-                    );
-                }
-                Err(_) => {
-                    // Error during validation is also acceptable for corrupted archives
-                }
-            }
-        }
-        Err(_) => {
-            // If the archive can't even be opened, that's acceptable
-        }
-    }
+    // R0003-0051: this used to accept an open failure and a validation error
+    // as readily as a report, so a missing fixture or a validation that broke
+    // for an unrelated reason passed without an assertion running.
+    //
+    // `corrupted_crc.zip` has an intact central directory and one member,
+    // `corrupt_test.txt`, whose stored CRC-32 does not match its data. It
+    // must open, validation must complete (a damaged payload is a report
+    // entry, not an error), and the report must name exactly that member.
+    let archive = Archive::open(fixture("corrupted_crc.zip"))
+        .expect("corrupted_crc.zip has an intact central directory and must open");
+    let report = archive
+        .validate_integrity()
+        .expect("validation must complete: a damaged payload is reported, not raised");
+    assert_eq!(
+        report.failed(),
+        vec!["corrupt_test.txt".to_string()],
+        "the report must name exactly the CRC-damaged member"
+    );
 }
 
 #[cfg(feature = "integrity")]

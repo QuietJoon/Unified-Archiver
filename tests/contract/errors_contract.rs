@@ -71,21 +71,42 @@ fn contract_unsupported_operation_for_rar_modify() {
     );
 }
 
-#[cfg(feature = "integrity")]
+/// R0003-0051: every assertion here used to sit behind a successful open
+/// and a successful `validate_integrity()`, with "some backends may reject
+/// at open time — that's also acceptable" as the fallback. A missing
+/// fixture, an unrelated open failure, or a validation that broke with an
+/// I/O error all passed without an assertion running.
+///
+/// The fixture's damage is known: `corrupted_crc.zip` has an intact central
+/// directory and one member, `corrupt_test.txt`, whose stored CRC-32 does
+/// not match its data. So it must open, and reading that member must
+/// surface the errors contract's data-integrity variant — `Corruption`
+/// naming the member — rather than `Io`, another variant, or data. The ZIP
+/// in-memory read checks the stored CRC-32 on every call, so no option is
+/// involved and no feature beyond the ZIP reader is needed. The validation
+/// report for the same fixture is the inspection contract's
+/// `contract_validate_integrity_corrupted_zip`.
 #[test]
 fn contract_corruption_error_for_corrupted_archive() {
-    let archive = Archive::open(fixture("corrupted_crc.zip"));
-    if let Ok(archive) = archive {
-        // If it opens, integrity check should detect corruption
-        let report = archive.validate_integrity();
-        if let Ok(report) = report {
+    let archive = Archive::open(fixture("corrupted_crc.zip"))
+        .expect("corrupted_crc.zip has an intact central directory and must open");
+    let err = archive
+        .extract_to_memory("corrupt_test.txt")
+        .expect_err("a member that fails its stored CRC-32 must not read back as data");
+
+    match &err {
+        ArchiveError::Corruption { path, details } => {
+            assert_eq!(
+                path, "corrupt_test.txt",
+                "Corruption must name the damaged member: {err:?}"
+            );
             assert!(
-                !report.failed().is_empty() || report.validated() < report.total_entries(),
-                "Corrupted archive should have integrity issues"
+                details.contains("CRC32 mismatch"),
+                "Corruption details must report the CRC-32 mismatch: {err:?}"
             );
         }
+        other => panic!("Expected Corruption for the CRC-damaged member, got: {other:?}"),
     }
-    // Some backends may reject at open time — that's also acceptable
 }
 
 /// R0001-0091: the traversal lookup used to be assigned to `_result` and
