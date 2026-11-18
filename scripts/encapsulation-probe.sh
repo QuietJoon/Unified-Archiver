@@ -37,6 +37,25 @@ trap 'rm -rf "$SCRATCH"' EXIT
 command -v cargo >/dev/null 2>&1 || { echo "cargo not on PATH" >&2; exit 2; }
 mkdir -p "$SCRATCH/src/bin" || { echo "cannot create $SCRATCH/src/bin" >&2; exit 2; }
 
+# The manifest names this checkout in a TOML basic string, where `\` and `"`
+# are syntax and control characters may not appear raw. Escape exactly those
+# and copy every other byte unchanged, so the dependency path is this checkout
+# byte for byte, whatever characters its directory names contain.
+toml_basic_string() {
+    local LC_ALL=C
+    local s="$1" out='' c i
+    for (( i = 0; i < ${#s}; i++ )); do
+        c="${s:i:1}"
+        case "$c" in
+            \\ | '"') out+="\\$c" ;;
+            [[:cntrl:]]) printf -v c '\\u%04X' "'$c"; out+="$c" ;;
+            *) out+="$c" ;;
+        esac
+    done
+    printf '"%s"' "$out"
+}
+REPO_TOML="$(toml_basic_string "$REPO")"
+
 cat > "$SCRATCH/Cargo.toml" <<EOF
 [package]
 name = "encapsulation-probe"
@@ -49,8 +68,8 @@ publish = false
 # eight types in scope and its re-export is cfg-gated on that feature.
 # That pulls libarchive, which is the price of covering it.
 # (No backticks in this comment — the heredoc below is unquoted so that
-#  \$REPO interpolates, which means backticks would run as commands.)
-unified-archive = { path = "$REPO", default-features = false, features = ["read", "zip-read", "modify"] }
+#  \$REPO_TOML interpolates, which means backticks would run as commands.)
+unified-archive = { path = $REPO_TOML, default-features = false, features = ["read", "zip-read", "modify"] }
 
 [workspace]
 EOF
