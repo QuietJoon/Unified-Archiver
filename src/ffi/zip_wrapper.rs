@@ -280,6 +280,66 @@ fn zip_entry_times(zip_file: &zip::read::ZipFile) -> ZipEntryTimes {
     times
 }
 
+/// Apply preserved directory metadata after extraction (R0003-0009).
+///
+/// The ZIP twin of the 7z backend's helper of the same name (R0001-0060);
+/// the two are kept identical so they can move to `ffi::common` together.
+/// The file path applies metadata to the *staged* handle before the atomic
+/// install (`common::apply_preserved_metadata`); directories have no staging
+/// step, so they are stamped in place once every child is written.
+/// `unix_mode` is masked to the permission bits (matching the
+/// `ArchiveEntry::permissions` contract) and is a no-op on non-Unix
+/// platforms, exactly as the file path does.
+///
+/// The timestamp is applied before the mode so a restrictive archived mode
+/// cannot block the handle the timestamp needs; `chmod` touches `ctime`,
+/// never `mtime`, so the order is otherwise immaterial.
+fn apply_directory_metadata(
+    path: &Path,
+    unix_mode: Option<u32>,
+    modified: Option<std::time::SystemTime>,
+) -> Result<()> {
+    if let Some(mtime) = modified {
+        let dir = open_directory_for_metadata(path)
+            .map_err(|e| ArchiveError::io("open_dir", path.to_path_buf(), e))?;
+        dir.set_modified(mtime)
+            .map_err(|e| ArchiveError::io("set_times", path.to_path_buf(), e))?;
+    }
+    #[cfg(unix)]
+    if let Some(mode) = unix_mode {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7777))
+            .map_err(|e| ArchiveError::io("set_permissions", path.to_path_buf(), e))?;
+    }
+    #[cfg(not(unix))]
+    let _ = unix_mode;
+    Ok(())
+}
+
+/// Open a directory handle that `SetFileTime` / `futimens` accept
+/// (R0003-0009; the 7z backend's helper of the same name, R0001-0060).
+///
+/// Unix opens the directory read-only — `futimens` needs no write access.
+/// Windows refuses `File::open` on a directory outright: the handle must
+/// carry `FILE_FLAG_BACKUP_SEMANTICS`, and setting timestamps needs
+/// `FILE_WRITE_ATTRIBUTES` rather than `GENERIC_WRITE`.
+fn open_directory_for_metadata(path: &Path) -> std::io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0000_0100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+    }
+    #[cfg(not(windows))]
+    {
+        File::open(path)
+    }
+}
+
 /// Native Rust ZIP archive wrapper
 ///
 /// Provides fast ZIP operations with CRC32 from metadata (no decompression needed).
@@ -1149,7 +1209,11 @@ impl ZipArchive {
     ///
     /// `preserve_permissions` / `preserve_times` (R0079-0019) apply the
     /// central directory's Unix mode bits / DOS-precision modification
-    /// time to each staged file before the atomic install.
+    /// time to each staged file before the atomic install. They cover
+    /// explicit directory entries too (R0003-0009): a directory's mode and
+    /// modification time are applied after the walk, deepest directory
+    /// first, so installing its children neither changes its time again nor
+    /// is refused by a read-only archived mode.
     ///
     /// When `selection` is `Some`, only entries whose positional index
     /// (matching `list_files()` order) is in the set are materialized — other
@@ -1238,6 +1302,13 @@ impl ZipArchive {
 
             let mut bytes_processed = 0u64;
             let num_entries = zip.len();
+            // R0003-0009: directory metadata is applied in a post-walk pass —
+            // `(output path, unix mode, mtime)` per extracted directory entry.
+            let mut pending_dir_metadata: Vec<(
+                PathBuf,
+                Option<u32>,
+                Option<std::time::SystemTime>,
+            )> = Vec::new();
             // Canonicalize the destination once — every entry's sanitize
             // pass compares against the same stable base.
             let canonical_dest = canonicalize_dest_base(dest_path)?;
@@ -1269,7 +1340,7 @@ impl ZipArchive {
                 // being left behind (R0069-0024); the warning is reported
                 // under the same normalized path listing/filtering uses so
                 // UI consumers can correlate by string match (R0075-0046).
-                let (normalized_name, entry_type, unix_mode) = {
+                let (normalized_name, entry_type, unix_mode, dir_modified) = {
                     let raw = zip.by_index_raw(i).map_err(|e| {
                         ArchiveError::format(
                             Some(ArchiveFormat::Zip),
@@ -1279,7 +1350,13 @@ impl ZipArchive {
                     let normalized_name = normalize_path(raw.name());
                     let entry_type =
                         classify_zip_entry_type(raw.unix_mode(), normalized_name.ends_with('/'));
-                    (normalized_name, entry_type, raw.unix_mode())
+                    // R0003-0009: a directory never reaches the decrypting
+                    // reader below, so its time is read here, from the same
+                    // raw record and with the same resolution as a file's.
+                    let dir_modified = (preserve_times && entry_type == EntryType::Directory)
+                        .then(|| zip_entry_times(&raw).modified)
+                        .flatten();
+                    (normalized_name, entry_type, raw.unix_mode(), dir_modified)
                 };
                 match entry_type {
                     EntryType::Symlink => {
@@ -1327,6 +1404,17 @@ impl ZipArchive {
                 if entry_type == EntryType::Directory {
                     std::fs::create_dir_all(&entry_path)
                         .map_err(|e| ArchiveError::io("create_dir", entry_path.clone(), e))?;
+                    // R0003-0009: `preserve_permissions` / `preserve_times`
+                    // reached only the file writer, so extracted directories
+                    // kept the umask mode and the creation-time mtime. Record
+                    // the metadata and apply it after the walk, deepest-first,
+                    // as the 7z backend does (R0001-0060): installing a child
+                    // re-stamps its parent's mtime, and a restrictive archived
+                    // mode applied up front could block that install outright.
+                    let dir_mode = preserve_permissions.then_some(unix_mode).flatten();
+                    if dir_mode.is_some() || dir_modified.is_some() {
+                        pending_dir_metadata.push((entry_path, dir_mode, dir_modified));
+                    }
                 } else {
                     // Only regular files reach the decrypting reader
                     // (R0080-0028): links and directories were already
@@ -1366,6 +1454,20 @@ impl ZipArchive {
 
                     bytes_processed += entry_size;
                 }
+            }
+
+            // R0003-0009: apply the deferred directory metadata now that
+            // every payload is installed, so no later write into a directory
+            // can change its time again. Deepest-first (descending component
+            // count), as in the 7z backend: a parent's archived mode may
+            // withhold write or search permission, so it is applied only
+            // after everything below it is in place and stamped. It runs
+            // before the final progress report, also as in the 7z backend,
+            // so 100% is reported only once the extraction's work is done.
+            pending_dir_metadata
+                .sort_by_key(|(path, _, _)| std::cmp::Reverse(path.components().count()));
+            for (path, unix_mode, modified) in &pending_dir_metadata {
+                apply_directory_metadata(path, *unix_mode, *modified)?;
             }
 
             // R0070-0035: honor cancellation at 100% so a Break in the
