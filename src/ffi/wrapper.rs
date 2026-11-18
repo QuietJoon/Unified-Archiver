@@ -1798,7 +1798,13 @@ impl UnrarArchive {
                 );
                 // RAR_TEST decodes without writing; see the doc comment.
                 let r = RARProcessFile(fresh.handle, RAR_TEST, std::ptr::null(), std::ptr::null());
-                RARSetCallback(fresh.handle, Some(unrar_handle_callback), 0);
+                // The handle's own callback *with its context*, as
+                // `unrar_extract_atomic` restores it (ticgit e14287ce).
+                RARSetCallback(
+                    fresh.handle,
+                    Some(unrar_handle_callback),
+                    fresh.callback_context_ptr(),
+                );
                 r
             };
 
@@ -1863,7 +1869,16 @@ impl UnrarArchive {
                     );
                     let result =
                         RARProcessFile(fresh.handle, RAR_TEST, std::ptr::null(), std::ptr::null());
-                    RARSetCallback(fresh.handle, Some(unrar_handle_callback), 0);
+                    // Restore the handle's own callback *with its context*
+                    // (ticgit e14287ce): the header reads and skips that walk
+                    // to the next target answer volume requests through it,
+                    // and with no context a missing volume is aborted without
+                    // being recorded, so the error could not name it.
+                    RARSetCallback(
+                        fresh.handle,
+                        Some(unrar_handle_callback),
+                        fresh.callback_context_ptr(),
+                    );
                     result
                 };
                 if let Some(error) = ctx.sink_error.take() {
