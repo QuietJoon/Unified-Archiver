@@ -2771,8 +2771,8 @@ impl<R: std::io::Seek> std::io::Seek for SourceTap<R> {
 /// copy helpers report a decoder failure as `Corruption` naming the entry
 /// and a failure reading the archive file as `Io` (ticgit f748a5fc).
 ///
-/// Once reading the archive file has failed, every read returns that
-/// failure — the real cause, whatever the decoder made of it, including
+/// Once reading the archive file has failed, the next read returns that
+/// failure, once — the real cause, whatever the decoder made of it, including
 /// nothing at all: a decoder that swallowed it may still hand back bytes,
 /// and those are not the entry's. Any other error is the decoder's own and
 /// comes out marked as an [`EntryDecodeFailure`]. `Interrupted` passes
