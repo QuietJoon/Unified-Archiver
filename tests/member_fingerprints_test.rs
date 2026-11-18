@@ -195,6 +195,9 @@ fn assert_values(report: &MemberFingerprintReport, ids: &[usize]) {
 }
 
 #[test]
+// UnRAR keeps process-wide state between calls, so RAR work must not overlap
+// with other RAR work in this process (ticket 20e865d8; root cause b614375a).
+#[serial_test::file_serial(rar)]
 fn all_backends_measure_distinct_duplicate_records_and_explicit_subsets() {
     for format in ["tar", "tar.gz", "7z", "rar", "zip"] {
         let temp = tempfile::tempdir().unwrap();
@@ -212,6 +215,9 @@ fn all_backends_measure_distinct_duplicate_records_and_explicit_subsets() {
 
 #[cfg(unix)]
 #[test]
+// UnRAR keeps process-wide state between calls, so RAR work must not overlap
+// with other RAR work in this process (ticket 20e865d8; root cause b614375a).
+#[serial_test::file_serial(rar)]
 fn all_backends_keep_one_open_traversal_after_the_path_disappears() {
     for format in ["tar.gz", "7z", "7z-lzma2", "rar", "zip"] {
         let temp = tempfile::tempdir().unwrap();
@@ -240,6 +246,9 @@ fn all_backends_keep_one_open_traversal_after_the_path_disappears() {
 }
 
 #[test]
+// UnRAR keeps process-wide state between calls, so RAR work must not overlap
+// with other RAR work in this process (ticket 20e865d8; root cause b614375a).
+#[serial_test::file_serial(rar)]
 fn cancellation_retains_completed_members_and_marks_the_current_one_unvisited() {
     for format in ["tar.gz", "7z", "7z-lzma2", "rar", "zip"] {
         let temp = tempfile::tempdir().unwrap();
