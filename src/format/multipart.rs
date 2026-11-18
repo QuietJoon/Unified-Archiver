@@ -34,7 +34,9 @@
 //! Like `detect_multipart`, nothing here opens a file or touches the
 //! filesystem: every decision is derived from file names. A set that passes
 //! continuity validation can still fail to open (truncated volume, wrong
-//! password, unrelated file that happens to be named like a volume).
+//! password, unrelated file that happens to be named like a volume). The one
+//! exception is [`regular_file_siblings`], which lists a directory for the
+//! callers to parse.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -289,6 +291,11 @@ pub struct VolumeSet {
     pub base: String,
     /// Digit width to use when rendering an absent volume's name, taken from
     /// the lowest-numbered *numbered* member so padding matches the set.
+    ///
+    /// When two spellings claim that number (`part1` beside `part001`), the
+    /// narrower one wins, so the width — and every expected name rendered
+    /// from it — does not depend on the order the candidates were listed in
+    /// (R0003-0056).
     pub width: usize,
     /// Members in volume order.
     pub volumes: Vec<Volume>,
@@ -621,11 +628,18 @@ pub fn parse_volume_set(paths: &[PathBuf]) -> VolumeSetReport {
 /// to say so before anything is opened.
 ///
 /// `source` itself is excluded: the caller already holds it, and every current
-/// consumer either re-adds it or anchors on it explicitly.
+/// consumer either re-adds it or anchors on it explicitly. It is excluded
+/// under whatever spelling the directory lists it, and only it: where letter
+/// case folds, the entry `set.7z.001` is the source `SET.7Z.001` and is left
+/// out; where it does not, the two are separate files and both stay
+/// (R0003-0026). Every other entry keeps the spelling its directory gives it.
 pub fn regular_file_siblings(source: &Path) -> crate::error::Result<Vec<PathBuf>> {
     use crate::error::ArchiveError;
 
     let dir = crate::inspection::sibling_scan_dir(source);
+    // Read at most once, and only if an entry's name differs from the
+    // source's in letter case alone. See `is_source_entry`.
+    let mut source_identity = None;
     std::fs::read_dir(dir)
         .map_err(|e| ArchiveError::io("read_dir", dir.to_path_buf(), e))?
         .map(|entry| {
@@ -635,24 +649,90 @@ pub fn regular_file_siblings(source: &Path) -> crate::error::Result<Vec<PathBuf>
             let file_type = entry
                 .file_type()
                 .map_err(|e| ArchiveError::io("file_type", path.clone(), e))?;
-            // R0002-0039: exclude the source by FILE NAME, not by whole-path
-            // equality. `read_dir` renders its entries against the directory it
-            // was handed, so a handle opened as the bare relative `set.7z.001`
-            // is scanned through `.` and comes back as `./set.7z.001` — which
-            // is not lexically equal to `set.7z.001`, so the source survived
-            // the filter and the caller then added it again. The parser saw
-            // two spellings of one file, counted the first volume twice, and
-            // reported a complete set as malformed.
-            //
-            // Every candidate here comes from the source's own directory, so
-            // the file name identifies it exactly; comparing names avoids
-            // touching the filesystem to canonicalise, which would introduce
-            // its own failure and its own race.
-            let is_source = path.file_name() == source.file_name();
-            Ok((file_type.is_file() && !is_source).then_some(path))
+            let keep =
+                file_type.is_file() && !is_source_entry(source, &path, &mut source_identity)?;
+            Ok(keep.then_some(path))
         })
         .collect::<crate::error::Result<Vec<_>>>()
         .map(|entries| entries.into_iter().flatten().collect())
+}
+
+/// Whether `entry`, a regular file listed in `source`'s own directory, is
+/// `source` itself.
+///
+/// R0002-0039: decided by FILE NAME, not by whole-path equality. `read_dir`
+/// renders its entries against the directory it was handed, so a handle
+/// opened as the bare relative `set.7z.001` is scanned through `.` and comes
+/// back as `./set.7z.001` — which is not lexically equal to `set.7z.001`, so
+/// the source survived the filter and the caller then added it again. The
+/// parser saw two spellings of one file, counted the first volume twice, and
+/// reported a complete set as malformed. Every entry comes from the source's
+/// own directory, so an equal name identifies the source without touching the
+/// filesystem, and an entry whose name differs in more than letter case is
+/// another file.
+///
+/// R0003-0026: a name that differs from the source's in ASCII letter case
+/// alone is the one the name cannot settle. Where case folds (APFS and HFS+ by
+/// default, NTFS), the caller's `SET.7Z.001` opens the entry listed as
+/// `set.7z.001`; kept, that entry joined the caller's own spelling and the
+/// parser, which matches names ASCII-case-insensitively (R0080-0087), counted
+/// volume 1 twice — the same malformed report as above. Where case does not
+/// fold, the two names are two files and both belong in the listing. So that
+/// case alone compares the files ([`FileKey`]); a directory holding no
+/// case-variant of the source is never stat'd.
+///
+/// `source_identity` caches the source's key across the entries of one
+/// listing. A failure to read either key propagates, like the enumeration
+/// failures in [`regular_file_siblings`]: an entry that could not be
+/// identified is not evidence that it is a different file.
+fn is_source_entry(
+    source: &Path,
+    entry: &Path,
+    source_identity: &mut Option<FileKey>,
+) -> crate::error::Result<bool> {
+    let (Some(source_name), Some(name)) = (source.file_name(), entry.file_name()) else {
+        return Ok(false);
+    };
+    if name == source_name {
+        return Ok(true);
+    }
+    if !name
+        .as_encoded_bytes()
+        .eq_ignore_ascii_case(source_name.as_encoded_bytes())
+    {
+        return Ok(false);
+    }
+    if source_identity.is_none() {
+        *source_identity = Some(file_key(source)?);
+    }
+    Ok(source_identity.as_ref() == Some(&file_key(entry)?))
+}
+
+/// What identifies the file a path resolves to, for telling one file under
+/// two spellings from two files (R0003-0026).
+///
+/// On Unix the `(device, inode)` pair, through the crate's one capture point
+/// for it. Elsewhere the canonical path: on Windows `std::fs::canonicalize`
+/// asks the opened file for its final path, which carries the spelling the
+/// directory stores, so two spellings of one file agree and two files do not.
+/// [`crate::fs_identity::FileIdentity`] does not serve here: off Unix it is
+/// the byte length alone, which the volumes of one split set usually share.
+#[cfg(unix)]
+type FileKey = crate::fs_identity::InodeId;
+#[cfg(not(unix))]
+type FileKey = PathBuf;
+
+/// Read the [`FileKey`] of `path`, following a symbolic link to the file it
+/// names — the file a caller opening `path` reads.
+fn file_key(path: &Path) -> crate::error::Result<FileKey> {
+    #[cfg(unix)]
+    let (operation, key) = (
+        "stat",
+        std::fs::metadata(path).map(|meta| crate::fs_identity::InodeId::from_metadata(&meta)),
+    );
+    #[cfg(not(unix))]
+    let (operation, key) = ("canonicalize", std::fs::canonicalize(path));
+    key.map_err(|e| crate::error::ArchiveError::io(operation, path.to_path_buf(), e))
 }
 
 /// As [`parse_volume_set`], but anchored on `source`: the set is the one
@@ -861,10 +941,14 @@ fn assemble_set(scheme: VolumeScheme, members: &[&Candidate<'_>]) -> Option<Volu
         .iter()
         .min_by_key(|c| (c.name.number, c.name.base.clone()))
         .expect("members is non-empty");
+    // R0003-0056: two spellings of that number (`part1` and `part001`) tie,
+    // and `min_by_key` keeps the first of equal keys — whichever the
+    // directory listed first. The narrower width breaks the tie, so the
+    // expected names in the defects are the same in every listing order.
     let width = members
         .iter()
         .filter(|c| c.name.numbered)
-        .min_by_key(|c| c.name.number)
+        .min_by_key(|c| (c.name.number, c.name.width))
         .map_or(0, |c| c.name.width);
 
     Some(VolumeSet {
@@ -930,3 +1014,87 @@ fn continuity_defects(set: &VolumeSet) -> Vec<VolumeSetDefect> {
 
 #[cfg(test)]
 mod tests;
+
+/// R0003-0026 cover for [`is_source_entry`], the decision behind
+/// [`regular_file_siblings`]' exclusion of the source. Inline beside the
+/// private helper, as `inspection`'s `sibling_scan_dir_tests` is, so every
+/// answer it can give is pinned on any host: a case-sensitive directory cannot
+/// be made on a case-folding one, and the listing-level tests in
+/// `tests/multipart_names_test.rs` cover whichever kind they run on.
+#[cfg(test)]
+mod source_entry_tests {
+    use super::is_source_entry;
+    use crate::error::ArchiveError;
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn an_equal_name_or_a_different_name_is_decided_without_reading_a_file() {
+        let mut source_identity = None;
+        // Neither path exists, so a read would fail: the name answers alone.
+        assert!(
+            is_source_entry(
+                Path::new("set.7z.001"),
+                Path::new("./set.7z.001"),
+                &mut source_identity,
+            )
+            .expect("an equal name is the source")
+        );
+        assert!(
+            !is_source_entry(
+                Path::new("missing/set.7z.001"),
+                Path::new("missing/set.7z.002"),
+                &mut source_identity,
+            )
+            .expect("another name is another file")
+        );
+        assert!(source_identity.is_none(), "nothing was read");
+    }
+
+    /// Two directories stand in for one where case does not fold: the names
+    /// differ in letter case alone, and the files are two.
+    #[test]
+    fn a_case_variant_naming_another_file_is_kept() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let source = a.path().join("SET.7Z.001");
+        let other = b.path().join("set.7z.001");
+        fs::write(&source, b"source").unwrap();
+        fs::write(&other, b"other").unwrap();
+        assert!(!is_source_entry(&source, &other, &mut None).expect("both identify"));
+    }
+
+    /// A hard link under a case-variant name is one file under two spellings
+    /// on every Unix file system, which is what a case-folding directory
+    /// presents.
+    #[cfg(unix)]
+    #[test]
+    fn a_case_variant_naming_the_same_file_is_the_source() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let source = a.path().join("SET.7Z.001");
+        let spelled = b.path().join("set.7z.001");
+        fs::write(&source, b"source").unwrap();
+        fs::hard_link(&source, &spelled).unwrap();
+        let mut source_identity = None;
+        assert!(is_source_entry(&source, &spelled, &mut source_identity).expect("both identify"));
+        assert!(source_identity.is_some(), "the source's identity is kept");
+    }
+
+    #[test]
+    fn a_case_variant_that_cannot_be_identified_is_an_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("SET.7Z.001");
+        let entry = dir.path().join("set.7z.001");
+        match is_source_entry(&source, &entry, &mut None) {
+            Err(ArchiveError::Io {
+                operation,
+                path,
+                source: io,
+            }) => {
+                assert_eq!(operation, if cfg!(unix) { "stat" } else { "canonicalize" });
+                assert_eq!(path, source);
+                assert_eq!(io.kind(), std::io::ErrorKind::NotFound);
+            }
+            other => panic!("expected ArchiveError::Io, got {other:?}"),
+        }
+    }
+}
