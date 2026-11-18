@@ -605,6 +605,13 @@ impl ArchiveState {
         // Use metadata-only listing to avoid decompressing data before limit checks
         let entries = archive
             .list_files_for_limits_budgeted(Some(options.limits.max_entry_count().as_usize()))?;
+        // The entry-count limit governs the whole archive on every call,
+        // whether this listing was parsed now or served from the handle's
+        // cache, exactly as `extract_selected` applies it for the
+        // multi-entry paths. It runs before the member lookup and before the
+        // destination exists, so the answer does not depend on which member
+        // was asked for and a refusal leaves nothing on disk.
+        check_archive_entry_count(entries.len(), &options.limits)?;
         // R0073-0003: count matches so duplicate-path archives surface a
         // clear `OperationBlocked` instead of silently extracting whichever
         // entry appears first. Mirrors the policy `extract_files` already
@@ -622,7 +629,7 @@ impl ArchiveState {
                 operation: ops::EXTRACT_FILE.to_string(),
                 reason: format!(
                     "Archive contains multiple entries with path '{}'; extract_file cannot disambiguate. \
-                     Use ArchiveState::extract_by_ids() with the desired entry ID from list_files() instead.",
+                     Use extract_by_ids() with the desired entry ID from list_files() instead.",
                     file_path
                 ),
             });
@@ -790,6 +797,9 @@ impl ArchiveState {
             // the count limit was ever evaluated (OI-0080-003).
             let entries =
                 self.list_files_for_limits_budgeted(Some(limits.max_entry_count().as_usize()))?;
+            // Archive-wide entry-count gate on every call, cached listing
+            // or not — see `extract_file`.
+            check_archive_entry_count(entries.len(), &limits)?;
             check_single_entry_safe_with_archive(
                 &entries,
                 file_path,
@@ -821,6 +831,9 @@ impl ArchiveState {
             let entries = archive.list_files_for_limits_budgeted(Some(
                 options.limits.max_entry_count().as_usize(),
             ))?;
+            // Archive-wide entry-count gate on every call, cached listing
+            // or not — see `extract_file`.
+            check_archive_entry_count(entries.len(), &options.limits)?;
             check_single_entry_safe_with_archive(
                 &entries,
                 file_path,
@@ -907,6 +920,9 @@ impl ArchiveState {
             let entries = archive.list_files_for_limits_budgeted(Some(
                 options.limits.max_entry_count().as_usize(),
             ))?;
+            // Archive-wide entry-count gate on every call, cached listing
+            // or not — see `extract_file`.
+            check_archive_entry_count(entries.len(), &options.limits)?;
             check_single_entry_safe_with_archive(
                 &entries,
                 file_path,
@@ -1092,7 +1108,7 @@ impl ArchiveState {
                 operation: ops::EXTRACT_FILES.to_string(),
                 reason: format!(
                     "Archive contains {} entries with path '{}'; extract_files cannot disambiguate. \
-                     Use ArchiveState::extract_by_ids() with the desired entry IDs from list_files() instead.",
+                     Use extract_by_ids() with the desired entry IDs from list_files() instead.",
                     count, dup_path
                 ),
             });
