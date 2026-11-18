@@ -14,19 +14,43 @@ use std::io::Write;
 use tempfile::NamedTempFile;
 use unified_archive::Archive;
 
-/// Create a test SFX file with given stub and archive sizes
+/// The shell-script stub every test SFX starts with.
+const STUB: &[u8] = b"#!/bin/sh\necho 'SFX'\n";
+
+/// The ZIP local-file-header signature the scan looks for.
+const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
+
+/// The detector's signature-scan window, `MAX_SCAN_SIZE` in
+/// `src/sfx/limits.rs` (crate-private, so restated here). A signature is
+/// found only when all of its bytes lie in the first this-many bytes.
+const SCAN_WINDOW: usize = 1_048_576;
+
+/// The largest offset at which a ZIP signature still lies wholly inside the
+/// scan window: its last byte is the window's last byte.
+const LAST_DETECTABLE_OFFSET: usize = SCAN_WINDOW - ZIP_MAGIC.len();
+
+/// Create a test SFX whose ZIP signature starts at exactly `stub_size`,
+/// followed by `archive_size` bytes of archive data.
+///
+/// R0003-0035: the padding used to be `stub_size - 23` behind a 21-byte stub,
+/// which put every signature two bytes before the offset its case was named
+/// for. It is now derived from the stub's real length, and a `stub_size`
+/// shorter than the stub is refused rather than clamped.
 fn create_test_sfx(stub_size: usize, archive_size: usize) -> NamedTempFile {
     let mut temp = NamedTempFile::new().unwrap();
 
-    // Shell script stub
-    temp.write_all(b"#!/bin/sh\necho 'SFX'\n").unwrap();
+    temp.write_all(STUB).unwrap();
 
     // Padding to reach stub_size
-    let stub_padding = vec![0u8; stub_size.saturating_sub(23)];
-    temp.write_all(&stub_padding).unwrap();
+    let padding = stub_size.checked_sub(STUB.len()).unwrap_or_else(|| {
+        panic!(
+            "a {stub_size}-byte stub cannot hold the {}-byte script",
+            STUB.len()
+        )
+    });
+    temp.write_all(&vec![0u8; padding]).unwrap();
 
-    // ZIP signature
-    temp.write_all(b"PK\x03\x04").unwrap();
+    temp.write_all(ZIP_MAGIC).unwrap();
 
     // Archive data
     let archive_data = vec![0u8; archive_size];
@@ -34,6 +58,14 @@ fn create_test_sfx(stub_size: usize, archive_size: usize) -> NamedTempFile {
 
     temp.flush().unwrap();
     temp
+}
+
+/// Detect `file` and require it to be an SFX whose payload starts at
+/// `offset`, so a case's label and the offset it measures cannot drift apart.
+fn assert_sfx_at(file: &NamedTempFile, offset: usize) {
+    let result = Archive::detect_sfx(black_box(file.path())).unwrap();
+    assert!(result.is_sfx(), "signature at {offset} must be detected");
+    assert_eq!(result.data_offset(), Some(offset as u64));
 }
 
 /// Create a non-executable file for early-exit testing
@@ -78,11 +110,8 @@ fn bench_shell_script_sfx_detection(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("offset_{}B", offset)),
             offset,
-            |b, _| {
-                b.iter(|| {
-                    let result = Archive::detect_sfx(black_box(file.path())).unwrap();
-                    assert!(result.is_sfx());
-                });
+            |b, &offset| {
+                b.iter(|| assert_sfx_at(&file, offset));
             },
         );
     }
@@ -94,17 +123,58 @@ fn bench_shell_script_sfx_detection(c: &mut Criterion) {
 fn bench_large_stub_sfx_detection(c: &mut Criterion) {
     let mut group = c.benchmark_group("sfx_large_stub");
 
-    // Stub sizes approaching the 1MB scan limit
-    for stub_size in [102_400, 524_288, 1_048_576].iter() {
-        let file = create_test_sfx(*stub_size, 1024);
+    // Stub sizes approaching the 1 MiB scan limit. The largest is the last
+    // offset whose whole signature is still inside the window; a "1 MiB"
+    // stub would put the signature past it (R0003-0035), and the cases
+    // around that edge are `bench_scan_window_boundary`'s.
+    for offset in [102_400, 524_288, LAST_DETECTABLE_OFFSET].iter() {
+        let file = create_test_sfx(*offset, 1024);
 
         group.bench_with_input(
-            BenchmarkId::from_parameter(format!("{}KB", stub_size / 1024)),
-            stub_size,
-            |b, _| {
+            BenchmarkId::from_parameter(format!("offset_{offset}B")),
+            offset,
+            |b, &offset| {
+                b.iter(|| assert_sfx_at(&file, offset));
+            },
+        );
+    }
+
+    group.finish();
+}
+
+/// Benchmark: Signatures at the edge of the 1 MiB scan window (R0003-0035)
+///
+/// States the detector's boundary as well as timing it: a signature whose
+/// last byte is the window's last byte is found, and one that crosses the
+/// edge or starts past it is not, because the scan only matches a signature
+/// that lies wholly inside the window.
+fn bench_scan_window_boundary(c: &mut Criterion) {
+    let mut group = c.benchmark_group("sfx_scan_window_boundary");
+
+    let cases = [
+        (LAST_DETECTABLE_OFFSET, "ends_at_limit", true),
+        (LAST_DETECTABLE_OFFSET + 1, "straddles_limit", false),
+        (LAST_DETECTABLE_OFFSET + 2, "straddles_limit", false),
+        (LAST_DETECTABLE_OFFSET + 3, "straddles_limit", false),
+        (SCAN_WINDOW, "past_limit", false),
+    ];
+    for (offset, edge, detected) in cases {
+        let file = create_test_sfx(offset, 1024);
+
+        group.bench_with_input(
+            BenchmarkId::from_parameter(format!("offset_{offset}B_{edge}")),
+            &offset,
+            |b, &offset| {
                 b.iter(|| {
-                    let result = Archive::detect_sfx(black_box(file.path())).unwrap();
-                    assert!(result.is_sfx());
+                    if detected {
+                        assert_sfx_at(&file, offset);
+                    } else {
+                        let result = Archive::detect_sfx(black_box(file.path())).unwrap();
+                        assert!(
+                            !result.is_sfx(),
+                            "a signature at {offset} is not wholly inside the scan window"
+                        );
+                    }
                 });
             },
         );
@@ -128,7 +198,7 @@ fn bench_stub_extraction(c: &mut Criterion) {
                 b.iter(|| {
                     let stub = Archive::extract_stub(black_box(file.path()), black_box(&detection))
                         .unwrap();
-                    assert!(!stub.is_empty());
+                    assert_eq!(stub.len(), *stub_size);
                 });
             },
         );
@@ -193,11 +263,8 @@ fn bench_signature_alignment(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("offset_{}", offset)),
             offset,
-            |b, _| {
-                b.iter(|| {
-                    let result = Archive::detect_sfx(black_box(file.path())).unwrap();
-                    assert!(result.is_sfx());
-                });
+            |b, &offset| {
+                b.iter(|| assert_sfx_at(&file, offset));
             },
         );
     }
@@ -210,6 +277,7 @@ criterion_group!(
     bench_non_executable_detection,
     bench_shell_script_sfx_detection,
     bench_large_stub_sfx_detection,
+    bench_scan_window_boundary,
     bench_stub_extraction,
     bench_executable_without_archive,
     bench_multiple_signatures,
