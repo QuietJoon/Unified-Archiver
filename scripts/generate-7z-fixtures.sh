@@ -64,6 +64,28 @@ want_set() {
 
 made=()
 
+# The split set's parts, and the numeric namespace they live in. The
+# single-file reference `test_split_whole.7z` has no numeric suffix, so the
+# pattern never matches it.
+split_parts=(test_split.7z.001 test_split.7z.002 test_split.7z.003 test_split.7z.004)
+split_glob='test_split.7z.[0-9][0-9][0-9]'
+
+# Files in the split set's namespace that the set does not name. A later part
+# carries no header to say which archive it belongs to, so the crate reads
+# whatever numbered siblings it finds as the continuation of `.001`.
+stray_split_parts() {
+    local path base name known
+    while IFS= read -r path; do
+        base="$(basename "$path")"
+        known=0
+        for name in "${split_parts[@]}"; do
+            [[ "$name" == "$base" ]] && known=1
+        done
+        [[ $known -eq 1 ]] || echo "$base"
+    done < <(find "$fixtures" -maxdepth 1 -name "$split_glob" 2>/dev/null | sort)
+    return 0
+}
+
 # test_split.7z.001 .. — a numerically split volume set (OI-0080-004).
 #
 # A 7z volume set is a PLAIN BYTE SPLIT of one archive: no part carries a
@@ -82,8 +104,19 @@ made=()
 # recover from. Generation happens in `$staging`, validation happens there too,
 # and the install at the end of the script is the only thing that writes into
 # `$fixtures`.
-if want_set test_split.7z.001 test_split.7z.002 test_split.7z.003 \
-            test_split.7z.004 test_split_whole.7z; then
+#
+# R0003-0042: a numbered file the set does not name makes it incomplete as
+# surely as a missing one, so it is regenerated, and the retire step after
+# publication removes what the new set does not contain.
+split_stray="$(stray_split_parts | tr '\n' ' ')"
+regenerate_split=0
+if [[ $force -eq 0 && -n "$split_stray" ]]; then
+    echo "note  regenerating the whole set — not part of it: ${split_stray% }"
+    regenerate_split=1
+elif want_set "${split_parts[@]}" test_split_whole.7z; then
+    regenerate_split=1
+fi
+if [[ $regenerate_split -eq 1 ]]; then
     head -c 200000 /dev/urandom > "$staging/split_payload.bin"
     printf 'tail entry after the split payload\n' > "$staging/tail_marker.txt"
     ( cd "$staging" && "$SEVENZ_BIN" a -bso0 -bsp0 -mx0 -v64k test_split.7z \
@@ -128,6 +161,17 @@ echo "whole archive tests OK"
 for name in "${made[@]}"; do
     cp "$staging/$name" "$fixtures/$name"
 done
+
+# R0003-0042: retire numbered parts the new set no longer has — after
+# publication, so a failure above never removes a committed part (R0002-0048),
+# and only for a set this run regenerated: a skipped set has no parts in
+# staging, so every committed part would look stale.
+if [[ $regenerate_split -eq 1 ]]; then
+    while IFS= read -r stale; do
+        base="$(basename "$stale")"
+        [[ -e "$staging/$base" ]] || { echo "retire $base (no longer part of the set)"; rm -f "$stale"; }
+    done < <(find "$fixtures" -maxdepth 1 -name "$split_glob" 2>/dev/null)
+fi
 
 echo
 echo "=== generated ==="
