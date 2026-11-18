@@ -20,7 +20,7 @@ sevenz-rust2 = { version = "0.22", optional = true }  # Native Rust 7z backend w
 # The wrapper uses the 2.4 ZipFile API; 2.6.1 adds a required reader generic.
 # Bound fresh consumers, as well as the local lock, to the tested patch line.
 zip = { version = "~2.4.2", default-features = false, features = ["deflate"], optional = true }  # Native Rust ZIP backend — sole reader/extractor + creator for all ZIP; AES read is the `zip-crypto` feature
-tempfile = "3.0"  # Atomic write helper backing AtomicOutputFile and modification temp paths
+tempfile = "3.10"  # Atomic write helper backing AtomicOutputFile and modification temp paths
 fs4 = "1"  # Advisory file locking for Modify mode (MADR-0009, MADR-0016); maintained fs2 successor
 
 # R0076-0022: libarchive_wrapper.rs uses `libc::_open_osfhandle` and
