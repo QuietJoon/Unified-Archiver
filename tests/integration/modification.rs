@@ -205,27 +205,51 @@ fn test_modify_preserves_unchanged_content_bytes() {
 #[cfg(feature = "libarchive")]
 #[test]
 fn test_modify_empty_archive_add_then_commit() {
+    // R0003-0043: the base must hold zero members. The previous body seeded
+    // it with one entry before `Archive::modify`, so the modify/commit path
+    // never met an empty source; nonempty bases are covered by the tests
+    // around this one.
     let test_path = common::temp_test_dir().join("test_modify_empty_base.zip");
 
     let options = common::default_compression_options(ArchiveFormat::Zip);
 
     std::fs::remove_file(&test_path).ok();
-    let mut archive = Archive::create(&test_path, options).unwrap();
-    archive.add_file_from_data("seed.txt", b"seed").unwrap();
-    archive.finish().unwrap();
+    let archive = Archive::create(&test_path, options).unwrap();
+    archive
+        .finish()
+        .expect("a ZIP with no members still finalizes");
 
-    let mut archive = Archive::modify(&test_path).unwrap();
+    let base = Archive::open(&test_path).expect("an empty ZIP must open");
+    let base_entries = base.list_files().expect("an empty ZIP must list");
+    assert!(
+        base_entries.is_empty(),
+        "the base archive must hold no members, got {base_entries:?}"
+    );
+    drop(base);
+
+    let mut archive = Archive::modify(&test_path)
+        .unwrap_or_else(|e| panic!("Archive::modify must accept a zero-member ZIP: {e:?}"));
     archive.add_entry("a.txt", b"AAA").unwrap();
     archive.add_entry("b.txt", b"BBB").unwrap();
     archive.add_entry("c.txt", b"CCC").unwrap();
-    archive.commit_changes().unwrap();
+    archive
+        .commit_changes()
+        .unwrap_or_else(|e| panic!("committing additions to a zero-member ZIP failed: {e:?}"));
 
     let archive = Archive::open(&test_path).unwrap();
     let entries = archive.list_files().unwrap();
-    assert_eq!(entries.len(), 4);
-    let paths: Vec<&str> = entries.iter().map(|e| e.path()).collect();
-    for p in ["seed.txt", "a.txt", "b.txt", "c.txt"] {
-        assert!(paths.contains(&p), "expected {p} in {paths:?}");
+    let mut paths: Vec<&str> = entries.iter().map(|e| e.path()).collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        ["a.txt", "b.txt", "c.txt"],
+        "the committed archive must hold exactly the three added members"
+    );
+    for (name, expected) in [("a.txt", b"AAA"), ("b.txt", b"BBB"), ("c.txt", b"CCC")] {
+        let data = archive
+            .extract_to_memory(name)
+            .unwrap_or_else(|e| panic!("extracting {name}: {e:?}"));
+        assert_eq!(data, expected, "{name} bytes");
     }
 
     std::fs::remove_file(test_path).ok();
