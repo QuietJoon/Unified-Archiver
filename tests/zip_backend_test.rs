@@ -186,6 +186,50 @@ mod directory_metadata {
         assert_eq!(mtime_of(&tree.join("locked")), locked_mtime());
     }
 
+    /// A directory record whose mode has no permission bits is not applied:
+    /// the extracted directory keeps the mode it was created with, as on the
+    /// 7z backend, instead of becoming an unusable 0o000 directory.
+    #[test]
+    fn a_directory_record_without_permission_bits_keeps_the_default_mode() {
+        use zip::write::SimpleFileOptions;
+
+        let temp = tempfile::tempdir().unwrap();
+        let _cleanup = WritableOnDrop(temp.path().to_path_buf());
+        let archive_path = temp.path().join("zero-mode.zip");
+        {
+            let file = std::fs::File::create(&archive_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            writer
+                .add_directory("plain/", SimpleFileOptions::default().unix_permissions(0))
+                .unwrap();
+            writer
+                .start_file(
+                    "plain/inside.txt",
+                    SimpleFileOptions::default()
+                        .compression_method(zip::CompressionMethod::Stored)
+                        .unix_permissions(0o644),
+                )
+                .unwrap();
+            writer.write_all(b"inside").unwrap();
+            writer.finish().unwrap();
+        }
+        let default_mode = default_dir_mode(temp.path());
+
+        let dest = temp.path().join("out");
+        ReadArchive::open(&archive_path)
+            .unwrap()
+            .extract_all(
+                ExtractionOptions::new(&dest)
+                    .with_preserve_permissions(true)
+                    .with_preserve_times(true),
+            )
+            .unwrap();
+
+        let plain = dest.join("plain");
+        assert_eq!(mode_of(&plain), default_mode);
+        assert_eq!(std::fs::read(plain.join("inside.txt")).unwrap(), b"inside");
+    }
+
     /// `outer/` is archived with a mode that grants no search permission, and
     /// it precedes `outer/inner/`, which has metadata of its own. Reaching
     /// `outer/inner/` to stamp it needs search permission on `outer/`, so

@@ -1411,7 +1411,16 @@ impl ZipArchive {
                     // as the 7z backend does (R0001-0060): installing a child
                     // re-stamps its parent's mtime, and a restrictive archived
                     // mode applied up front could block that install outright.
-                    let dir_mode = preserve_permissions.then_some(unix_mode).flatten();
+                    // A record whose mode carries no permission bits (a
+                    // Unix-made entry that stored only DOS attributes, or a
+                    // writer that left the mode at zero) leaves the
+                    // directory's mode alone, as the 7z backend's
+                    // `entry_unix_mode` does; applying it would leave an
+                    // unusable 0o000 directory.
+                    let dir_mode = preserve_permissions
+                        .then_some(unix_mode)
+                        .flatten()
+                        .filter(|mode| mode & 0o7777 != 0);
                     if dir_mode.is_some() || dir_modified.is_some() {
                         pending_dir_metadata.push((entry_path, dir_mode, dir_modified));
                     }
