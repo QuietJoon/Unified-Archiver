@@ -343,50 +343,44 @@ fn test_is_encrypted_consistency() {
         assert!(!is_encrypted, "{} should not be encrypted", filename);
     }
 
-    // Test encrypted archives
-    // Note: For password-protected archives, is_encrypted() may return an error
-    // if the archive can't be opened without a password. This is expected behavior.
+    // Test encrypted archives.
+    //
+    // R0003-0055: both fixtures encrypt member data only, never headers
+    // (`test_encrypted_data.rar` is a `-p` archive per tests/fixtures/README.md;
+    // `test_encrypted.zip` encrypts its members' data), so the passwordless
+    // query answers from the readable listing and must return `Ok(true)`. An
+    // error is a failure: there is no reopen-with-password fallback, because
+    // a header-encrypted fixture would belong in a separate list rather than
+    // excuse an error here.
     let encrypted_files = vec![
-        ("test_encrypted_data.rar", true, "test123"),
-        ("test_encrypted.zip", true, "test123"),
+        ("test_encrypted_data.rar", true),
+        ("test_encrypted.zip", true),
     ];
-    let encrypted_files: Vec<(&str, bool, &str)> = encrypted_files
+    let encrypted_files: Vec<(&str, bool)> = encrypted_files
         .into_iter()
         .filter(|f| common::backend_available(f.0))
         .collect();
 
-    for (filename, should_be_encrypted, password) in encrypted_files {
+    for (filename, should_be_encrypted) in encrypted_files {
         let path = require_fixture(filename);
 
         // Opening without a password must succeed for these header-unencrypted
         // fixtures; password validation is deferred to extraction (AD 0014).
         let archive = Archive::open(&path)
-            .unwrap_or_else(|_| panic!("Failed to open {} without password", filename));
+            .unwrap_or_else(|e| panic!("Failed to open {} without password: {e:?}", filename));
 
-        // Some formats allow opening without password for inspection
-        let is_encrypted_result = archive.is_encrypted();
-
-        if let Ok(is_encrypted) = is_encrypted_result {
-            assert_eq!(
-                is_encrypted, should_be_encrypted,
-                "{} encryption detection mismatch",
+        let is_encrypted = archive.is_encrypted().unwrap_or_else(|e| {
+            panic!(
+                "{}: passwordless is_encrypted() must answer from the readable headers, got {e:?}",
                 filename
-            );
-        } else {
-            // Password required - try with password
-            let archive_with_pass = Archive::open_encrypted(&path, password)
-                .unwrap_or_else(|_| panic!("Failed to open {} with password", filename));
+            )
+        });
 
-            let is_encrypted = archive_with_pass
-                .is_encrypted()
-                .unwrap_or_else(|_| panic!("Failed to check encryption for {}", filename));
-
-            assert_eq!(
-                is_encrypted, should_be_encrypted,
-                "{} encryption detection mismatch",
-                filename
-            );
-        }
+        assert_eq!(
+            is_encrypted, should_be_encrypted,
+            "{} encryption detection mismatch",
+            filename
+        );
     }
 }
 
