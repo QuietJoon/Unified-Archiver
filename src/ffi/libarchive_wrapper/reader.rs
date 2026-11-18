@@ -3316,13 +3316,79 @@ impl LibarchiveArchive {
     }
 }
 
+/// Read state shared by the two entry readers, [`LibarchiveStreamReader`]
+/// and [`BorrowedEntryReader`], over one contract for `archive_read_data`:
+/// a positive return is that many bytes, zero is this entry's end, and a
+/// negative return is a read error.
+///
+/// R0003-0011: the end and the error used to share one `eof` flag, so a
+/// caller that retried after the error — which `std::io::Read` permits —
+/// got `Ok(0)`, the clean end of the entry, and a payload cut short by a
+/// decoder failure read as a short, complete one. The failure now keeps
+/// its message and every later call reports it again, the way
+/// `crate::streaming::HardCapReader` repeats its bound verdicts. Neither
+/// outcome calls `archive_read_data` again.
+enum EntryReadState {
+    /// The entry may still have data.
+    Reading,
+    /// `archive_read_data` returned zero.
+    Ended,
+    /// `archive_read_data` returned a negative status; holds libarchive's
+    /// error text from that call.
+    Failed(String),
+}
+
+impl EntryReadState {
+    /// One `Read::read` step. `read_data` makes the `archive_read_data`
+    /// call into the buffer it is handed; `error_text` fetches
+    /// libarchive's message after a negative return.
+    fn read(
+        &mut self,
+        buf: &mut [u8],
+        read_data: impl FnOnce(&mut [u8]) -> c_longlong,
+        error_text: impl FnOnce() -> String,
+    ) -> std::io::Result<usize> {
+        // Settled outcomes come first, ahead of the empty-buffer shortcut
+        // below, as in `HardCapReader`: a failed entry stays failed
+        // whatever the caller asks for.
+        match self {
+            Self::Failed(text) => return Err(entry_read_error(text)),
+            Self::Ended => return Ok(0),
+            Self::Reading => {}
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
+
+        let n = read_data(buf);
+        if n == 0 {
+            *self = Self::Ended;
+            Ok(0)
+        } else if n < 0 {
+            let text = error_text();
+            let err = entry_read_error(&text);
+            *self = Self::Failed(text);
+            Err(err)
+        } else {
+            Ok(n as usize)
+        }
+    }
+}
+
+/// The entry readers' one read-error producer, so the first report of a
+/// failure and every repeat carry the same kind and message.
+fn entry_read_error(text: &str) -> std::io::Error {
+    std::io::Error::other(format!("libarchive read error: {text}"))
+}
+
 /// Reader over the *current* entry of a libarchive handle the walk still
 /// owns (OI-0001-009).
 ///
 /// The mirror image of [`LibarchiveStreamReader`]: same
 /// `archive_read_data` loop and the same "a negative return is a read
-/// error, zero is this entry's EOF" contract, but it **borrows** the
-/// handle instead of owning it, so it has no `Drop` — freeing the handle
+/// error, zero is this entry's EOF" contract — both through
+/// [`EntryReadState`] — but it **borrows** the handle instead of owning
+/// it, so it has no `Drop` — freeing the handle
 /// here would pull it out from under
 /// [`LibarchiveArchive::visit_payloads_by_listing_id`], which still has
 /// later targets to reach. The lifetime ties the reader to the walk's
@@ -3330,7 +3396,7 @@ impl LibarchiveArchive {
 /// escapes it.
 struct BorrowedEntryReader<'a> {
     archive: *mut Archive,
-    eof: bool,
+    state: EntryReadState,
     _handle: std::marker::PhantomData<&'a mut Archive>,
 }
 
@@ -3341,7 +3407,7 @@ impl BorrowedEntryReader<'_> {
     unsafe fn new(archive: *mut Archive) -> Self {
         Self {
             archive,
-            eof: false,
+            state: EntryReadState::Reading,
             _handle: std::marker::PhantomData,
         }
     }
@@ -3349,25 +3415,12 @@ impl BorrowedEntryReader<'_> {
 
 impl std::io::Read for BorrowedEntryReader<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.eof || buf.is_empty() {
-            return Ok(0);
-        }
-
-        let n =
-            unsafe { archive_read_data(self.archive, buf.as_mut_ptr() as *mut c_void, buf.len()) };
-
-        if n == 0 {
-            self.eof = true;
-            Ok(0)
-        } else if n < 0 {
-            self.eof = true;
-            Err(std::io::Error::other(format!(
-                "libarchive read error: {}",
-                unsafe { get_archive_error(self.archive) }
-            )))
-        } else {
-            Ok(n as usize)
-        }
+        let archive = self.archive;
+        self.state.read(
+            buf,
+            |buf| unsafe { archive_read_data(archive, buf.as_mut_ptr() as *mut c_void, buf.len()) },
+            || unsafe { get_archive_error(archive) },
+        )
     }
 }
 
@@ -3380,7 +3433,7 @@ pub(crate) struct LibarchiveStreamReader {
     archive: *mut Archive,
     /// Entry size if known (from archive_entry_size)
     pub(crate) entry_size: Option<u64>,
-    eof: bool,
+    state: EntryReadState,
     /// libarchive's own `ARCHIVE_WARN` text from the header seek that
     /// positioned this reader (OI-0080-006). Same policy as
     /// [`LibarchiveArchive::take_backend_warnings`]: the status is
@@ -3494,7 +3547,7 @@ impl LibarchiveStreamReader {
                 return Ok(Self {
                     archive,
                     entry_size,
-                    eof: false,
+                    state: EntryReadState::Reading,
                     advisories,
                 });
             }
@@ -3504,25 +3557,12 @@ impl LibarchiveStreamReader {
 
 impl std::io::Read for LibarchiveStreamReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.eof || buf.is_empty() {
-            return Ok(0);
-        }
-
-        let n =
-            unsafe { archive_read_data(self.archive, buf.as_mut_ptr() as *mut c_void, buf.len()) };
-
-        if n == 0 {
-            self.eof = true;
-            Ok(0)
-        } else if n < 0 {
-            self.eof = true;
-            Err(std::io::Error::other(format!(
-                "libarchive read error: {}",
-                unsafe { get_archive_error(self.archive) }
-            )))
-        } else {
-            Ok(n as usize)
-        }
+        let archive = self.archive;
+        self.state.read(
+            buf,
+            |buf| unsafe { archive_read_data(archive, buf.as_mut_ptr() as *mut c_void, buf.len()) },
+            || unsafe { get_archive_error(archive) },
+        )
     }
 }
 
@@ -3821,5 +3861,186 @@ mod tests {
             super::raw_pseudo_entry_raw_name(std::path::Path::new("/")),
             None
         );
+    }
+
+    // ── R0003-0011: a failed entry read stays failed ──
+
+    /// The shared state on its own, without a handle: after a negative
+    /// return every later call — empty buffer included — repeats the first
+    /// error's kind and message, and libarchive is not asked again.
+    #[test]
+    fn entry_read_state_repeats_a_failure_without_reading_again() {
+        let mut state = EntryReadState::Reading;
+        let first = state
+            .read(
+                &mut [0u8; 8],
+                |_| c_longlong::from(ARCHIVE_FATAL),
+                || "decoder gave up".to_string(),
+            )
+            .expect_err("a negative return is a read error");
+        assert_eq!(first.kind(), std::io::ErrorKind::Other);
+        assert_eq!(first.to_string(), "libarchive read error: decoder gave up");
+
+        for len in [8, 0, 8] {
+            let again = state
+                .read(
+                    &mut vec![0u8; len],
+                    |_| panic!("no read after a failure"),
+                    || panic!("no fresh error text after a failure"),
+                )
+                .expect_err("the failure repeats");
+            assert_eq!(again.kind(), first.kind(), "buffer of {len} bytes");
+            assert_eq!(
+                again.to_string(),
+                first.to_string(),
+                "buffer of {len} bytes"
+            );
+        }
+    }
+
+    /// The clean end of an entry still reads as `Ok(0)`, every time, and
+    /// libarchive is not asked again.
+    #[test]
+    fn entry_read_state_repeats_a_clean_end_without_reading_again() {
+        let mut state = EntryReadState::Reading;
+        let mut buf = [0u8; 8];
+        let no_error = || -> String { panic!("no error text without a failure") };
+        assert_eq!(state.read(&mut buf, |_| 3, no_error).expect("data"), 3);
+        assert_eq!(state.read(&mut buf, |_| 0, no_error).expect("end"), 0);
+        for _ in 0..3 {
+            let n = state
+                .read(&mut buf, |_| panic!("no read after the end"), no_error)
+                .expect("the end repeats");
+            assert_eq!(n, 0);
+        }
+    }
+
+    /// An empty buffer asks for nothing: libarchive is not called and the
+    /// entry is neither ended nor failed by it.
+    #[test]
+    fn entry_read_state_empty_buffer_settles_nothing() {
+        let mut state = EntryReadState::Reading;
+        let no_error = || -> String { panic!("no error text without a failure") };
+        let n = state
+            .read(
+                &mut [],
+                |_| panic!("an empty buffer reads nothing"),
+                no_error,
+            )
+            .expect("an empty read is not an error");
+        assert_eq!(n, 0);
+        assert!(matches!(state, EntryReadState::Reading));
+        assert_eq!(state.read(&mut [0u8; 4], |_| 4, no_error).expect("data"), 4);
+    }
+
+    /// The largest payload one stored deflate block can carry.
+    const STORED_BLOCK: usize = 65_535;
+
+    /// How much of the cut-short stream decodes before the cut. It has to
+    /// outlast every format bidder's look-ahead — `mtree` reads up to
+    /// 1 MiB of a newline-free stream — or bidding meets the cut first and
+    /// the open fails instead of the read.
+    const DECODABLE_PREFIX: usize = 4 * 1024 * 1024;
+
+    /// Append one stored deflate block header (BTYPE 00, byte-aligned).
+    fn stored_block_header(out: &mut Vec<u8>, last: bool, len: usize) {
+        let len = u16::try_from(len).expect("a stored block holds at most 65535 bytes");
+        out.push(u8::from(last));
+        out.extend(len.to_le_bytes());
+        out.extend((!len).to_le_bytes());
+    }
+
+    /// Write a raw gzip stream that decodes cleanly for
+    /// [`DECODABLE_PREFIX`] bytes and then ends inside its final deflate
+    /// block, which declares a full block but carries one byte — so
+    /// libarchive fails the read that reaches the cut.
+    ///
+    /// Stored blocks keep the construction exact without a compressor.
+    fn write_gzip_cut_short(path: &Path) {
+        // Fixed header: magic, deflate, no flags, no mtime, unknown OS.
+        let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+        let mut left = DECODABLE_PREFIX;
+        while left > 0 {
+            let len = left.min(STORED_BLOCK);
+            stored_block_header(&mut out, false, len);
+            out.resize(out.len() + len, b'A');
+            left -= len;
+        }
+        stored_block_header(&mut out, true, STORED_BLOCK);
+        out.push(b'A');
+        std::fs::write(path, &out).expect("write the cut-short gzip");
+    }
+
+    /// Read until the entry reader fails and return that first error. A
+    /// clean end is a test failure: the fixture is cut short.
+    fn read_until_error(reader: &mut impl std::io::Read) -> std::io::Error {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => panic!("a stream cut short must not end cleanly"),
+                Ok(_) => {}
+                Err(e) => return e,
+            }
+        }
+    }
+
+    /// Every later read — with a buffer or with an empty one — must repeat
+    /// `first`, kind and message alike, and never read as a clean end.
+    fn assert_failure_repeats(reader: &mut impl std::io::Read, first: &std::io::Error) {
+        assert_eq!(first.kind(), std::io::ErrorKind::Other, "{first}");
+        assert!(
+            first.to_string().starts_with("libarchive read error: "),
+            "the first failure is the entry reader's own: {first}"
+        );
+        for len in [16, 0, 64 * 1024] {
+            let again = reader
+                .read(&mut vec![0u8; len])
+                .expect_err("a retry after a failed read must fail again, not end the entry");
+            assert_eq!(again.kind(), first.kind(), "buffer of {len} bytes");
+            assert_eq!(
+                again.to_string(),
+                first.to_string(),
+                "buffer of {len} bytes"
+            );
+        }
+    }
+
+    /// The owned reader behind `extract_to_stream` and the sink copy loop.
+    #[test]
+    fn owned_entry_reader_repeats_a_failed_read() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let gz = dir.path().join("payload.gz");
+        write_gzip_cut_short(&gz);
+
+        let mut reader = LibarchiveStreamReader::open(&gz, &gz, None, 0, "payload")
+            .expect("the cut lies past the header, so the reader opens");
+        let first = read_until_error(&mut reader);
+        assert_failure_repeats(&mut reader, &first);
+    }
+
+    /// The borrowed twin the single-traversal digest walk hands its
+    /// visitor (OI-0001-009).
+    #[test]
+    fn borrowed_entry_reader_repeats_a_failed_read() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let gz = dir.path().join("payload.gz");
+        write_gzip_cut_short(&gz);
+        let c_path = path_to_cstring_checked(&gz).expect("path converts");
+
+        unsafe {
+            let archive = LibarchiveArchive::open_read_handle(&c_path).expect("open read handle");
+            let _guard = ReadHandleGuard(archive);
+            let mut entry: *mut LibarchiveEntry = std::ptr::null_mut();
+            assert!(
+                matches!(
+                    next_header_status(archive, &gz, &mut entry).expect("header"),
+                    HeaderStatus::Ok
+                ),
+                "the raw pseudo-entry's header reads cleanly"
+            );
+            let mut reader = BorrowedEntryReader::new(archive);
+            let first = read_until_error(&mut reader);
+            assert_failure_repeats(&mut reader, &first);
+        }
     }
 }
