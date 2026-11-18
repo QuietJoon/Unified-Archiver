@@ -173,33 +173,61 @@ fn test_concurrent_extraction_different_archives() {
         })
         .collect();
 
-    let success_count = Arc::new(AtomicUsize::new(0));
-
     // Extract all archives concurrently
     let handles: Vec<_> = archive_data
-        .into_iter()
-        .map(|(archive_path, extract_path)| {
-            let counter = Arc::clone(&success_count);
-            thread::spawn(move || {
-                let archive =
-                    unified_archive::Archive::open(&archive_path).expect("Should open archive");
-                let options = common::default_extraction_options(extract_path.clone());
-                if archive.extract_all(options).is_ok() {
-                    counter.fetch_add(1, Ordering::SeqCst);
-                }
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(worker, (archive_path, extract_path))| {
+            thread::spawn(move || -> Result<(), String> {
+                let archive = unified_archive::Archive::open(&archive_path)
+                    .map_err(|e| format!("worker {worker}: open: {e:?}"))?;
+                let options = common::default_extraction_options(extract_path);
+                archive
+                    .extract_all(options)
+                    .map_err(|e| format!("worker {worker}: extract_all: {e:?}"))?;
+                Ok(())
             })
         })
         .collect();
 
-    for handle in handles {
-        handle.join().expect("Thread panicked");
+    for (worker, handle) in handles.into_iter().enumerate() {
+        let outcome = handle
+            .join()
+            .unwrap_or_else(|_| panic!("worker {worker} panicked"));
+        if let Err(message) = outcome {
+            panic!("{message}");
+        }
     }
 
-    assert_eq!(
-        success_count.load(Ordering::SeqCst),
-        num_archives,
-        "All concurrent extractions should succeed"
-    );
+    // R0003-0044: an `Ok` from every worker is not enough — a no-op
+    // extraction, or one that writes worker A's payload into worker B's
+    // directory, also returns `Ok`. Every archive holds the same member name
+    // with a different payload, so each output directory must hold exactly
+    // that one file carrying its own archive's bytes.
+    for (worker, (_, extract_path)) in archive_data.iter().enumerate() {
+        let mut names: Vec<_> = fs::read_dir(extract_path)
+            .unwrap_or_else(|e| panic!("worker {worker}: read_dir {extract_path:?}: {e}"))
+            .map(|entry| {
+                entry
+                    .map(|entry| entry.file_name())
+                    .unwrap_or_else(|e| panic!("worker {worker}: read_dir entry: {e}"))
+            })
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["test.txt"],
+            "worker {worker}: output directory must hold exactly test.txt"
+        );
+        let bytes = fs::read(extract_path.join("test.txt"))
+            .unwrap_or_else(|e| panic!("worker {worker}: reading extracted test.txt: {e}"));
+        assert_eq!(
+            bytes,
+            format!("Extract content {worker}").as_bytes(),
+            "worker {worker}: extracted bytes differ from its own archive's payload"
+        );
+    }
 }
 
 #[cfg_attr(not(any(feature = "create", feature = "modify")), allow(dead_code))]
@@ -373,36 +401,61 @@ fn test_concurrent_performance_no_excessive_blocking() {
     // Test that concurrent operations don't block excessively
     let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
 
-    // Create test archives
+    // Create test archives, recording the inventory each one is known to
+    // hold: `create_test_zip` writes exactly one file, `test.txt`.
     let num_archives = 4;
-    let archive_paths: Vec<_> = (0..num_archives)
+    let archives: Vec<_> = (0..num_archives)
         .map(|i| {
             let path = temp_dir.path().join(format!("perf_test_{}.zip", i));
-            create_test_zip(&path, &format!("Performance test content {}", i))
-                .expect("Failed to create ZIP");
-            path
+            let content = format!("Performance test content {}", i);
+            create_test_zip(&path, &content).expect("Failed to create ZIP");
+            let expected: Vec<EntryFacts> = vec![(
+                "test.txt".to_string(),
+                Some(content.len() as u64),
+                Some(crc32fast::hash(content.as_bytes())),
+                unified_archive::EntryType::File,
+            )];
+            (path, expected)
         })
         .collect();
 
     let start = Instant::now();
 
     // Run operations concurrently
-    let handles: Vec<_> = archive_paths
+    let handles: Vec<_> = archives
         .iter()
-        .map(|path| {
+        .enumerate()
+        .map(|(worker, (path, _))| {
             let path = path.clone();
-            thread::spawn(move || {
-                let archive = unified_archive::Archive::open(&path).expect("Should open");
-                let _ = archive.list_files();
+            thread::spawn(move || -> Result<Vec<EntryFacts>, String> {
+                let archive = unified_archive::Archive::open(&path)
+                    .map_err(|e| format!("worker {worker}: open: {e:?}"))?;
+                let entries = archive
+                    .list_files()
+                    .map_err(|e| format!("worker {worker}: list_files: {e:?}"))?;
+                Ok(entry_facts(entries))
             })
         })
         .collect();
 
-    for handle in handles {
-        handle.join().expect("Thread panicked");
-    }
+    let outcomes: Vec<_> = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("Thread panicked"))
+        .collect();
 
     let elapsed = start.elapsed();
+
+    // R0003-0072: the previous body discarded `list_files()`, so listings
+    // that failed fast made the time bound easier to meet. Every listing
+    // must succeed and match its archive's inventory before the timing
+    // means anything.
+    for (worker, (outcome, (_, expected))) in outcomes.into_iter().zip(&archives).enumerate() {
+        let observed = outcome.unwrap_or_else(|message| panic!("{message}"));
+        assert_eq!(
+            observed, *expected,
+            "worker {worker}: listing differs from the archive's known inventory"
+        );
+    }
 
     // Concurrent operations should complete in reasonable time
     // (much less than sequential would take)
