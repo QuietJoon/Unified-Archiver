@@ -11,11 +11,31 @@ each holding 128 repetitions of `integrity payload for <name>\n`.
 The matching `_damaged.rar` files flip exactly one byte in the second file's
 payload, preserving every header. Generate them manually with
 `TMPDIR=<project scratch directory> python3 scripts/generate-rar-integrity-fixtures.py`;
-the generator requires RARLAB `rar` and is never part of the build or test pipeline.
+the generator is never part of the build or test pipeline. It requires both
+RARLAB `rar` and `unrar` (`RAR_BIN` and `UNRAR_BIN` override the names), and
+`TMPDIR` must be set: it builds all nine files — the six single-volume archives
+and the three split parts below — in a staging directory there, and writes
+nothing into `tests/fixtures/` until the whole set has passed its checks. The
+split input must be exactly `test_multivol_tail.part1..3.rar` and test clean,
+every healthy archive must pass `unrar t`, every damaged one must fail it with
+exactly the checksum errors listed below, and the staged inventory must be
+exactly the nine expected names. The set is then published as one unit: each
+file goes in through a temporary name and a rename, and the files it replaces
+are kept until the last rename has succeeded and put back if any step fails.
+A run killed during publication leaves those kept files as
+`.<name>.previous-publish-<pid>` beside the fixtures; renaming them back
+restores the old set.
 
-Verified with `unrar t` 7.23: all healthy variants pass; the stored and compressed
-damaged variants report only `b.txt`; the solid damaged variant reports `c.txt`
-and `d.txt` because the changed compressed state carries into later members.
+Exit status: `0` published; `1` failed before publication (`tests/fixtures/`
+untouched); `2` `rar` or `unrar` not found; `3` publication failed and was
+rolled back (`tests/fixtures/` untouched); `4` `tests/fixtures/` needs manual
+attention (the message names the files); `5` an unclassified failure (a
+traceback is printed; check `git status tests/fixtures`).
+
+`unrar t` 7.23 results, which the generator requires before it publishes: all
+healthy variants pass; the stored and compressed damaged variants report only
+`b.txt`; the solid damaged variant reports `c.txt` and `d.txt` because the
+changed compressed state carries into later members.
 The tests require a complete per-file report for non-solid damage and an
 `IntegrityScanAborted` result at the backend's first observed solid failure.
 Solid coverage exercises the backend directly.
@@ -23,8 +43,9 @@ Solid coverage exercises the backend directly.
 `integrity_split_damaged.part{1,2,3}.rar` copy the committed
 `test_multivol_tail` set, with one flipped payload byte in volume 1.
 `unrar t` reports only `volume_payload.bin` as damaged and validates
-`tail_marker.txt`. The same Python generator reproduces this variant from
-the healthy set. Its integrity report must contain one failure and one pass,
+`tail_marker.txt`. The same Python generator derives this variant from the
+committed `test_multivol_tail` set, so regenerate that set first when it
+changes. Its integrity report must contain one failure and one pass,
 even when recovery exposes the split file's continuation headers.
 
 ### test_file.txt
@@ -203,6 +224,30 @@ route, which is why `ArchiveFormat::Rar`'s `multipart_read` is `Support::Full`
   its CRC refreshed — and pins that a volume change there is recorded by
   `consumed_volumes()` and that a volume missing there is named (ticgit
   `f8a4c499`).
+
+#### test_multivol_gap.part1.rar / .part2.rar / .part3.rar (a whole entry, then a split entry, then a second entry)
+
+- **Generation**: `scripts/generate-rar-fixtures.sh`
+  (`rar a -m0 -ma5 -v20k -ep -idq test_multivol_gap.rar test_file.txt volume_payload.bin tail_marker.txt`)
+- **Payload**: `test_file.txt` (18 bytes) wholly in volume 1, then the same
+  48 KiB `volume_payload.bin` as above split across all three volumes, then
+  `tail_marker.txt` (33 bytes) in the last volume
+- **Sizes**: 20480 / 20480 / 8871 bytes
+- **Purpose**: a member-fingerprint scan (`v2-api`) meets a missing volume
+  between members only when it decodes one member and then walks across a
+  volume to the next selected one. The sets above cannot show that:
+  `test_multivol` and `test_multivol_tail` start with their split entry, so
+  nothing is decoded before the first volume change, and in
+  `test_multivol_boundary` the entry after the first file is the last one, so
+  a scan that reaches it decodes it rather than walking past it.
+  `tests/unrar_callback_context_test.rs` removes volume 2, and in a second
+  case volume 3, once entry 0 has been decoded, and pins that the scan's error
+  is `MissingVolume` naming the removed volume (ticgit `e14287ce`).
+- **Note**: argument order is storage order, so `test_file.txt` must be listed
+  first and `tail_marker.txt` last when regenerating, or the shape is lost.
+
+`unrar t` on part1 passes for the complete set; the script runs it in staging
+before it publishes the parts.
 
 #### test_split.7z.001 / .002 / .003 / .004 + test_split_whole.7z (7z volume set)
 
