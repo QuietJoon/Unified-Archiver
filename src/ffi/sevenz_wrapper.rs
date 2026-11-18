@@ -6,8 +6,9 @@
 use crate::entry::{ArchiveEntry, EntryType};
 use crate::error::{ArchiveError, ArchiveWarning, Result, UnsupportedEntryKind};
 use crate::ffi::common::{
-    StagedEntryWrite, check_extraction_cancelled, entry_cancel_hook, normalize_path,
-    read_entry_to_memory_capped, unix_mode_is_symlink, write_entry_atomically,
+    EntryDecodeFailure, StagedEntryWrite, check_extraction_cancelled, entry_cancel_hook,
+    map_entry_read_error, normalize_path, read_entry_to_memory_capped, read_retrying,
+    unix_mode_is_symlink, write_entry_atomically,
 };
 use crate::format::ArchiveFormat;
 use crate::fs_identity::{FileIdentity, identity_drift};
@@ -611,7 +612,14 @@ impl SevenZArchive {
         Ok(Some(self.volume_chain_for(op)?.total_len()))
     }
 
-    fn open_reader(&self, op: &'static str) -> Result<ArchiveReader<PayloadWindow<VolumeChain>>> {
+    fn open_reader(&self, op: &'static str) -> Result<SevenZReader> {
+        self.open_payload_reader(op).map(|(reader, _source)| reader)
+    }
+
+    /// [`Self::open_reader`], plus the record of the archive-file reads the
+    /// returned reader makes, which the payload routes need to tell a
+    /// decoder failure from a failure reading the file (ticgit f748a5fc).
+    fn open_payload_reader(&self, op: &'static str) -> Result<(SevenZReader, SourceFault)> {
         self.check_identity_if_bound(FileIdentity::capture(&self.path), op)?;
         let password = self
             .password
@@ -639,7 +647,17 @@ impl SevenZArchive {
         let total_len = chain.total_len();
         let window = PayloadWindow::from_sized(chain, self.payload_offset, total_len)
             .map_err(|e| ArchiveError::io("open payload window", self.path.clone(), e))?;
-        let mut reader = ArchiveReader::new(window, password).map_err(|e| {
+        let source = SourceFault::default();
+        let tapped = SourceTap {
+            inner: window,
+            fault: source.clone(),
+        };
+        let mut reader = ArchiveReader::new(tapped, password).map_err(|e| {
+            // 1d8e9e75: an encoded header in a method this build cannot
+            // decode is a missing codec, not a damaged archive.
+            if let Some(gap) = codec_gap(&e) {
+                return gap;
+            }
             let msg = e.to_string();
             // R0075-0027: phrase-based classifier so an archive whose
             // generic error text incidentally mentions "password" /
@@ -672,7 +690,7 @@ impl SevenZArchive {
         // above and the open just now is caught here, before the caller
         // ever sees the reader.
         self.bind_or_check_identity(FileIdentity::capture(&self.path), op)?;
-        Ok(reader)
+        Ok((reader, source))
     }
 
     /// Check if archive uses solid compression
@@ -1050,15 +1068,24 @@ impl SevenZArchive {
     /// was indistinguishable from a damaged archive. Reuse the crate's
     /// existing corruption-vs-operational judgement
     /// ([`sevenz_read_error_is_corruption`]) on the wrapped source and
-    /// keep an operational failure's `Io` shape — the same distinction
-    /// `test_integrity` already draws inside the callback (R0080-0030).
-    /// Advances OI-0080-007.
+    /// keep an operational failure's `Io` shape — the walk-level
+    /// counterpart of the distinction the payload reads draw through
+    /// [`PayloadReader`] (R0080-0030, f748a5fc). Advances OI-0080-007.
+    ///
+    /// 1d8e9e75: a block whose coder this build has no decoder for fails
+    /// here, when the walk builds that block's decoder — the archive lists
+    /// normally, because the table of contents names the method without
+    /// needing it. That is [`ArchiveError::CodecUnavailable`] (see
+    /// [`codec_gap`]), so a caller can tell a missing codec from damage.
     fn map_walk_error(&self, error: sevenz_rust2::Error, context: &str) -> ArchiveError {
         if matches!(
             error,
             sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_)
         ) {
             return ArchiveError::password(format!("7z: {}", error));
+        }
+        if let Some(gap) = codec_gap(&error) {
+            return gap;
         }
         let described = format!("{}: {}", context, error);
         match error {
@@ -1084,12 +1111,14 @@ impl SevenZArchive {
     ///
     /// A wrong password does not surface as a typed upstream error
     /// from inside the callbacks: AES decodes garbage, which fails as
-    /// a decoder `Io` read error or as a CRC/size mismatch
-    /// (`Corruption`). Upstream's `MaybeBadPassword` wrapping only
+    /// a decoder error or as a CRC/size mismatch — both `Corruption`
+    /// since every payload read goes through [`PayloadReader`]
+    /// (ticgit f748a5fc). Upstream's `MaybeBadPassword` wrapping only
     /// applies to errors *returned* from the callback, which the
-    /// stash-and-`Ok(false)` pattern never does. Write-side `Io`
-    /// errors and all errors on unencrypted entries keep their
-    /// original classification.
+    /// stash-and-`Ok(false)` pattern never does. `Io` errors — a failed
+    /// read of the archive file, or a write-side failure — and all
+    /// errors on unencrypted entries keep their original
+    /// classification: a password cannot make the file unreadable.
     ///
     /// **This mapping is lossy, and deliberately so (OI-0080-007 item
     /// 1).** A genuinely damaged payload decoded with the *correct*
@@ -1113,18 +1142,43 @@ impl SevenZArchive {
         if !entry_encrypted || self.password.is_none() {
             return error;
         }
-        let password_suspect = match &error {
-            ArchiveError::Io { operation, .. } => operation == "read",
-            ArchiveError::Corruption { .. } => true,
-            _ => false,
-        };
-        if password_suspect {
+        if matches!(error, ArchiveError::Corruption { .. }) {
             ArchiveError::password(format!(
                 "7z: decoding an encrypted entry failed with the supplied password (likely wrong password): {}",
                 error
             ))
         } else {
             error
+        }
+    }
+
+    /// Skip the entry the walk is currently on, keeping the block cursor
+    /// aligned.
+    ///
+    /// Returns what the `for_each_entries` callback should return, stashing
+    /// any drain failure in `stash` the way every other fatal condition in
+    /// these callbacks is stashed — the callback's own error type can only
+    /// carry a `sevenz_rust2::Error`, which would flatten ours.
+    fn skip_entry(
+        &self,
+        entry: &sevenz_rust2::ArchiveEntry,
+        entry_reader: &mut dyn std::io::Read,
+        skip: Skip<'_>,
+        stash: &mut Option<ArchiveError>,
+    ) -> std::result::Result<bool, sevenz_rust2::Error> {
+        if !skip.placement.followed_in_block {
+            return Ok(true);
+        }
+        let mut payload = PayloadReader {
+            inner: entry_reader,
+            source: skip.source,
+        };
+        match drain_skipped_entry(&mut payload, entry, skip.poll) {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                *stash = Some(self.classify_decode_error(e, skip.encrypted));
+                Ok(false)
+            }
         }
     }
 
@@ -1307,7 +1361,7 @@ impl SevenZArchive {
         selection: Option<&std::collections::HashSet<usize>>,
     ) -> Result<Vec<ArchiveWarning>> {
         let mut warnings: Vec<ArchiveWarning> = Vec::new();
-        let mut reader = self.open_reader(crate::error::ops::EXTRACT)?;
+        let (mut reader, source) = self.open_payload_reader(crate::error::ops::EXTRACT)?;
 
         // R0079-0004: for_each_entries visits entries block-major (stream
         // files per block, then no-stream files), not in TOC order.
@@ -1425,14 +1479,28 @@ impl SevenZArchive {
                 }
             }
 
+            // A skipped entry that must be drained is read under the same
+            // per-chunk cancellation check a written one is.
+            let entry_encrypted = encrypted_files.get(current_idx).copied().unwrap_or(false);
+            let placement = placements.get(current_idx).copied().unwrap_or_default();
+            let mut cancel_poll = || {
+                check_extraction_cancelled(
+                    &mut progress,
+                    bytes_processed,
+                    total_bytes,
+                    crate::error::ops::EXTRACT_ALL,
+                )
+            };
+            let skip = Skip {
+                placement,
+                encrypted: entry_encrypted,
+                source: &source,
+                poll: Some(&mut cancel_poll),
+            };
+
             if let Some(sel) = selection
                 && !sel.contains(&current_idx) {
-                    return skip_entry(
-                        entry,
-                        entry_reader,
-                        placements.get(current_idx).copied().unwrap_or_default(),
-                        &mut extraction_error,
-                    );
+                    return self.skip_entry(entry, entry_reader, skip, &mut extraction_error);
                 }
 
             // R0075-0053 / R0075-0052: classify and skip link entries
@@ -1450,12 +1518,7 @@ impl SevenZArchive {
                 });
                 // A 7z symlink's target path IS its payload, so it occupies
                 // stream bytes exactly like a file does (R0002-0001).
-                return skip_entry(
-                    entry,
-                    entry_reader,
-                    placements.get(current_idx).copied().unwrap_or_default(),
-                    &mut extraction_error,
-                );
+                return self.skip_entry(entry, entry_reader, skip, &mut extraction_error);
             }
             // R0001-0022: special Unix modes (FIFO/char/block/socket) are
             // neither regular files nor directories; skip them rather than
@@ -1468,12 +1531,7 @@ impl SevenZArchive {
                     .and_then(UnsupportedEntryKind::from_unix_mode)
                     .unwrap_or(UnsupportedEntryKind::Other);
                 warnings.push(ArchiveWarning::skipped_unsupported_entry(normalized_path, kind));
-                return skip_entry(
-                    entry,
-                    entry_reader,
-                    placements.get(current_idx).copied().unwrap_or_default(),
-                    &mut extraction_error,
-                );
+                return self.skip_entry(entry, entry_reader, skip, &mut extraction_error);
             }
 
             // Sanitize entry path to prevent path traversal (link
@@ -1528,11 +1586,15 @@ impl SevenZArchive {
                 // atomic commit). Errors that came off the decoder get
                 // the password-suspect reclassification (R0079-0006);
                 // stage/metadata/commit errors pass through it unchanged
-                // (the classifier only rewrites read-Io and Corruption).
+                // (the classifier only rewrites Corruption).
                 let mut cancel_check =
                     entry_cancel_hook(&mut progress, bytes_processed, total_bytes);
+                let mut payload = PayloadReader {
+                    inner: entry_reader,
+                    source: &source,
+                };
                 match write_entry_atomically(
-                    entry_reader,
+                    &mut payload,
                     StagedEntryWrite {
                         output_path: &entry_path,
                         entry_path: &normalized_path,
@@ -1555,8 +1617,6 @@ impl SevenZArchive {
                 ) {
                     Ok(bytes_written) => bytes_processed += bytes_written,
                     Err(e) => {
-                        let entry_encrypted =
-                            encrypted_files.get(current_idx).copied().unwrap_or(false);
                         extraction_error = Some(self.classify_decode_error(e, entry_encrypted));
                         return Ok(false);
                     }
@@ -1670,7 +1730,7 @@ impl SevenZArchive {
         let target_id = validated.id();
         let validated_path = validated.path().to_string();
 
-        let mut reader = self.open_reader(crate::error::ops::EXTRACT_FILE)?;
+        let (mut reader, source) = self.open_payload_reader(crate::error::ops::EXTRACT_FILE)?;
 
         // R0079-0006: per-entry encryption flags for password-suspect
         // error classification; callback positions translate through
@@ -1710,7 +1770,13 @@ impl SevenZArchive {
             callback_pos += 1;
 
             if current_idx != target_id {
-                return skip_entry(entry, entry_reader, placements.get(current_idx).copied().unwrap_or_default(), &mut extraction_error);
+                let skip = Skip {
+                    placement: placements.get(current_idx).copied().unwrap_or_default(),
+                    encrypted: encrypted_files.get(current_idx).copied().unwrap_or(false),
+                    source: &source,
+                    poll: None,
+                };
+                return self.skip_entry(entry, entry_reader, skip, &mut extraction_error);
             }
             found = true;
 
@@ -1752,9 +1818,13 @@ impl SevenZArchive {
             // atomic commit). Decoder errors get the
             // password-suspect reclassification (R0079-0006);
             // stage/metadata/commit errors pass through it unchanged
-            // (the classifier only rewrites read-Io and Corruption).
+            // (the classifier only rewrites Corruption).
+            let mut payload = PayloadReader {
+                inner: entry_reader,
+                source: &source,
+            };
             if let Err(e) = write_entry_atomically(
-                entry_reader,
+                &mut payload,
                 StagedEntryWrite {
                     output_path: &output_path,
                     entry_path: &validated_path,
@@ -1856,7 +1926,7 @@ impl SevenZArchive {
         // stream path this method also serves, so an identity refusal
         // names the public call the caller actually made (R5 /
         // ti-581bcda4, same reason the gate errors are labelled).
-        let mut reader = self.open_reader(op)?;
+        let (mut reader, source) = self.open_payload_reader(op)?;
 
         // R0079-0006: per-entry encryption flags for password-suspect
         // error classification; callback positions translate through
@@ -1892,7 +1962,13 @@ impl SevenZArchive {
             callback_pos += 1;
 
             if current_idx != target_id {
-                return skip_entry(entry, entry_reader, placements.get(current_idx).copied().unwrap_or_default(), &mut extraction_error);
+                let skip = Skip {
+                    placement: placements.get(current_idx).copied().unwrap_or_default(),
+                    encrypted: encrypted_files.get(current_idx).copied().unwrap_or(false),
+                    source: &source,
+                    poll: None,
+                };
+                return self.skip_entry(entry, entry_reader, skip, &mut extraction_error);
             }
 
             // OI-0076-002 drift guard: the AD 0065 listing snapshot can
@@ -1915,8 +1991,12 @@ impl SevenZArchive {
             // authoritative, so a short read surfaces as corruption
             // rather than silent success (R0075-0051). The caller
             // cap is enforced before buffering (R0076-0062).
+            let mut payload = PayloadReader {
+                inner: entry_reader,
+                source: &source,
+            };
             match read_entry_to_memory_capped(
-                entry_reader,
+                &mut payload,
                 entry.size,
                 max_bytes,
                 validated_path,
@@ -2005,7 +2085,7 @@ impl SevenZArchive {
         sink: &mut crate::backend::PayloadChunkSink<'_>,
     ) -> Result<u64> {
         let op = crate::error::ops::EXTRACT_TO_STREAM;
-        let mut reader = self.open_reader(op)?;
+        let (mut reader, source) = self.open_payload_reader(op)?;
         let visit_order = self.visit_order(reader.archive())?;
 
         let mut total: u64 = 0;
@@ -2028,7 +2108,13 @@ impl SevenZArchive {
             };
             callback_pos += 1;
             if current_idx != target_id {
-                return skip_entry(entry, entry_reader, placements.get(current_idx).copied().unwrap_or_default(), &mut stashed);
+                let skip = Skip {
+                    placement: placements.get(current_idx).copied().unwrap_or_default(),
+                    encrypted: false,
+                    source: &source,
+                    poll: None,
+                };
+                return self.skip_entry(entry, entry_reader, skip, &mut stashed);
             }
 
             // Same drift guard as the buffering path: the AD 0065 snapshot can
@@ -2046,8 +2132,12 @@ impl SevenZArchive {
             }
 
             let mut buf = [0u8; 64 * 1024];
+            let mut payload = PayloadReader {
+                inner: entry_reader,
+                source: &source,
+            };
             loop {
-                match std::io::Read::read(entry_reader, &mut buf) {
+                match read_retrying(&mut payload, &mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         if let Err(e) = sink(&buf[..n]) {
@@ -2055,6 +2145,12 @@ impl SevenZArchive {
                             return Ok(false);
                         }
                         total += n as u64;
+                    }
+                    // f748a5fc: the decoder failing is damage; reading the
+                    // archive file failing keeps this route's `Io`.
+                    Err(e) if EntryDecodeFailure::is_carried_by(&e) => {
+                        stashed = Some(map_entry_read_error(e, Path::new(validated_path)));
+                        return Ok(false);
                     }
                     Err(e) => {
                         stashed = Some(ArchiveError::io(
@@ -2073,10 +2169,10 @@ impl SevenZArchive {
         if let Some(err) = stashed {
             return Err(err);
         }
-        // R0002-0021: see `ignore_walk_error_after_delivery`.
-        ignore_walk_error_after_delivery(done, walk, |e| {
-            ArchiveError::format(Some(ArchiveFormat::SevenZip), format!("Invalid 7z: {}", e))
-        })?;
+        // R0002-0021: see `ignore_walk_error_after_delivery`. 1d8e9e75: the
+        // walk error goes through the same classification as every other
+        // route's, so a missing codec is `CodecUnavailable` here too.
+        ignore_walk_error_after_delivery(done, walk, |e| self.map_walk_error(e, "Extract"))?;
         if !done {
             return Err(ArchiveError::format(
                 Some(ArchiveFormat::SevenZip),
@@ -2133,8 +2229,7 @@ impl SevenZArchive {
                         sink.checkpoint()?;
                         let want = (entry.size.saturating_sub(read).saturating_add(1))
                             .min(buf.len() as u64) as usize;
-                        let n = payload
-                            .read(&mut buf[..want])
+                        let n = read_retrying(payload, &mut buf[..want])
                             .map_err(|error| ArchiveError::io(OP, self.path.clone(), error))?;
                         if n == 0 {
                             break;
@@ -2261,7 +2356,8 @@ impl SevenZArchive {
     /// not return. Callers that must stay responsive on untrusted input
     /// should run this on a thread they can abandon.
     pub fn test_integrity(&self) -> Result<Vec<String>> {
-        let mut reader = self.open_reader(crate::error::ops::VALIDATE_INTEGRITY)?;
+        let (mut reader, source) =
+            self.open_payload_reader(crate::error::ops::VALIDATE_INTEGRITY)?;
 
         // R0001-0025: the validated visit-order mapping (R0079-0004 /
         // R0081-0073 / R0081-0074) is the declared-entry census. Building
@@ -2306,16 +2402,21 @@ impl SevenZArchive {
             callback_pos += 1;
 
             if Self::classify_entry_type(entry) != EntryType::File {
-                return skip_entry(
-                    entry,
-                    &mut entry_reader,
-                    placements.get(current_idx).copied().unwrap_or_default(),
-                    &mut operational_error,
-                );
+                let skip = Skip {
+                    placement: placements.get(current_idx).copied().unwrap_or_default(),
+                    encrypted: false,
+                    source: &source,
+                    poll: None,
+                };
+                return self.skip_entry(entry, &mut entry_reader, skip, &mut operational_error);
             }
 
             let path = normalize_path(&entry.name);
             let mut buf = [0u8; 8192];
+            let mut payload = PayloadReader {
+                inner: &mut entry_reader,
+                source: &source,
+            };
             // R0001-0024: count the decoded bytes. The drain loop only
             // checked for decoder errors, so an entry that ends early and
             // carries no kCRC digest (`has_crc == false` — upstream then
@@ -2335,7 +2436,7 @@ impl SevenZArchive {
                 // so the loop is now provably finite.
                 let budget = entry.size.saturating_sub(bytes_read).saturating_add(1);
                 let want = (buf.len() as u64).min(budget) as usize;
-                match entry_reader.read(&mut buf[..want]) {
+                match read_retrying(&mut payload, &mut buf[..want]) {
                     Ok(0) => break,
                     Ok(n) => {
                         bytes_read = bytes_read.saturating_add(n as u64);
@@ -2349,8 +2450,11 @@ impl SevenZArchive {
                         // a corrupt/truncated compressed stream is an
                         // integrity failure recorded against the entry;
                         // a genuine archive-file I/O error is operational
-                        // and propagates as the true error.
-                        if !sevenz_read_error_is_corruption(&e) {
+                        // and propagates as the true error. f748a5fc: the
+                        // payload reader knows which of the two it was,
+                        // including a decoder error such as lzma-rust2's
+                        // "dist overflow" that no error kind identifies.
+                        if !EntryDecodeFailure::is_carried_by(&e) {
                             operational_error =
                                 Some(ArchiveError::io("read", self.path.clone(), e));
                             return Ok(false);
@@ -2371,7 +2475,7 @@ impl SevenZArchive {
                         // point is untrustworthy, so the scan stops and
                         // says so, carrying the verdicts it did reach.
                         let abort_reason = drain_to_realign(
-                            &mut entry_reader,
+                            &mut payload,
                             &mut buf,
                             entry.size.saturating_sub(bytes_read),
                         );
@@ -2538,32 +2642,195 @@ fn open_directory_for_metadata(path: &Path) -> std::io::Result<std::fs::File> {
 fn drain_to_realign(
     reader: &mut impl std::io::Read,
     buf: &mut [u8],
-    mut remaining: u64,
+    remaining: u64,
 ) -> std::result::Result<(), String> {
-    const CURSOR_LOST: &str = "the solid-block cursor could not be re-aligned after a corrupt \
-                               entry";
-    const OVERRUN: &str = "the entry decoded past its declared size, so the solid-block cursor \
-                           is no longer where the table of contents says it is";
+    drain_entry(reader, buf, remaining, None).map_err(|stop| match stop {
+        DrainStop::Read(e) => format!("{CURSOR_LOST}: {e}"),
+        DrainStop::Overrun => OVERRUN.to_string(),
+        // No poll was passed, so nothing can ask the drain to stop.
+        DrainStop::Polled(e) => e.to_string(),
+    })
+}
 
+const CURSOR_LOST: &str = "the solid-block cursor could not be re-aligned after a corrupt entry";
+const OVERRUN: &str = "the entry decoded past its declared size, so the solid-block cursor is no \
+                       longer where the table of contents says it is";
+
+/// Why [`drain_entry`] stopped before the entry ended cleanly.
+enum DrainStop {
+    /// Reading the entry failed. The error is kept whole so the caller can
+    /// tell a decoder failure from a failed read of the archive file.
+    Read(std::io::Error),
+    /// The entry decoded past its declared size.
+    Overrun,
+    /// The caller's poll asked to stop, with the error to report.
+    Polled(ArchiveError),
+}
+
+/// Read what is left of an entry and throw it away, so the shared
+/// solid-block cursor lands on the next entry's first byte.
+///
+/// `remaining` bounds the loop exactly as [`drain_to_realign`] describes.
+/// `poll`, when given, is called after every chunk and its error ends the
+/// drain: the extraction paths pass their progress callback here, so a
+/// skipped member is read under the same per-chunk cancellation check a
+/// written one is.
+fn drain_entry<R: std::io::Read + ?Sized>(
+    reader: &mut R,
+    buf: &mut [u8],
+    mut remaining: u64,
+    mut poll: Option<&mut dyn FnMut() -> Result<()>>,
+) -> std::result::Result<(), DrainStop> {
     debug_assert!(!buf.is_empty(), "drain needs somewhere to put the bytes");
     loop {
         if remaining == 0 {
             // Budget spent. If the reader still has data the entry
             // over-produced, which is the same misalignment by a
             // different route.
-            return match reader.read(&mut buf[..1]) {
+            return match read_retrying(reader, &mut buf[..1]) {
                 Ok(0) => Ok(()),
-                Ok(_) => Err(OVERRUN.to_string()),
-                Err(e) => Err(format!("{CURSOR_LOST}: {e}")),
+                Ok(_) => Err(DrainStop::Overrun),
+                Err(e) => Err(DrainStop::Read(e)),
             };
         }
         let want = (buf.len() as u64).min(remaining) as usize;
-        match reader.read(&mut buf[..want]) {
+        match read_retrying(reader, &mut buf[..want]) {
             Ok(0) => return Ok(()),
             Ok(n) => remaining = remaining.saturating_sub(n as u64),
-            Err(e) => return Err(format!("{CURSOR_LOST}: {e}")),
+            Err(e) => return Err(DrainStop::Read(e)),
+        }
+        if let Some(poll) = poll.as_deref_mut() {
+            poll().map_err(DrainStop::Polled)?;
         }
     }
+}
+
+/// The source type every 7z reader in this module is built over.
+type SevenZReader = ArchiveReader<SourceTap<PayloadWindow<VolumeChain>>>;
+
+/// The first failure reading the archive file under a 7z reader
+/// (ticgit f748a5fc).
+///
+/// A decoder does not always pass a failed read of its input on as that
+/// failure. lzma-rust2's LZMA range decoder answers one with a filler byte,
+/// so what reaches the caller is "dist overflow" or a CRC mismatch — which
+/// reads exactly like damaged data. Recording every failure where the
+/// archive file is read is what lets a payload error be reported as `Io`
+/// when the file was at fault and as `Corruption` only when it was not.
+#[derive(Clone, Default)]
+struct SourceFault(std::sync::Arc<std::sync::Mutex<Option<std::io::Error>>>);
+
+impl SourceFault {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<std::io::Error>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Keep `e` (the first failure wins) and hand the decoder a copy of it.
+    /// `Interrupted` is not a failure — every read loop retries it — so it
+    /// passes through unrecorded.
+    fn record(&self, e: std::io::Error) -> std::io::Error {
+        if e.kind() == std::io::ErrorKind::Interrupted {
+            return e;
+        }
+        let copy = std::io::Error::new(e.kind(), e.to_string());
+        let mut slot = self.slot();
+        if slot.is_none() {
+            *slot = Some(e);
+        }
+        copy
+    }
+
+    /// The recorded failure, if reading the archive file has failed.
+    fn take(&self) -> Option<std::io::Error> {
+        self.slot().take()
+    }
+}
+
+/// The archive-file source under every 7z reader: passes reads and seeks
+/// through and records their first failure in a [`SourceFault`].
+struct SourceTap<R> {
+    inner: R,
+    fault: SourceFault,
+}
+
+impl<R: std::io::Read> std::io::Read for SourceTap<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buf).map_err(|e| self.fault.record(e))
+    }
+}
+
+impl<R: std::io::Seek> std::io::Seek for SourceTap<R> {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(pos).map_err(|e| self.fault.record(e))
+    }
+}
+
+/// An entry's payload reader as the read routes hand it on, so the shared
+/// copy helpers report a decoder failure as `Corruption` naming the entry
+/// and a failure reading the archive file as `Io` (ticgit f748a5fc).
+///
+/// Once reading the archive file has failed, every read returns that
+/// failure — the real cause, whatever the decoder made of it, including
+/// nothing at all: a decoder that swallowed it may still hand back bytes,
+/// and those are not the entry's. Any other error is the decoder's own and
+/// comes out marked as an [`EntryDecodeFailure`]. `Interrupted` passes
+/// through untouched for the read loop to retry.
+struct PayloadReader<'a, R: ?Sized> {
+    inner: &'a mut R,
+    source: &'a SourceFault,
+}
+
+impl<R: std::io::Read + ?Sized> std::io::Read for PayloadReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let result = self.inner.read(buf);
+        if let Some(fault) = self.source.take() {
+            return Err(fault);
+        }
+        result.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::Interrupted {
+                e
+            } else {
+                EntryDecodeFailure(e).into_io()
+            }
+        })
+    }
+}
+
+/// What a 7z codec gap tells the caller to do about it (1d8e9e75).
+///
+/// Not the crate-wide codec table behind [`ArchiveError::codec_unavailable`]:
+/// that table points at system packages and libarchive, and neither can
+/// add a method to the 7z reader, which is compiled in.
+const SEVENZ_CODEC_GAP_ADVICE: &str = "This build reads 7z with its built-in sevenz-rust2 \
+                                       decoder, which has no decoder for it, and installing a \
+                                       system package does not add one. Extract the archive \
+                                       with 7-Zip, or re-create it with a method this build \
+                                       reads, such as LZMA2.";
+
+/// `Some(CodecUnavailable)` when `error` says this build has no decoder for
+/// a coder the archive uses (1d8e9e75).
+///
+/// sevenz-rust2 raises `UnsupportedCompressionMethod` for a method it was
+/// built without (Deflate, Deflate64, zstd, Brotli and LZ4 in this build)
+/// or does not know, and `Unsupported` for coder chains it cannot assemble
+/// (multi-stream coders other than BCJ2, too many coders). Both are raised
+/// while building a block's decoder, after the table of contents has
+/// parsed and its CRC has checked out, so they describe what this build
+/// can decode, not damage. `codec` is upstream's own name for what is
+/// missing.
+fn codec_gap(error: &sevenz_rust2::Error) -> Option<ArchiveError> {
+    let codec = match error {
+        sevenz_rust2::Error::UnsupportedCompressionMethod(method) => method.clone(),
+        sevenz_rust2::Error::Unsupported(what) => what.to_string(),
+        _ => return None,
+    };
+    Some(ArchiveError::CodecUnavailable {
+        codec,
+        format: ArchiveFormat::SevenZip,
+        install_instructions: SEVENZ_CODEC_GAP_ADVICE.to_string(),
+    })
 }
 
 /// Where each file sits inside its compression block.
@@ -2691,35 +2958,38 @@ fn block_placements(archive: &sevenz_rust2::Archive) -> Vec<BlockPlacement> {
 /// which case the block's decoder state cannot certify what it produces next.
 /// Callers abort and say which entry did it, rather than returning bytes they
 /// cannot stand behind.
-fn drain_skipped_entry(mut reader: &mut dyn std::io::Read, size: u64) -> Result<()> {
-    let mut buf = [0u8; 8192];
-    drain_to_realign(&mut reader, &mut buf, size).map_err(|reason| {
-        ArchiveError::format(
+///
+/// `reader` is the entry's [`PayloadReader`], so a decoder failure is
+/// reported as `Corruption` naming this entry and a failed read of the
+/// archive file as `Io` (ticgit f748a5fc). `poll` is checked after each
+/// 64 KiB chunk, the cadence a written entry's copy uses.
+fn drain_skipped_entry<R: std::io::Read + ?Sized>(
+    reader: &mut R,
+    entry: &sevenz_rust2::ArchiveEntry,
+    poll: Option<&mut dyn FnMut() -> Result<()>>,
+) -> Result<()> {
+    let mut buf = [0u8; 64 * 1024];
+    drain_entry(reader, &mut buf, entry.size, poll).map_err(|stop| match stop {
+        DrainStop::Read(e) => map_entry_read_error(e, Path::new(&normalize_path(&entry.name))),
+        DrainStop::Overrun => ArchiveError::format(
             Some(ArchiveFormat::SevenZip),
-            format!("7z solid block: {reason}"),
-        )
+            format!("7z solid block: {OVERRUN}"),
+        ),
+        DrainStop::Polled(e) => e,
     })
 }
 
-/// Skip the entry the walk is currently on, keeping the block cursor aligned.
-///
-/// Returns what the `for_each_entries` callback should return, stashing any
-/// drain failure in `stash` the way every other fatal condition in these
-/// callbacks is stashed — the callback's own error type can only carry a
-/// `sevenz_rust2::Error`, which would flatten ours.
-fn skip_entry(
-    entry: &sevenz_rust2::ArchiveEntry,
-    entry_reader: &mut dyn std::io::Read,
+/// What a walk callback needs to skip the entry it is on, beyond the entry
+/// itself.
+struct Skip<'a> {
     placement: BlockPlacement,
-    stash: &mut Option<ArchiveError>,
-) -> std::result::Result<bool, sevenz_rust2::Error> {
-    if placement.followed_in_block
-        && let Err(e) = drain_skipped_entry(entry_reader, entry.size)
-    {
-        *stash = Some(e);
-        return Ok(false);
-    }
-    Ok(true)
+    /// The entry is encrypted, so a decode failure on it gets the same
+    /// password-suspect reading a written entry's does (R0079-0006).
+    encrypted: bool,
+    source: &'a SourceFault,
+    /// Asked after each drained chunk whether to stop: the extraction
+    /// paths' progress callback, or `None` where the call has none.
+    poll: Option<&'a mut dyn FnMut() -> Result<()>>,
 }
 
 /// What does a walk error mean once the requested entry has already been
@@ -2752,9 +3022,13 @@ fn ignore_walk_error_after_delivery<E>(
     walk.map_err(map)
 }
 
-/// Does a `for_each_entries` read error mark a corrupt entry payload
-/// (record it as an integrity failure, R0080-0030) rather than a genuine
-/// archive-file I/O error (propagate it)?
+/// Does a `for_each_entries` walk error's I/O source mark a corrupt archive
+/// rather than a genuine archive-file I/O error (R0080-0030)?
+///
+/// [`SevenZArchive::map_walk_error`] asks this about the error a walk itself
+/// returns. A failed read *inside* an entry's payload is classified by
+/// [`PayloadReader`] instead, which does not have to guess from the error's
+/// shape (ticgit f748a5fc).
 ///
 /// sevenz-rust2 surfaces a decoder-detected CRC mismatch as
 /// `io::Error::other(sevenz_rust2::Error::ChecksumVerificationFailed)` and

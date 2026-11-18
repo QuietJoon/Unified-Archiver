@@ -643,14 +643,62 @@ fn is_checksum_failure_message(message: &str) -> bool {
     CHECKSUM_FAILURE_MARKERS.iter().any(|m| message.contains(m))
 }
 
+/// A failure the entry's decoder reported while producing the payload, as
+/// opposed to a failure reading the archive file underneath the decoder
+/// (ticgit f748a5fc).
+///
+/// Only a backend that can prove which of the two happened wraps an error
+/// in this: the 7z backend does, because it watches every read of the
+/// archive file the decoder makes, so an error that did not come from
+/// there came from the decoder (`sevenz_wrapper::PayloadReader`).
+/// [`map_entry_read_error`] reports it as `Corruption` naming the entry;
+/// an unwrapped error keeps the `Io` mapping.
+#[cfg_attr(not(feature = "sevenzip"), allow(dead_code))]
+#[derive(Debug)]
+pub(crate) struct EntryDecodeFailure(pub(crate) std::io::Error);
+
+#[cfg_attr(not(feature = "sevenzip"), allow(dead_code))]
+impl EntryDecodeFailure {
+    /// The `io::Error` a `Read` impl returns to carry this failure through
+    /// the shared copy helpers.
+    pub(crate) fn into_io(self) -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, self)
+    }
+
+    /// Does `e` carry an [`EntryDecodeFailure`]?
+    pub(crate) fn is_carried_by(e: &std::io::Error) -> bool {
+        Self::carried_by(e).is_some()
+    }
+
+    fn carried_by(e: &std::io::Error) -> Option<&Self> {
+        e.get_ref().and_then(|inner| inner.downcast_ref::<Self>())
+    }
+}
+
+impl std::fmt::Display for EntryDecodeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the entry decoder failed: {}", self.0)
+    }
+}
+
+impl std::error::Error for EntryDecodeFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// Map a decoder-side entry read failure to the library's typed error.
 ///
 /// A CRC mismatch surfaces as the same `Corruption` the explicit
 /// `security::verify_crc32` check produces, instead of a generic `Io`
 /// (R0079-0046); classification goes through
 /// [`is_checksum_failure_message`] so the upstream marker set stays
-/// centralized and tested (R0081-0043).
+/// centralized and tested (R0081-0043). A failure the backend marked as
+/// the decoder's own ([`EntryDecodeFailure`]) is `Corruption` as well.
 pub(crate) fn map_entry_read_error(e: std::io::Error, entry_path: &Path) -> ArchiveError {
+    if let Some(failure) = EntryDecodeFailure::carried_by(&e) {
+        return ArchiveError::corruption(entry_path.display().to_string(), failure.to_string());
+    }
     if is_checksum_failure_message(&e.to_string()) {
         ArchiveError::Corruption {
             path: entry_path.display().to_string(),
@@ -877,6 +925,28 @@ pub(crate) fn entry_cancel_hook<'a>(
     }
 }
 
+/// One `read` call, retried while it fails with
+/// [`ErrorKind::Interrupted`](std::io::ErrorKind::Interrupted) (R0003-0023).
+///
+/// `Interrupted` is the one error the standard library documents as "try
+/// again": nothing was read, and the same call may succeed. `read_exact`,
+/// `read_to_end` and `io::copy` retry it, so a hand-written read loop must
+/// too, or a reader backed by a pipe, socket or terminal fails a call that
+/// would have succeeded. Every other error, and every `Ok`, is returned as
+/// the reader produced it — so a loop built on this counts, hashes and
+/// reports progress for real data only.
+pub(crate) fn read_retrying<R: Read + ?Sized>(
+    reader: &mut R,
+    buf: &mut [u8],
+) -> std::io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
 #[cfg_attr(not(feature = "integrity"), allow(dead_code))]
 /// Compute CRC32 by streaming through a reader (no full buffering)
 pub(crate) fn compute_crc32_reader<R: Read>(reader: &mut R, error_path: &Path) -> Result<u32> {
@@ -884,9 +954,8 @@ pub(crate) fn compute_crc32_reader<R: Read>(reader: &mut R, error_path: &Path) -
     let mut buffer = [0u8; 8192];
 
     loop {
-        let n = reader
-            .read(&mut buffer)
-            .map_err(|e| map_entry_read_error(e, error_path))?;
+        let n =
+            read_retrying(reader, &mut buffer).map_err(|e| map_entry_read_error(e, error_path))?;
         if n == 0 {
             break;
         }
@@ -1215,8 +1284,9 @@ pub(crate) fn copy_with_progress<R: Read + ?Sized, W: Write>(
     let mut buffer = [0u8; 64 * 1024];
     let mut total = 0u64;
     loop {
-        let n = reader
-            .read(&mut buffer)
+        // R0003-0023: a caller's reader may be a pipe or socket that
+        // returns `Interrupted`; retry it rather than fail the entry.
+        let n = read_retrying(reader, &mut buffer)
             .map_err(|e| ArchiveError::io("read", write_error_path.to_path_buf(), e))?;
         if n == 0 {
             break;
@@ -1369,8 +1439,7 @@ pub(crate) fn copy_with_optional_crc_bounded<R: Read + ?Sized, W: Write>(
     };
 
     loop {
-        let n = reader
-            .read(&mut buffer)
+        let n = read_retrying(reader, &mut buffer)
             .map_err(|e| map_entry_read_error(e, Path::new(entry_path)))?;
         if n == 0 {
             break;
@@ -1807,5 +1876,160 @@ mod tests {
         let (_file, metadata) = super::open_file_no_follow_symlinks(&target, "add_file_from_path")
             .expect("a regular file must open");
         assert_eq!(metadata.len(), b"target bytes".len() as u64);
+    }
+
+    /// A reader that returns `Interrupted` once at each listed offset, then
+    /// carries on (R0003-0023).
+    struct InterruptingReader {
+        data: Vec<u8>,
+        pos: usize,
+        interrupt_at: Vec<usize>,
+        interruptions: usize,
+    }
+
+    impl InterruptingReader {
+        fn new(data: Vec<u8>, interrupt_at: &[usize]) -> Self {
+            Self {
+                data,
+                pos: 0,
+                interrupt_at: interrupt_at.to_vec(),
+                interruptions: 0,
+            }
+        }
+    }
+
+    impl Read for InterruptingReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.interrupt_at.first() == Some(&self.pos) {
+                self.interrupt_at.remove(0);
+                self.interruptions += 1;
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            let stop = self
+                .interrupt_at
+                .first()
+                .copied()
+                .unwrap_or(self.data.len());
+            let n = buf.len().min(stop - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    fn sample(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i * 31 % 253) as u8).collect()
+    }
+
+    /// `Interrupted` is retried; data and every other error pass through
+    /// untouched.
+    #[test]
+    fn read_retrying_retries_only_interrupted() {
+        let mut reader = InterruptingReader::new(sample(10), &[0, 0]);
+        let mut buf = [0u8; 16];
+        assert_eq!(read_retrying(&mut reader, &mut buf).expect("retried"), 10);
+        assert_eq!(reader.interruptions, 2);
+
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        let err = read_retrying(&mut Broken, &mut buf).expect_err("not retried");
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+
+    /// The CRC walk hashes real data only: interruptions before and inside
+    /// the stream leave the checksum unchanged.
+    #[test]
+    fn compute_crc32_reader_retries_an_interrupted_read() {
+        let data = sample(50_000);
+        let mut reader = InterruptingReader::new(data.clone(), &[0, 20_000]);
+        let crc = compute_crc32_reader(&mut reader, Path::new("probe.bin")).expect("retried");
+        assert_eq!(crc, crc32fast::hash(&data));
+        assert_eq!(reader.interruptions, 2);
+    }
+
+    /// The bounded entry copy: the exact-size budget, the CRC check and the
+    /// per-chunk hook all see real data only.
+    #[test]
+    fn copy_with_optional_crc_bounded_retries_an_interrupted_read() {
+        let data = sample(150_000);
+        let mut reader = InterruptingReader::new(data.clone(), &[0, 70_000]);
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        let mut hook = |total: u64| {
+            seen.push(total);
+            ControlFlow::Continue(())
+        };
+        let written = copy_with_optional_crc_bounded(
+            &mut reader,
+            &mut out,
+            Some(&mut hook),
+            CopyContext {
+                entry_path: "probe.bin",
+                write_error_path: Path::new("probe.bin"),
+                op: crate::error::ops::EXTRACT_ALL,
+                expected_crc: Some(crc32fast::hash(&data)),
+                budget: CopyByteBudget::Exact(data.len() as u64),
+            },
+        )
+        .expect("retried");
+        assert_eq!(written, data.len() as u64);
+        assert_eq!(out, data);
+        assert_eq!(reader.interruptions, 2);
+        assert!(
+            seen.windows(2).all(|w| w[0] < w[1]),
+            "no hook call for a failed attempt: {seen:?}"
+        );
+        assert_eq!(seen.last().copied(), Some(data.len() as u64));
+    }
+
+    /// The reader-source copy behind creation from a reader: the byte total
+    /// and every notification count real data only.
+    #[test]
+    fn copy_with_progress_retries_an_interrupted_read() {
+        let data = sample(150_000);
+        let mut reader = InterruptingReader::new(data.clone(), &[0, 70_000]);
+        let mut out = Vec::new();
+        let mut notified = Vec::new();
+        let mut notify = |n: u64| -> Result<()> {
+            notified.push(n);
+            Ok(())
+        };
+        let total = copy_with_progress(&mut reader, &mut out, Path::new("out.zip"), &mut notify)
+            .expect("retried");
+        assert_eq!(total, data.len() as u64);
+        assert_eq!(out, data);
+        assert_eq!(reader.interruptions, 2);
+        assert!(
+            notified.iter().all(|n| *n > 0),
+            "no zero-byte notification: {notified:?}"
+        );
+        assert_eq!(notified.iter().sum::<u64>(), data.len() as u64);
+    }
+
+    /// A decoder failure a backend marked as such is `Corruption` naming the
+    /// entry; the same error unmarked keeps the `Io` mapping (f748a5fc).
+    #[test]
+    fn a_marked_decoder_failure_maps_to_corruption() {
+        let decoder_error = || std::io::Error::other("dist overflow");
+        let marked = EntryDecodeFailure(decoder_error()).into_io();
+        assert!(EntryDecodeFailure::is_carried_by(&marked));
+        match map_entry_read_error(marked, Path::new("dir/entry.bin")) {
+            ArchiveError::Corruption { path, details } => {
+                assert_eq!(path, "dir/entry.bin");
+                assert!(details.contains("dist overflow"), "{details}");
+            }
+            other => panic!("expected Corruption, got {other:?}"),
+        }
+
+        let unmarked = decoder_error();
+        assert!(!EntryDecodeFailure::is_carried_by(&unmarked));
+        assert!(matches!(
+            map_entry_read_error(unmarked, Path::new("dir/entry.bin")),
+            ArchiveError::Io { ref operation, .. } if operation == "read"
+        ));
     }
 }

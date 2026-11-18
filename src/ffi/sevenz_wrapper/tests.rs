@@ -1583,3 +1583,415 @@ fn an_untrustworthy_start_header_declares_no_end() {
     huge[8..12].copy_from_slice(&crc.to_le_bytes());
     assert_eq!(parse_declared_end(&huge), Err(NoDeclaredEnd::Overflow));
 }
+
+// ── 1d8e9e75: a codec this build cannot decode ──
+
+/// Each sevenz-rust2 error that means "this build has no decoder for the
+/// block's coder" is `CodecUnavailable` naming what is missing, from the
+/// walk-error mapping every read route shares and from the open-time
+/// mapping an encoded header goes through.
+#[test]
+fn a_codec_gap_is_codec_unavailable_for_each_upstream_error() {
+    let handle = SevenZArchive::open("codec-gap.7z").expect("open stores the path only");
+    for (error, codec) in [
+        (
+            sevenz_rust2::Error::UnsupportedCompressionMethod("DEFLATE".to_string()),
+            "DEFLATE",
+        ),
+        (
+            sevenz_rust2::Error::Unsupported(
+                "Multi input/output stream coders are not supported".into(),
+            ),
+            "Multi input/output stream coders are not supported",
+        ),
+        (
+            sevenz_rust2::Error::Unsupported("Unsupported multi-input coder: [3, 3, 1, 27]".into()),
+            "Unsupported multi-input coder: [3, 3, 1, 27]",
+        ),
+    ] {
+        let name = format!("{error:?}");
+        let expected = |mapped: &ArchiveError| {
+            matches!(
+                mapped,
+                ArchiveError::CodecUnavailable {
+                    codec: got,
+                    format: ArchiveFormat::SevenZip,
+                    install_instructions,
+                } if got == codec && install_instructions == SEVENZ_CODEC_GAP_ADVICE
+            )
+        };
+        let gap = codec_gap(&error).unwrap_or_else(|| panic!("{name} is a codec gap"));
+        assert!(expected(&gap), "{name}: got {gap:?}");
+        let walked = handle.map_walk_error(error, "Extract");
+        assert!(
+            expected(&walked),
+            "{name} through map_walk_error: got {walked:?}"
+        );
+    }
+}
+
+/// Every other upstream error keeps the classification it had: damage and
+/// header features are not codec gaps.
+#[test]
+fn other_upstream_errors_are_not_codec_gaps() {
+    let handle = SevenZArchive::open("not-a-gap.7z").expect("open stores the path only");
+    for error in [
+        sevenz_rust2::Error::ExternalUnsupported,
+        sevenz_rust2::Error::ChecksumVerificationFailed,
+        sevenz_rust2::Error::NextHeaderCrcMismatch,
+        sevenz_rust2::Error::BadSignature(*b"7z\xBC\xAF\x27\x1D"),
+        sevenz_rust2::Error::Other("LZMA properties too short".into()),
+    ] {
+        let name = format!("{error:?}");
+        assert!(codec_gap(&error).is_none(), "{name} is not a codec gap");
+        let walked = handle.map_walk_error(error, "Extract");
+        assert!(
+            matches!(walked, ArchiveError::Format { .. }),
+            "{name} keeps its Format report, got {walked:?}"
+        );
+    }
+}
+
+// ── f748a5fc: a decoder failure versus a failed read of the archive file ──
+
+/// Compressible text, so an LZMA stream over it is full of matches.
+fn matchy_text(len: usize) -> Vec<u8> {
+    let mut state: u32 = 0x2545_F491;
+    let mut out = Vec::with_capacity(len);
+    while out.len() < len {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        out.extend_from_slice(format!("{} ", state % 512).as_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+const FIRST: &str = "first.txt";
+const SECOND: &str = "second.txt";
+
+/// Two members in one solid block coded with `method`, as bytes, plus the
+/// byte range of the block's packed stream.
+fn solid_pair(method: sevenz_rust2::EncoderMethod) -> (Vec<u8>, std::ops::Range<u64>) {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("pair.7z");
+    let mut writer = sevenz_rust2::ArchiveWriter::create(&path).unwrap();
+    writer.set_content_methods(vec![method.into()]);
+    let payloads = [matchy_text(60_000), matchy_text(20_000)];
+    let entries: Vec<_> = [FIRST, SECOND]
+        .iter()
+        .zip(payloads.iter())
+        .map(|(name, bytes)| {
+            let mut entry = sevenz_rust2::ArchiveEntry::new_file(name);
+            entry.size = bytes.len() as u64;
+            entry
+        })
+        .collect();
+    let readers: Vec<sevenz_rust2::SourceReader<&[u8]>> = payloads
+        .iter()
+        .map(|b| sevenz_rust2::SourceReader::new(b.as_slice()))
+        .collect();
+    writer.push_archive_entries(entries, readers).unwrap();
+    writer.finish().unwrap();
+
+    let archive = sevenz_rust2::Archive::open(&path).unwrap();
+    assert_eq!(archive.blocks.len(), 1, "both members share one block");
+    let start = 32 + archive.pack_pos();
+    let stream = start..start + archive.pack_sizes()[0];
+    (std::fs::read(&path).unwrap(), stream)
+}
+
+/// The archive file, failing every read that starts inside `fail` with the
+/// OS error `EIO` (raw code 5) — a read error *below* the decoder.
+struct FailingSource {
+    bytes: std::io::Cursor<Vec<u8>>,
+    fail: std::ops::Range<u64>,
+}
+
+const INJECTED_OS_ERROR: i32 = 5;
+
+impl std::io::Read for FailingSource {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let pos = self.bytes.position();
+        if self.fail.contains(&pos) {
+            return Err(std::io::Error::from_raw_os_error(INJECTED_OS_ERROR));
+        }
+        // Stop at the failing range, so it is entered by a read of its own.
+        let room = if pos < self.fail.start {
+            (self.fail.start - pos) as usize
+        } else {
+            buf.len()
+        };
+        let n = buf.len().min(room);
+        self.bytes.read(&mut buf[..n])
+    }
+}
+
+impl std::io::Seek for FailingSource {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.bytes.seek(pos)
+    }
+}
+
+/// How the payload routes see the walk over `bytes`: the source under a
+/// [`SourceTap`], each payload read through a [`PayloadReader`]. `skip_first`
+/// reads the first member the way a selective route skips it
+/// ([`drain_skipped_entry`]) and the second the way extract-to-memory reads
+/// its target; otherwise the first member is the target.
+///
+/// Runs on its own thread with a timeout: a decoder fed a failing source must
+/// still answer.
+fn read_through_tap(
+    bytes: Vec<u8>,
+    fail: std::ops::Range<u64>,
+    skip_first: bool,
+) -> crate::error::Result<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let fault = SourceFault::default();
+        let tapped = SourceTap {
+            inner: FailingSource {
+                bytes: std::io::Cursor::new(bytes),
+                fail,
+            },
+            fault: fault.clone(),
+        };
+        let mut reader = ArchiveReader::new(tapped, Password::empty()).expect("the header reads");
+        reader.set_thread_count(1);
+        let mut outcome = None;
+        let walk = reader.for_each_entries(|entry, entry_reader| {
+            let mut payload = PayloadReader {
+                inner: entry_reader,
+                source: &fault,
+            };
+            if skip_first && entry.name == FIRST {
+                if let Err(e) = drain_skipped_entry(&mut payload, entry, None) {
+                    outcome = Some(Err(e));
+                    return Ok(false);
+                }
+                return Ok(true);
+            }
+            outcome = Some(read_entry_to_memory_capped(
+                &mut payload,
+                entry.size,
+                None,
+                &entry.name,
+                crate::error::ops::EXTRACT_TO_MEMORY,
+                None,
+                true,
+            ));
+            Ok(false)
+        });
+        let _ = tx.send(outcome.unwrap_or_else(|| panic!("no entry was read; walk: {walk:?}")));
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the read must answer, not hang")
+}
+
+fn assert_injected_io(result: crate::error::Result<Vec<u8>>, what: &str) {
+    match result {
+        Err(ArchiveError::Io {
+            operation, source, ..
+        }) => {
+            assert_eq!(operation, "read", "{what}");
+            assert_eq!(
+                source.raw_os_error(),
+                Some(INJECTED_OS_ERROR),
+                "{what}: the archive file's own error is the source, got {source:?}"
+            );
+        }
+        other => panic!("{what}: a failed read of the archive file must stay Io, got {other:?}"),
+    }
+}
+
+/// LZMA (not LZMA2) is the hard case: lzma-rust2's range decoder answers a
+/// failed read of its input with a filler byte, so the decoder reports
+/// "dist overflow" or a CRC mismatch and the injected error never reaches the
+/// caller through the decoder. The tap still knows the file failed.
+#[test]
+fn a_failed_archive_read_under_an_lzma_decoder_stays_io() {
+    let (bytes, stream) = solid_pair(sevenz_rust2::EncoderMethod::LZMA);
+    let fail = stream.start + (stream.end - stream.start) / 4..stream.end;
+    assert_injected_io(
+        read_through_tap(bytes.clone(), fail.clone(), false),
+        "LZMA, reading the target",
+    );
+    assert_injected_io(
+        read_through_tap(bytes, fail, true),
+        "LZMA, reading through a skipped member",
+    );
+}
+
+/// A coder that passes the read error on (COPY reads its input directly)
+/// reaches the same answer by the direct route.
+#[test]
+fn a_failed_archive_read_under_a_copy_coder_stays_io() {
+    let (bytes, stream) = solid_pair(sevenz_rust2::EncoderMethod::COPY);
+    let fail = stream.start + 1_000..stream.end;
+    assert_injected_io(
+        read_through_tap(bytes.clone(), fail.clone(), false),
+        "COPY, reading the target",
+    );
+    assert_injected_io(
+        read_through_tap(bytes, fail, true),
+        "COPY, reading through a skipped member",
+    );
+}
+
+/// The control: the same harness with nothing injected and one packed byte
+/// flipped reports the decoder's failure as `Corruption` naming the entry
+/// being read — the target, or the skipped member in front of it.
+#[test]
+fn a_decoder_failure_through_the_tap_is_corruption_naming_the_entry() {
+    let (mut bytes, stream) = solid_pair(sevenz_rust2::EncoderMethod::LZMA);
+    bytes[(stream.start + 200) as usize] ^= 0x55;
+    let nothing = 0..0;
+    for (skip_first, what) in [(false, "the target"), (true, "a skipped member")] {
+        match read_through_tap(bytes.clone(), nothing.clone(), skip_first) {
+            Err(ArchiveError::Corruption { path, details }) => {
+                assert_eq!(path, FIRST, "{what}: the damaged member is named");
+                assert!(
+                    details.contains("the entry decoder failed"),
+                    "{what}: {details}"
+                );
+            }
+            other => panic!("{what}: a decoder failure must be Corruption, got {other:?}"),
+        }
+    }
+}
+
+/// A decoder that swallows a failed read of its input can still hand back
+/// bytes; they are not the entry's, so the payload read fails with the
+/// archive file's error instead of returning them.
+#[test]
+fn a_payload_read_fails_once_the_archive_file_has_failed_even_if_the_decoder_carries_on() {
+    let fault = SourceFault::default();
+    let handed_to_decoder = fault.record(std::io::Error::from_raw_os_error(INJECTED_OS_ERROR));
+    // The decoder gets a copy of the same kind; the original is kept.
+    assert_eq!(
+        handed_to_decoder.kind(),
+        std::io::Error::from_raw_os_error(INJECTED_OS_ERROR).kind()
+    );
+
+    let mut decoder_output: &[u8] = b"plausible but unfounded bytes";
+    let mut payload = PayloadReader {
+        inner: &mut decoder_output,
+        source: &fault,
+    };
+    let err = std::io::Read::read(&mut payload, &mut [0u8; 8])
+        .expect_err("bytes produced after the file failed are not the entry's");
+    assert_eq!(err.raw_os_error(), Some(INJECTED_OS_ERROR));
+    assert!(!EntryDecodeFailure::is_carried_by(&err));
+
+    // The failure is reported once; a later read is the decoder's again.
+    assert_eq!(std::io::Read::read(&mut payload, &mut [0u8; 8]).unwrap(), 8);
+}
+
+/// `Interrupted` from the archive file is not a failure: every read loop
+/// retries it, so the tap passes it on without recording it, and the payload
+/// reader passes it on unmarked.
+#[test]
+fn an_interrupted_archive_read_is_not_recorded_as_a_fault() {
+    let fault = SourceFault::default();
+    let passed = fault.record(std::io::ErrorKind::Interrupted.into());
+    assert_eq!(passed.kind(), std::io::ErrorKind::Interrupted);
+    assert!(fault.take().is_none());
+
+    struct InterruptedDecoder;
+    impl std::io::Read for InterruptedDecoder {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::Interrupted.into())
+        }
+    }
+    let mut decoder = InterruptedDecoder;
+    let mut payload = PayloadReader {
+        inner: &mut decoder,
+        source: &fault,
+    };
+    let err = std::io::Read::read(&mut payload, &mut [0u8; 8]).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    assert!(!EntryDecodeFailure::is_carried_by(&err));
+}
+
+// ── The drain polls between chunks ──
+
+/// The poll runs after every chunk the drain reads, and the first error it
+/// returns ends the drain with that error, before another chunk is read.
+#[test]
+fn the_drain_polls_after_each_chunk_and_stops_on_the_polls_error() {
+    let mut buf = [0u8; 8192];
+    let mut reader = ScriptedReader {
+        yield_bytes: 200_000,
+        ending: Ending::Eof,
+    };
+    let mut polls = 0;
+    let mut poll = || {
+        polls += 1;
+        if polls == 3 {
+            Err(ArchiveError::Cancelled {
+                operation: crate::error::ops::EXTRACT_ALL,
+            })
+        } else {
+            Ok(())
+        }
+    };
+    let stop = drain_entry(&mut reader, &mut buf, 200_000, Some(&mut poll))
+        .expect_err("the poll's error must end the drain");
+    assert!(
+        matches!(
+            stop,
+            DrainStop::Polled(ArchiveError::Cancelled {
+                operation: "extract_all"
+            })
+        ),
+        "the poll's own error is what the drain reports"
+    );
+    assert_eq!(polls, 3);
+    assert_eq!(
+        reader.yield_bytes,
+        200_000 - 3 * 8192,
+        "no chunk is read after the poll asked to stop"
+    );
+}
+
+/// Without a poll the drain is what it was: it reads the entry to its end.
+#[test]
+fn the_drain_without_a_poll_reads_to_the_end() {
+    let mut buf = [0u8; 8192];
+    let mut reader = ScriptedReader {
+        yield_bytes: 200_000,
+        ending: Ending::Eof,
+    };
+    assert!(drain_entry(&mut reader, &mut buf, 200_000, None).is_ok());
+    assert_eq!(reader.yield_bytes, 0);
+}
+
+/// An `Interrupted` read is retried by the drain rather than reported as a
+/// lost cursor (R0003-0023).
+#[test]
+fn the_drain_retries_an_interrupted_read() {
+    struct InterruptedOnce {
+        interrupted: bool,
+        inner: ScriptedReader,
+    }
+    impl std::io::Read for InterruptedOnce {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if !self.interrupted {
+                self.interrupted = true;
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            std::io::Read::read(&mut self.inner, buf)
+        }
+    }
+    let mut buf = [0u8; 8192];
+    let mut reader = InterruptedOnce {
+        interrupted: false,
+        inner: ScriptedReader {
+            yield_bytes: 20_000,
+            ending: Ending::Eof,
+        },
+    };
+    assert!(super::drain_to_realign(&mut reader, &mut buf, 20_000).is_ok());
+    assert!(reader.interrupted);
+}
