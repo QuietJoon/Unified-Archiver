@@ -62,23 +62,35 @@ fn bench_validation_rar(c: &mut Criterion) {
 #[cfg(not(feature = "rar-support"))]
 fn bench_validation_rar(_c: &mut Criterion) {}
 
-// See `bench_validation_rar` for why the feature gate replaced `if let Ok`.
+// Held to the same rule as `bench_validation_rar` (see the comment above it):
+// the Cargo feature is the gate, the committed fixture must open, and every
+// iteration's validation must succeed with a clean report. R0003-0039: this
+// function kept `if let Ok(report)` around the validation after R0002-0055,
+// so a failed validation would have been timed as a normal, faster sample.
+// The report must also cover the fixture's one member exactly, which `> 0`
+// alone would not check.
 #[cfg(feature = "sevenzip")]
 fn bench_validation_7z(c: &mut Criterion) {
     let mut group = c.benchmark_group("validation_7z");
     group.measurement_time(Duration::from_secs(10));
 
+    // `tests/fixtures/test.7z` holds a single member, `test_file.txt`.
+    const MEMBERS: usize = 1;
+
     let archive = Archive::open("tests/fixtures/test.7z")
         .expect("the committed 7z fixture must open for this benchmark to mean anything");
-    {
-        group.bench_function("test_7z_1_file", |b| {
-            b.iter(|| {
-                if let Ok(report) = archive.validate_integrity() {
-                    black_box(report);
-                }
-            });
+    group.bench_function("test_7z_1_file", |b| {
+        b.iter(|| {
+            let report = archive
+                .validate_integrity()
+                .expect("validating a valid fixture must succeed");
+            assert!(
+                report.failed().is_empty() && report.validated() == MEMBERS,
+                "a benchmark sample must cover complete work: {report:?}"
+            );
+            black_box(report);
         });
-    }
+    });
 
     group.finish();
 }
