@@ -96,6 +96,84 @@ fn a_negative_seek_is_refused() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
 }
 
+/// A chain whose parts claim `lens` bytes each, backed by one empty file.
+///
+/// Seeking reads only `total_len` and `pos`, never a part's descriptor, so
+/// a chain with synthetic part lengths answers every seek exactly as a real
+/// one of that size would. It is how the tests below reach totals near
+/// `u64::MAX`, which no volume set on disk here can have. Such a chain is
+/// for seeking only: a read would find the backing file shorter than its
+/// claimed length.
+fn chain_with_synthetic_lengths(lens: &[u64]) -> (tempfile::TempDir, VolumeChain) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("part.001");
+    std::fs::File::create(&path).expect("create backing file");
+    let mut parts = Vec::with_capacity(lens.len());
+    let mut start = 0u64;
+    for &len in lens {
+        let file = std::fs::File::open(&path).expect("open backing file");
+        let meta = file.metadata().expect("fstat backing file");
+        parts.push(Part {
+            file,
+            start,
+            len,
+            identity: crate::fs_identity::FileIdentity::from_metadata(&meta),
+        });
+        start = start.checked_add(len).expect("synthetic total fits in u64");
+    }
+    let chain = VolumeChain {
+        parts,
+        total_len: start,
+        pos: 0,
+        synced: None,
+    };
+    (dir, chain)
+}
+
+/// R0003-0061: the constructors admit any total up to `u64::MAX`, so an
+/// end-relative seek must address that whole range. A total of 2^63 bytes
+/// or more is still a non-negative position, and `End(n)` lands at
+/// `total + n` exactly as it does on a small chain.
+#[test]
+fn an_end_seek_addresses_a_total_of_two_to_the_63() {
+    let half = 1u64 << 62;
+    let total = 1u64 << 63;
+    let (_dir, mut chain) = chain_with_synthetic_lengths(&[half, half]);
+    assert_eq!(chain.total_len(), total);
+
+    assert_eq!(chain.seek(SeekFrom::End(0)).expect("End(0)"), total);
+    assert_eq!(chain.seek(SeekFrom::End(-1)).expect("End(-1)"), total - 1);
+    // The most negative offset from a 2^63 total is exactly the start.
+    assert_eq!(chain.seek(SeekFrom::End(i64::MIN)).expect("End(MIN)"), 0);
+    // Past the end is allowed and reads as EOF, as on any chain.
+    assert_eq!(chain.seek(SeekFrom::End(1)).expect("End(1)"), total + 1);
+}
+
+/// R0003-0061: at the very top of the range, `End(0)` is `u64::MAX`, and a
+/// target past it is refused as not fitting in `u64` — not as a negative
+/// position — without moving the cursor.
+#[test]
+fn an_end_seek_past_u64_max_is_refused_as_too_large() {
+    let (_dir, mut chain) = chain_with_synthetic_lengths(&[u64::MAX - 1, 1]);
+    assert_eq!(chain.total_len(), u64::MAX);
+
+    assert_eq!(chain.seek(SeekFrom::End(0)).expect("End(0)"), u64::MAX);
+
+    let err = chain
+        .seek(SeekFrom::End(1))
+        .expect_err("one byte past u64::MAX");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(
+        err.to_string().contains("does not fit in u64"),
+        "the refusal must name the overflow, not a negative position: {err}"
+    );
+    assert_eq!(
+        chain.stream_position().expect("pos"),
+        u64::MAX,
+        "a refused seek leaves the cursor where it was"
+    );
+}
+
 /// A chain of one is the ordinary unsplit archive, and must be
 /// indistinguishable from reading the file directly. The 7z backend builds
 /// every reader through this type, so if the single case were special the

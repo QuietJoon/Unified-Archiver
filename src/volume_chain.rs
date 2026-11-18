@@ -285,7 +285,10 @@ impl Seek for VolumeChain {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         let target = match pos {
             SeekFrom::Start(n) => n as i128,
-            SeekFrom::End(n) => i128::from(self.total_len as i64) + i128::from(n),
+            // Widen before adding: `total_len` may be anywhere up to
+            // `u64::MAX`, and narrowing it through `i64` would turn a total of
+            // 2^63 or more into a negative target (R0003-0061).
+            SeekFrom::End(n) => i128::from(self.total_len) + i128::from(n),
             SeekFrom::Current(n) => self.pos as i128 + i128::from(n),
         };
         if target < 0 {
