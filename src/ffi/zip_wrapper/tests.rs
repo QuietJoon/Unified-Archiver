@@ -1218,6 +1218,159 @@ fn test_zip_collapsed_duplicate_refused_outside_the_by_name_paths() {
     }
 }
 
+/// A raw index in which every name in `names` is carried by two records
+/// the `zip` crate collapsed into one listed entry.
+fn twice_recorded(names: &[String]) -> RawCentralDirectory {
+    RawCentralDirectory {
+        records: names
+            .iter()
+            .enumerate()
+            .flat_map(|(listed, name)| {
+                (0..2).map(move |_| RawRecord {
+                    name: name.as_bytes().to_vec(),
+                    listed_indices: vec![listed],
+                })
+            })
+            .collect(),
+        deduped_len: names.len(),
+        duplicate_names: names.iter().cloned().collect(),
+        any_undetected: false,
+    }
+}
+
+/// The collapse refusal names each ambiguous entry by a short preview —
+/// its first `NAME_PREVIEW_CHARS` characters and a marker giving its full
+/// length — so the text stays small whatever length the names have.
+#[test]
+fn test_zip_collapsed_reason_previews_each_ambiguous_name() {
+    // The longest name one ZIP record can store; nine of them, so one is
+    // reported only by the "(and N more)" count.
+    const NAME_LEN: usize = u16::MAX as usize;
+    let names: Vec<String> = (0..9)
+        .map(|i| format!("{i}{}", "x".repeat(NAME_LEN - 1)))
+        .collect();
+    let reason = twice_recorded(&names).collapsed_reason();
+
+    assert!(
+        reason.len() < 2048,
+        "{} bytes: the refusal must stay small",
+        reason.len()
+    );
+    assert!(
+        reason.contains("18 raw record(s) resolve to 9 addressable entry/entries"),
+        "the record counts are kept: {reason}"
+    );
+    assert!(
+        reason.contains(" (and 1 more)"),
+        "the names past the cap are counted: {reason}"
+    );
+    for i in 0..8 {
+        let preview = format!("{i}{}\u{2026} ({NAME_LEN} chars)", "x".repeat(63));
+        assert!(
+            reason.contains(&preview),
+            "name {i} is shown cut, with its length: {reason}"
+        );
+    }
+    assert!(
+        !reason.contains("8xxx"),
+        "only the first eight names are shown: {reason}"
+    );
+}
+
+/// A name preview is cut on a character boundary and shows control
+/// and other non-printing characters escaped, for the ambiguous names and
+/// for the unparsed record alike.
+#[test]
+fn test_zip_collapsed_reason_previews_are_printable_and_cut_on_char_boundaries() {
+    // 21,845 three-byte characters: 65,535 bytes, and the 64-character cut
+    // falls inside a character when counted in bytes.
+    let wide = "\u{D55C}".repeat(u16::MAX as usize / 3);
+    let control = "line\nbreak\u{1b}[31m\u{202e}".to_string();
+    let short = "plain.txt".to_string();
+    let mut raw = twice_recorded(&[wide.clone(), control, short]);
+
+    // An unparsed record: non-UTF-8 bytes after a control sequence.
+    let orphan = [b"orphan\r\n".as_slice(), &[0xFF; 100]].concat();
+    raw.records.push(RawRecord {
+        name: orphan,
+        listed_indices: Vec::new(),
+    });
+    raw.any_undetected = true;
+
+    let reason = raw.collapsed_reason();
+    assert!(
+        !reason.chars().any(char::is_control),
+        "control characters are escaped: {reason:?}"
+    );
+    assert!(
+        reason.contains(&format!(
+            "{}\u{2026} ({} chars)",
+            "\u{D55C}".repeat(64),
+            wide.chars().count()
+        )),
+        "the cut keeps whole characters: {reason}"
+    );
+    assert!(
+        reason.contains(r"line\nbreak\u{1b}[31m\u{202e}"),
+        "an uncut name is shown escaped, without a marker: {reason}"
+    );
+    assert!(
+        reason.contains("plain.txt, ") || reason.ends_with("plain.txt"),
+        "a printable name is shown as it is: {reason}"
+    );
+    assert!(
+        reason.contains(&format!(
+            r"first 'orphan\r\n{}{}",
+            "\u{FFFD}".repeat(56),
+            "\u{2026} (108 chars)'"
+        )),
+        "the unparsed record gets the same preview: {reason}"
+    );
+}
+
+/// The refusal has a fixed upper size even when every character shown is
+/// one whose escape is longest (`\u{10ffff}`, ten bytes) and the unparsed
+/// record's preview is present too.
+#[test]
+fn test_zip_collapsed_reason_has_a_fixed_upper_size() {
+    // 16,383 four-byte characters plus a one-byte prefix: 65,533 bytes,
+    // within one record's name limit.
+    let names: Vec<String> = (0..9)
+        .map(|i| format!("{i}{}", "\u{10FFFF}".repeat(16_383)))
+        .collect();
+    let mut raw = twice_recorded(&names);
+    raw.records.push(RawRecord {
+        name: "\u{10FFFF}".repeat(16_383).into_bytes(),
+        listed_indices: Vec::new(),
+    });
+    raw.any_undetected = true;
+
+    let reason = raw.collapsed_reason();
+    let shown = |prefix: &str, escapes: usize, chars: usize| {
+        format!(
+            "{prefix}{}\u{2026} ({chars} chars)",
+            r"\u{10ffff}".repeat(escapes)
+        )
+    };
+    for i in 0..8 {
+        assert!(
+            reason.contains(&shown(&i.to_string(), 63, 16_384)),
+            "name {i} is shown escaped and cut: {reason}"
+        );
+    }
+    assert!(
+        reason.contains(&format!("first '{}'", shown("", 64, 16_383))),
+        "the unparsed record's preview is escaped and cut too: {reason}"
+    );
+    // Nine previews of at most 64 ten-byte escapes plus a marker, and the
+    // fixed wording around them.
+    assert!(
+        reason.len() < 8 * 1024,
+        "{} bytes: the refusal must have a fixed upper size",
+        reason.len()
+    );
+}
+
 /// R0001-0031 / R0001-0032: the central directory's uncompressed size is
 /// authoritative. An entry that decodes short must not pass integrity
 /// validation just because its stored CRC32 still matches the shortened

@@ -20,6 +20,9 @@
 //! The archives here are assembled byte by byte: the `zip` crate's writer
 //! cannot emit a central directory with colliding names, and that collision is
 //! the entire point.
+//!
+//! The same builder also backs a check of the ambiguity refusal's own text,
+//! which names each ambiguous entry by a short preview.
 #![cfg(all(feature = "zip-read", feature = "zip-write", feature = "create"))]
 #![allow(deprecated)] // `Archive` is deprecated in favour of `v2`; these tests
 // cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
@@ -35,9 +38,19 @@ const EOCD_SIGNATURE: u32 = 0x0605_4b50;
 /// records it declares — which is the shape of the problem: cheap to author,
 /// expensive to index.
 fn colliding_name_zip(dir: &std::path::Path, count: usize, name: &[u8]) -> std::path::PathBuf {
+    zip_with_record_names(dir, &format!("collide-{count}.zip"), &vec![name; count])
+}
+
+/// A ZIP with one stored, empty record per element of `names`, in order.
+fn zip_with_record_names(
+    dir: &std::path::Path,
+    file_name: &str,
+    names: &[&[u8]],
+) -> std::path::PathBuf {
+    let count = names.len();
     let mut local = Vec::new();
     let mut offsets = Vec::new();
-    for _ in 0..count {
+    for name in names {
         offsets.push(local.len() as u32);
         local.extend_from_slice(&LOCAL_SIGNATURE.to_le_bytes());
         local.extend_from_slice(&[20, 0]); // version needed
@@ -54,7 +67,7 @@ fn colliding_name_zip(dir: &std::path::Path, count: usize, name: &[u8]) -> std::
 
     let cd_offset = local.len() as u32;
     let mut cd = Vec::new();
-    for offset in &offsets {
+    for (offset, name) in offsets.iter().zip(names) {
         cd.extend_from_slice(&CD_SIGNATURE.to_le_bytes());
         cd.extend_from_slice(&[20, 0]); // version made by
         cd.extend_from_slice(&[20, 0]); // version needed
@@ -85,7 +98,7 @@ fn colliding_name_zip(dir: &std::path::Path, count: usize, name: &[u8]) -> std::
     out.extend_from_slice(&cd_offset.to_le_bytes());
     out.extend_from_slice(&[0, 0]); // archive comment length
 
-    let path = dir.join(format!("collide-{count}.zip"));
+    let path = dir.join(file_name);
     std::fs::write(&path, out).expect("write zip");
     path
 }
@@ -165,6 +178,64 @@ fn a_within_budget_duplicate_archive_still_gets_the_ambiguity_refusal() {
     assert!(
         !shown.contains("parsed more than"),
         "3 records are within a 10-entry budget; the budget must not fire: {shown}"
+    );
+}
+
+/// The ambiguity refusal names each ambiguous entry by a short preview, so its
+/// text stays small whatever length the names have.
+///
+/// Nine names of the longest length a record can store, each carried twice:
+/// eight are shown cut, with their full length, and the ninth is counted. The
+/// integrity walk is the operation refused here because it reads no
+/// destination: extraction checks the destination for each entry path first.
+#[test]
+#[cfg(feature = "integrity")]
+fn the_ambiguity_refusal_shows_a_short_preview_of_each_name() {
+    const NAME_LEN: usize = u16::MAX as usize;
+    let names: Vec<Vec<u8>> = (b'a'..=b'i').map(|c| vec![c; NAME_LEN]).collect();
+    let records: Vec<&[u8]> = names
+        .iter()
+        .flat_map(|name| [name.as_slice(), name.as_slice()])
+        .collect();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = zip_with_record_names(temp.path(), "long-names.zip", &records);
+
+    let archive = Archive::open(&path).expect("open");
+    let err = archive
+        .validate_integrity()
+        .expect_err("an ambiguous central directory must be refused");
+    let reason = match err {
+        unified_archive::ArchiveError::OperationBlocked { reason, .. } => reason,
+        other => panic!("expected the ambiguity refusal, got: {other:?}"),
+    };
+
+    assert!(
+        reason.len() < 2048,
+        "{} bytes: the refusal must stay small",
+        reason.len()
+    );
+    assert!(
+        reason.contains("18 raw record(s) resolve to 9 addressable entry/entries"),
+        "the record counts are kept: {reason}"
+    );
+    assert!(
+        reason.contains(" (and 1 more)"),
+        "the names past the cap are counted: {reason}"
+    );
+    for letter in b'a'..=b'h' {
+        let preview = format!(
+            "{}\u{2026} ({NAME_LEN} chars)",
+            char::from(letter).to_string().repeat(64)
+        );
+        assert!(
+            reason.contains(&preview),
+            "name '{}' is shown cut, with its length: {reason}",
+            char::from(letter)
+        );
+    }
+    assert!(
+        !reason.contains("iiii"),
+        "only the first eight names are shown: {reason}"
     );
 }
 

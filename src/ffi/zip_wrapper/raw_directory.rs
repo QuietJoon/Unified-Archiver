@@ -141,10 +141,11 @@ impl RawCentralDirectory {
     ///
     /// The name list is capped: entry names are attacker-controlled, so an
     /// archive with thousands of colliding names must not be able to turn a
-    /// rejection into an unbounded string.
+    /// rejection into an unbounded string. Each name shown is a
+    /// [`name_preview`], so the text has a fixed upper size however long the
+    /// names are.
     pub(super) fn collapsed_reason(&self) -> String {
         const MAX_NAMES: usize = 8;
-        const NAME_PREVIEW_CHARS: usize = 64;
 
         let mut reason = format!(
             "ambiguous ZIP central directory: {} raw record(s) resolve to {} addressable entry/entries",
@@ -154,7 +155,11 @@ impl RawCentralDirectory {
         let names = self.ambiguous_names();
         if !names.is_empty() {
             reason.push_str("; ambiguous name(s): ");
-            reason.push_str(&names[..names.len().min(MAX_NAMES)].join(", "));
+            let previews: Vec<String> = names[..names.len().min(MAX_NAMES)]
+                .iter()
+                .map(|name| name_preview(name))
+                .collect();
+            reason.push_str(&previews.join(", "));
             if names.len() > MAX_NAMES {
                 reason.push_str(&format!(" (and {} more)", names.len() - MAX_NAMES));
             }
@@ -166,14 +171,11 @@ impl RawCentralDirectory {
             let orphans = self.unaddressable_records();
             if let Some(first) = orphans.first() {
                 // A diagnostic preview only — never a key. Attacker-controlled
-                // bytes are decoded lossily and truncated, and the raw
+                // bytes are decoded lossily and previewed, and the raw
                 // spelling is what the reader failed to parse, so the CP437
                 // vs UTF-8 question the tally cares about (R0001-0029) does
                 // not arise here.
-                let preview: String = String::from_utf8_lossy(&first.name)
-                    .chars()
-                    .take(NAME_PREVIEW_CHARS)
-                    .collect();
+                let preview = name_preview(&String::from_utf8_lossy(&first.name));
                 reason.push_str(&format!(
                     " ({} record(s) carry a name the reader never parsed, first '{}')",
                     orphans.len(),
@@ -188,4 +190,28 @@ impl RawCentralDirectory {
         );
         reason
     }
+}
+
+/// How many characters of an entry name a refusal message shows.
+const NAME_PREVIEW_CHARS: usize = 64;
+
+/// A short, printable rendering of an archive-supplied entry name for
+/// refusal text.
+///
+/// It keeps the first [`NAME_PREVIEW_CHARS`] characters — counted in
+/// characters, so the cut never splits one — and passes them through
+/// [`str::escape_debug`], which escapes control and other non-printing
+/// characters (and quotes and backslashes). The preview is therefore
+/// printable text of at most `NAME_PREVIEW_CHARS` escapes, ten bytes each at
+/// most. A cut name ends in `…` and its full length in characters, which
+/// tells a cut name from a short one that happens to end the same way.
+fn name_preview(name: &str) -> String {
+    let mut chars = name.chars();
+    let kept: String = chars.by_ref().take(NAME_PREVIEW_CHARS).collect();
+    let mut preview = kept.escape_debug().to_string();
+    let rest = chars.count();
+    if rest > 0 {
+        preview.push_str(&format!("\u{2026} ({} chars)", NAME_PREVIEW_CHARS + rest));
+    }
+    preview
 }
