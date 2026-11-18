@@ -211,32 +211,48 @@ fn contract_streaming_encrypted_rar() {
 #[test]
 #[serial_test::file_serial(rar)]
 fn contract_streaming_without_password_fails() {
-    // test_encrypted_data.rar has data encryption (headers readable without password)
-    let archive = Archive::open(fixture("test_encrypted_data.rar")).unwrap();
-    let entries = archive.list_files();
+    // R0003-0052: every assertion here used to sit behind a successful
+    // listing, a found file entry and an opened stream, and the one that
+    // remained accepted `content.is_empty()`. A listing failure, a skipped
+    // member, or an encrypted member read back as zero bytes all passed.
+    //
+    // test_encrypted_data.rar encrypts data only, so its headers list without
+    // a password (password checks are deferred to extraction, AD 0014). Its
+    // member `test_file.txt` holds 18 bytes that cannot be decoded without
+    // `test123`.
+    let archive = Archive::open(fixture("test_encrypted_data.rar"))
+        .expect("a data-only encrypted RAR opens without a password");
+    let entries = archive
+        .list_files()
+        .expect("a data-only encrypted RAR lists without a password");
+    let entry = entries
+        .iter()
+        .find(|e| e.path() == "test_file.txt")
+        .unwrap_or_else(|| panic!("the fixture must list test_file.txt: {entries:?}"));
+    assert_eq!(entry.entry_type(), unified_archive::EntryType::File);
+    assert!(
+        entry.is_encrypted(),
+        "the listing must flag test_file.txt as encrypted"
+    );
 
-    // For data-encrypted archives, listing should work but extraction should fail
-    if let Ok(entries) = entries {
-        let file_entry = entries
-            .iter()
-            .find(|e| e.entry_type() == unified_archive::EntryType::File);
-
-        if let Some(entry) = file_entry {
-            let result = archive.extract_to_stream(entry.path(), StreamBound::Unbounded);
-            // Should either fail to open stream or fail during read
-            if let Ok(mut reader) = result {
-                let mut content = Vec::new();
-                let read_result = reader.read_to_end(&mut content);
-                // Read should fail due to missing password
-                assert!(
-                    read_result.is_err() || content.is_empty(),
-                    "Reading encrypted data without password should fail or return empty"
-                );
-            }
-            // If extract_to_stream fails, that's also acceptable
+    // Where the failure belongs: RAR materializes the entry inside
+    // `extract_to_stream` and hands back a reader over decoded bytes, so the
+    // missing password is reported by that call as `ArchiveError::Password`.
+    // A stream that opens is a failure of this contract whatever it then
+    // yields, including zero bytes.
+    match archive.extract_to_stream(entry.path(), StreamBound::Unbounded) {
+        Err(unified_archive::ArchiveError::Password { .. }) => {}
+        Err(other) => panic!("Expected a Password error from extract_to_stream, got: {other:?}"),
+        Ok(mut reader) => {
+            let mut content = Vec::new();
+            let read = reader.read_to_end(&mut content);
+            panic!(
+                "extract_to_stream must refuse an encrypted member without a password; \
+                 it opened a stream and the read returned {read:?} with {} bytes",
+                content.len()
+            );
         }
     }
-    // If list_files fails (header-encrypted), that's also acceptable
 }
 
 // ── Contract 5: Extract to writer (stream to file) ──
