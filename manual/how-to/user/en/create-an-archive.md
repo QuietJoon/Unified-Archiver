@@ -296,7 +296,7 @@ stderr and lost:
 
 ```text
 unified-archive: silent finalize during Drop for `out.tar.gz` failed: …
-Call Archive::finish() / Archive::close() to surface this error explicitly.
+Call finish() or close() on the handle before dropping it to surface this error explicitly.
 ```
 
 If the facade handle is poisoned, `Drop` does not attempt the finalize at all — the backend's
