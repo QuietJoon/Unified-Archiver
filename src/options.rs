@@ -126,44 +126,70 @@ pub struct ExtractionOptions {
     /// Overwrite existing files (default: false, fails with error if files exist)
     pub(crate) overwrite: bool,
 
-    /// Preserve file permissions (Unix mode bits) on extracted files
-    /// (R0079-0019).
+    /// Preserve permissions (Unix mode bits) on extracted entries
+    /// (R0079-0019). Each backend below says whether explicit directory
+    /// entries are covered as well as files.
     ///
     /// Per-backend behaviour:
-    /// - **ZIP**: Unix mode bits from the central directory are
-    ///   applied (masked to the permission bits) when the entry was
-    ///   written by a Unix-style host; entries without Unix metadata
-    ///   keep the staging file's default mode.
+    /// - **ZIP**: the mode bits from the central directory are applied
+    ///   (masked to the permission bits). A Unix-made entry carries its
+    ///   own mode; for a DOS/Windows-made entry the `zip` crate derives one
+    ///   from the attributes (`0o664` for a file, `0o775` for a directory,
+    ///   without the write bits when the read-only attribute is set). An
+    ///   entry with no usable attributes (all zero, or made by another kind
+    ///   of host) keeps the default mode: the staging file's for a file,
+    ///   the umask's for a directory. Explicit directory entries are
+    ///   covered: their modes are applied once every entry is written,
+    ///   deepest directory first (R0003-0009).
     /// - **7z**: applied when the archive stores a Unix mode in the
-    ///   attribute field's upper half (the p7zip convention).
+    ///   attribute field's upper half (the p7zip convention). Explicit
+    ///   directory entries are covered the same way, once every entry is
+    ///   written, deepest directory first (R0001-0060).
     /// - **RAR / RAR5**: honoured as an opt-out (R0001-0046). The UnRAR
     ///   library stamps the entry's mode on the file it writes, so
     ///   `false` is applied *after* that write: the staged file keeps the
     ///   extractor's own `0o600` staging mode instead of the archived
     ///   one (R0080-0023 / R0081-0067). `true` restores the mode UnRAR
     ///   applied. Unix only — on other platforms the flag makes no
-    ///   difference for this backend.
+    ///   difference for this backend. Explicit directory entries are not
+    ///   covered: UnRAR creates each directory and sets its mode itself.
     /// - **Libarchive-backed (TAR family, ISO, raw compressed
-    ///   streams)**: honoured via `ARCHIVE_EXTRACT_PERM`.
+    ///   streams)**: honoured via `ARCHIVE_EXTRACT_PERM`, for explicit
+    ///   directory entries as for files.
     ///
     /// No effect on non-Unix platforms for the native Rust backends
     /// (ZIP / 7z).
     pub(crate) preserve_permissions: bool,
 
-    /// Preserve modification times on extracted files (R0079-0019).
+    /// Preserve modification times on extracted entries (R0079-0019).
+    /// Each backend below says whether explicit directory entries are
+    /// covered as well as files.
     ///
     /// Per-backend behaviour:
-    /// - **ZIP**: the DOS-precision (2-second) modification time
-    ///   is applied to each extracted file.
+    /// - **ZIP**: the modification time is applied to each extracted
+    ///   file and explicit directory entry — the `0x5455` extended
+    ///   timestamp when the record carries one (R0001-0062), otherwise the
+    ///   DOS-precision (2-second) value. Directories are stamped once every
+    ///   entry is written, so their children do not change it again
+    ///   (R0003-0009).
     /// - **7z**: the NT-time modification timestamp is applied when the
-    ///   archive carries one.
+    ///   archive carries one. Explicit directory entries are covered the
+    ///   same way, stamped once every entry is written (R0001-0060).
     /// - **RAR / RAR5**: honoured as an opt-out (R0001-0046). The UnRAR
     ///   library stamps the archived modification time on the file it
     ///   writes, so `false` overrides it with the current time after the
     ///   staged write (R0080-0023 / R0081-0067); `true` keeps the
-    ///   archived timestamp.
+    ///   archived timestamp. Explicit directory entries are not covered:
+    ///   UnRAR sets a directory's time itself when it reaches the entry,
+    ///   whatever the flag says, and a child installed after that changes
+    ///   it again. The exception is a time before 1970, which UnRAR cannot
+    ///   set: on Unix, with the flag on, it is applied once every entry is
+    ///   written.
     /// - **Libarchive-backed (TAR family, ISO, raw compressed
-    ///   streams)**: honoured via `ARCHIVE_EXTRACT_TIME`.
+    ///   streams)**: honoured via `ARCHIVE_EXTRACT_TIME`, for explicit
+    ///   directory entries as for files. libarchive stamps a directory
+    ///   when the extraction closes, so its children do not change it
+    ///   again.
     ///
     /// Only the modification time is restored by the native Rust
     /// backends; accessed/created times are listing-only metadata
@@ -238,7 +264,8 @@ impl ExtractionOptions {
         self
     }
 
-    /// Preserve Unix mode bits on extracted files.
+    /// Preserve Unix mode bits on extracted files and, except on RAR,
+    /// explicit directory entries.
     ///
     /// See the `preserve_permissions` field for the per-backend
     /// behaviour, which differs — for RAR this flag is an opt-*out*.
@@ -247,7 +274,8 @@ impl ExtractionOptions {
         self
     }
 
-    /// Preserve modification times on extracted files.
+    /// Preserve modification times on extracted files and, except on RAR,
+    /// explicit directory entries.
     ///
     /// See the `preserve_times` field for the per-backend behaviour.
     pub fn with_preserve_times(mut self, preserve: bool) -> Self {
@@ -357,7 +385,7 @@ impl ExtractionOptions {
         self.overwrite
     }
 
-    /// Whether Unix mode bits are applied to extracted files.
+    /// Whether Unix mode bits are applied to extracted entries.
     pub fn preserve_permissions(&self) -> bool {
         self.preserve_permissions
     }
