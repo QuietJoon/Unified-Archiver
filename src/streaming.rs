@@ -282,10 +282,17 @@ impl StreamingExtractor {
     ///
     /// Clamped to `1.0` so a backend emitting more bytes than the
     /// declared size cannot push progress above 100% (R0069-0081).
-    /// Use [`take_bounded`](Self::take_bounded) to clamp manual reads at the
-    /// declared or fallback limit. The returned `Take` reader reaches EOF at
-    /// the cap; callers that need an explicit over-emission error must compare
-    /// the observed byte count with the expected size.
+    /// [`take_bounded`](Self::take_bounded) clamps manual reads at the
+    /// declared or fallback limit, but it cannot signal over-emission: the
+    /// returned `Take` reader stops at the cap without reading past it, so
+    /// [`bytes_read`](Self::bytes_read) equals the cap whether the entry
+    /// ended there or had more bytes behind it, and no comparison of that
+    /// count with the expected size detects an overrun (R0003-0059). For
+    /// exact-size enforcement extract with [`StreamBound::DeclaredSize`],
+    /// which reports over-production as an error instead of an EOF: an
+    /// [`io::ErrorKind::InvalidData`] read error on the incremental path, or
+    /// a typed error from the extract call on a staging backend (see the
+    /// violation classification on [`StreamBound`]).
     pub fn progress(&self) -> Option<f64> {
         self.total_size.map(|total| {
             if total == 0 {
@@ -871,6 +878,59 @@ mod tests {
         let again = exact.read(&mut buffer).expect_err("verdict must repeat");
         assert_eq!(again.kind(), io::ErrorKind::UnexpectedEof);
         assert_eq!(inner_reads(&reads), after_latch);
+    }
+
+    /// R0003-0059: `take_bounded` is a silent clamp. Over a stream longer
+    /// than its declared size it stops at the cap with a clean EOF, and the
+    /// extractor never reads past the cap — so its `bytes_read` and
+    /// `progress` are the same as for a stream that ends exactly there, and
+    /// no comparison of the count with the expected size can tell the two
+    /// apart. Exact-size enforcement is `StreamBound::DeclaredSize`, whose
+    /// reader (`with_exact_size`) reports the same overrun as an error.
+    #[test]
+    fn test_take_bounded_over_long_stream_stops_at_cap_without_error() {
+        let over_long = StreamingExtractor::new(Box::new(Cursor::new(vec![8u8; 48])), Some(32));
+        let mut clamped = over_long.take_bounded(4096);
+        let mut buf = Vec::new();
+        clamped
+            .read_to_end(&mut buf)
+            .expect("the clamp ends in a clean EOF, not an error");
+        assert_eq!(buf.len(), 32, "the clamp stops at the declared size");
+        assert_eq!(clamped.read(&mut [0u8; 8]).expect("read after the cap"), 0);
+        assert_eq!(
+            clamped.get_ref().bytes_read(),
+            32,
+            "the extractor never sees a byte past the cap"
+        );
+
+        let exact = StreamingExtractor::new(Box::new(Cursor::new(vec![8u8; 32])), Some(32));
+        let mut clamped_exact = exact.take_bounded(4096);
+        clamped_exact
+            .read_to_end(&mut Vec::new())
+            .expect("read_to_end");
+        assert_eq!(
+            clamped.get_ref().bytes_read(),
+            clamped_exact.get_ref().bytes_read(),
+            "an over-long stream and an exact one report the same count"
+        );
+        assert_eq!(clamped.get_ref().progress(), Some(1.0));
+        assert_eq!(clamped_exact.get_ref().progress(), Some(1.0));
+
+        // With no declared size the fallback is the cap, equally silently.
+        let unknown = StreamingExtractor::new(Box::new(Cursor::new(vec![8u8; 48])), None);
+        let mut by_fallback = unknown.take_bounded(16);
+        let mut buf = Vec::new();
+        by_fallback.read_to_end(&mut buf).expect("clean EOF");
+        assert_eq!(buf.len(), 16);
+        assert_eq!(by_fallback.get_ref().bytes_read(), 16);
+
+        // The exact bound reports the same over-long stream as an error.
+        let declared = StreamingExtractor::new(Box::new(Cursor::new(vec![8u8; 48])), Some(32));
+        let err = declared
+            .with_exact_size(32)
+            .read_to_end(&mut Vec::new())
+            .expect_err("the exact bound must report the overrun");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]
