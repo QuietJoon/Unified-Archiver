@@ -100,27 +100,125 @@ want() {
     return 0
 }
 
+# Read one RAR5 volume's own account of where it sits in its set: prints
+# "<volume index> <more>", where the index is 0 for the first volume (whose
+# main header stores no number) and `more` is the end-of-archive header's
+# "another volume follows" flag (1) or 0 for the volume that ends the set.
+# Returns 1, printing nothing, for anything that is not a whole RAR5 volume —
+# a truncated file never reaches its end-of-archive header.
+#
+# Every RAR5 block starts with a CRC32, a vint header size, a vint type and
+# vint flags; flag 0x0001 adds a vint extra-area size and 0x0002 a vint
+# data size, and the next block starts after the header and its data. A
+# non-final volume is padded with zeros after its end-of-archive header, so
+# the header has to be walked to, not read from the file's tail.
+rar5_volume_info() {
+    local file="$1" size off=8 body hsize htype hflags dsize aflags volume=-1 p v
+    local -a bytes
+    [[ "$(head -c 8 "$file" | od -An -tx1 | tr -d ' \n')" == "526172211a070100" ]] || return 1
+    size=$(wc -c < "$file" | tr -d ' ')
+    while (( off + 4 < size )); do
+        read -r -a bytes <<< "$(od -An -v -tu1 -j "$off" -N 64 "$file" | tr '\n' ' ')"
+        p=4
+        read_vint || return 1; hsize=$v
+        body=$((off + p))
+        read_vint || return 1; htype=$v
+        read_vint || return 1; hflags=$v
+        if (( hflags & 1 )); then read_vint || return 1; fi
+        dsize=0
+        if (( hflags & 2 )); then read_vint || return 1; dsize=$v; fi
+        case "$htype" in
+            1)  # main archive header: 0x0001 volume, 0x0002 volume number follows
+                read_vint || return 1; aflags=$v
+                (( aflags & 1 )) || return 1
+                volume=0
+                if (( aflags & 2 )); then read_vint || return 1; volume=$v; fi ;;
+            5)  # end of archive: 0x0001 "not the last volume"
+                (( volume >= 0 )) || return 1
+                read_vint || return 1
+                echo "$volume $(( v & 1 ))"
+                return 0 ;;
+        esac
+        (( hsize > 0 )) || return 1
+        off=$((body + hsize + dsize))
+    done
+    return 1
+}
+
+# One RAR5 vint from the caller's ${bytes[@]} at index $p: value in $v, $p
+# advanced. Returns 1 if the bytes run out first.
+read_vint() {
+    local b s=0
+    v=0
+    while (( p < ${#bytes[@]} && s < 64 )); do
+        b=${bytes[p]}
+        p=$((p + 1))
+        v=$(( v | ((b & 127) << s) ))
+        (( b < 128 )) && return 0
+        s=$((s + 7))
+    done
+    return 1
+}
+
+# Why the volume set whose parts are `<stem>1.rar`, `<stem>2.rar`, … is not a
+# complete set on disk, or nothing when it is. Complete means: the parts are
+# numbered 1..N with no gap and nothing past N, each part's main header names
+# its own slot, every part before N says another volume follows, and part N
+# says it is the last one.
+volume_set_problem() {
+    local stem="$1" count i info
+    count=$(find "$fixtures" -maxdepth 1 -name "$stem*.rar" 2>/dev/null | wc -l | tr -d ' ')
+    if [[ "$count" -eq 0 ]]; then
+        echo "no parts present"
+        return 0
+    fi
+    for (( i = 1; i <= count; i++ )); do
+        if [[ ! -e "$fixtures/$stem$i.rar" ]]; then
+            echo "part $i is missing ($count file(s) match ${stem}*.rar)"
+            return 0
+        fi
+        if ! info=$(rar5_volume_info "$fixtures/$stem$i.rar"); then
+            echo "$stem$i.rar is not a whole RAR5 volume"
+            return 0
+        fi
+        if [[ "${info% *}" -ne $((i - 1)) ]]; then
+            echo "$stem$i.rar holds volume $(( ${info% *} + 1 )) of its set"
+            return 0
+        fi
+        if [[ $i -lt $count && "${info#* }" -ne 1 ]]; then
+            echo "$stem$i.rar ends its set, but $((count - i)) more part(s) follow it"
+            return 0
+        fi
+        if [[ $i -eq $count && "${info#* }" -ne 0 ]]; then
+            echo "$stem$i.rar says another volume follows, but it is the last part present"
+            return 0
+        fi
+    done
+    return 0
+}
+
 # R0002-0049: a multi-volume set is ONE artifact.
 #
 # The two multipart groups keyed only on `part1`, so with part1 present and a
 # later part missing — a half-finished earlier run, a partial checkout —
 # nothing was regenerated and the script said "skip", leaving the tests to run
-# against an incomplete set. Regenerate if any member is absent.
+# against an incomplete set. Regenerate unless the set is complete.
 #
-# `glob_present` is how a set whose part COUNT is decided by the archiver
-# (`-v20k` against a payload of a given size) is checked without hard-coding
-# that count here: at least the named first part plus one more must exist.
+# The part COUNT is decided by the archiver (`-v20k` against a payload of a
+# given size) and is not hard-coded here. Counting matching names cannot
+# prove a set complete — parts 1 and 2 of three, or 1 and 3, pass any lower
+# bound (R0003-0037) — so the volumes themselves are read: the set must be
+# contiguous and its last part must be the one that ends it.
 want_volume_set() {
     local first="$1" glob="$2"
-    local parts
-    parts=$(find "$fixtures" -maxdepth 1 -name "$glob" 2>/dev/null | wc -l | tr -d ' ')
-    if [[ $force -eq 0 && -e "$fixtures/$first" && "$parts" -ge 2 ]]; then
-        echo "skip  $glob ($parts parts present; pass --force to regenerate)"
+    local problem
+    [[ $force -eq 0 ]] || return 0
+    problem=$(volume_set_problem "${first%1.rar}")
+    if [[ -z "$problem" ]]; then
+        echo "skip  $glob (complete set; pass --force to regenerate)"
         return 1
     fi
-    if [[ $force -eq 0 && -e "$fixtures/$first" ]]; then
-        echo "note  regenerating $glob — only $parts part(s) present, a set needs at least 2"
-    fi
+    echo "note  regenerating $glob — $problem"
     return 0
 }
 
