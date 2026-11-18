@@ -1068,7 +1068,10 @@ impl LibarchiveArchive {
                 // so the surplus byte must never reach `archive_write_data`.
                 let mut bounded = reader.take(expected_size.saturating_add(1));
                 loop {
-                    let n = match bounded.read(stream_buffer) {
+                    // An `Interrupted` read is retried, not reported, so the
+                    // byte count, the declared-size checks and progress below
+                    // see real data only (R0003-0023).
+                    let n = match crate::ffi::common::read_retrying(&mut bounded, stream_buffer) {
                         Ok(0) => break,
                         Ok(n) => n,
                         Err(e) => {

@@ -166,7 +166,9 @@ pub(crate) fn read_member(
     sink.begin(target)?;
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = reader.read(&mut buf).map_err(|error| {
+        // R0003-0023: an `Interrupted` read is retried, not reported as the
+        // member's failure, so the sink sees real data only.
+        let n = crate::ffi::common::read_retrying(reader, &mut buf).map_err(|error| {
             ScanFailure::member(
                 target.id,
                 ArchiveError::io(OP, target.validated_path, error),
@@ -388,4 +390,154 @@ pub(crate) fn resolve(
         unvisited,
         pass_error,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{ErrorKind, Read};
+
+    /// Larger than one 64 KiB read, so the second failure lands between two
+    /// reads of the same member.
+    const PAYLOAD_LEN: usize = 200_000;
+
+    fn payload() -> Vec<u8> {
+        (0..PAYLOAD_LEN).map(|i| (i * 7 % 251) as u8).collect()
+    }
+
+    fn target() -> PayloadTarget<'static> {
+        PayloadTarget {
+            id: 3,
+            validated_path: "dir/member.bin",
+            declared_size: Some(PAYLOAD_LEN as u64),
+        }
+    }
+
+    /// Fails at each listed offset once with `failure`, then hands out the
+    /// bytes from there, never reading across the next failure point.
+    struct ScriptedReader {
+        data: Vec<u8>,
+        pos: usize,
+        fail_at: Vec<usize>,
+        failure: ErrorKind,
+    }
+
+    impl Read for ScriptedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.fail_at.first() == Some(&self.pos) {
+                self.fail_at.remove(0);
+                return Err(std::io::Error::new(self.failure, "scripted read failure"));
+            }
+            let stop = self.fail_at.first().copied().unwrap_or(self.data.len());
+            let n = buf.len().min(stop - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    /// Records what `read_member` hands the sink.
+    #[derive(Default)]
+    struct Recorder {
+        begun: usize,
+        chunk_lens: Vec<usize>,
+        bytes: Vec<u8>,
+        finished: usize,
+    }
+
+    impl FingerprintSink for Recorder {
+        fn checkpoint(&mut self) -> Result<()> {
+            Ok(())
+        }
+
+        fn begin(&mut self, _target: &PayloadTarget<'_>) -> Result<()> {
+            self.begun += 1;
+            Ok(())
+        }
+
+        fn chunk(&mut self, _target: &PayloadTarget<'_>, bytes: &[u8]) -> Result<()> {
+            self.chunk_lens.push(bytes.len());
+            self.bytes.extend_from_slice(bytes);
+            Ok(())
+        }
+
+        fn finish(&mut self, _target: &PayloadTarget<'_>) -> Result<()> {
+            self.finished += 1;
+            Ok(())
+        }
+    }
+
+    /// An `Interrupted` read is retried: the sink receives every real byte
+    /// once, gets no chunk for a failed attempt, and the member finishes.
+    #[test]
+    fn read_member_retries_an_interrupted_read() {
+        let mut reader = ScriptedReader {
+            data: payload(),
+            pos: 0,
+            fail_at: vec![0, 70_000],
+            failure: ErrorKind::Interrupted,
+        };
+        let mut sink = Recorder::default();
+
+        match read_member(&target(), &mut reader, &mut sink) {
+            Ok(()) => {}
+            Err(ScanFailure::Member { id, error }) => {
+                panic!("an interrupted read is retried, got member {id}: {error:?}")
+            }
+            Err(ScanFailure::Pass(error)) => {
+                panic!("an interrupted read is retried, got pass error {error:?}")
+            }
+        }
+        assert!(reader.fail_at.is_empty(), "both interruptions were served");
+        assert_eq!(sink.bytes, payload());
+        assert!(
+            sink.chunk_lens.iter().all(|&n| n > 0),
+            "no chunk for a failed attempt: {:?}",
+            sink.chunk_lens
+        );
+        assert_eq!((sink.begun, sink.finished), (1, 1));
+    }
+
+    /// Any other read error still fails the member it was reading, as
+    /// `Io { operation: OP }` on the member's path with the reader's error
+    /// kept as the source.
+    #[test]
+    fn read_member_reports_any_other_read_error_against_the_member() {
+        for kind in [ErrorKind::Other, ErrorKind::BrokenPipe, ErrorKind::TimedOut] {
+            let mut reader = ScriptedReader {
+                data: payload(),
+                pos: 0,
+                fail_at: vec![70_000],
+                failure: kind,
+            };
+            let mut sink = Recorder::default();
+
+            match read_member(&target(), &mut reader, &mut sink) {
+                Err(ScanFailure::Member {
+                    id: 3,
+                    error:
+                        ArchiveError::Io {
+                            operation,
+                            path,
+                            source,
+                        },
+                }) => {
+                    assert_eq!(operation, OP, "{kind:?}");
+                    assert_eq!(path, std::path::Path::new("dir/member.bin"), "{kind:?}");
+                    assert_eq!(source.kind(), kind, "{kind:?}");
+                }
+                Err(ScanFailure::Member { id, error }) => {
+                    panic!("{kind:?}: expected Io on member 3, got member {id}: {error:?}")
+                }
+                Err(ScanFailure::Pass(error)) => {
+                    panic!("{kind:?}: expected a member failure, got pass error {error:?}")
+                }
+                Ok(()) => panic!("{kind:?}: a non-Interrupted read error must fail the member"),
+            }
+            assert_eq!(
+                sink.finished, 0,
+                "{kind:?}: a failed member is not finished"
+            );
+        }
+    }
 }
