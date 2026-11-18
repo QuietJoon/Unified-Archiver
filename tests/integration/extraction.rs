@@ -333,34 +333,41 @@ fn test_extract_preserves_file_content() {
         let temp = common::temp_test_dir();
         let archive_path = common::fixture(archive_name);
 
-        if !archive_path.exists() {
-            common::cleanup(&temp);
-            continue;
-        }
+        // Both fixtures are tracked; a missing one is a broken checkout, not
+        // a reason to pass having extracted nothing.
+        assert!(
+            archive_path.exists(),
+            "tracked fixture {} is missing",
+            archive_path.display()
+        );
 
         let archive = Archive::open(&archive_path)
-            .unwrap_or_else(|_| panic!("Failed to open {}", archive_name));
+            .unwrap_or_else(|e| panic!("Failed to open {}: {e:?}", archive_name));
 
         let options = ExtractionOptions::new(temp.clone());
 
         archive
             .extract_all(options)
-            .unwrap_or_else(|_| panic!("Failed to extract {}", archive_name));
+            .unwrap_or_else(|e| panic!("Failed to extract {}: {e:?}", archive_name));
 
-        // Read extracted file and verify content integrity
+        // R0003-0054: both fixtures hold one member, `test_file.txt`, whose
+        // payload is fixed (tests/fixtures/README.md). Read it without an
+        // existence guard and compare every byte, so an extraction that
+        // writes nothing, writes under another name, or writes other bytes
+        // fails here.
         let extracted = temp.join("test_file.txt");
-        if extracted.exists() {
-            let content = fs::read_to_string(&extracted)
-                .unwrap_or_else(|_| panic!("Failed to read extracted file from {}", archive_name));
-
-            // Should contain expected content
-            assert!(!content.is_empty(), "Content should not be empty");
-            assert!(
-                content.len() > 5,
-                "Content should have reasonable length from {}",
-                archive_name
-            );
-        }
+        let content = fs::read(&extracted).unwrap_or_else(|e| {
+            panic!(
+                "{}: extraction must write {}: {e}",
+                archive_name,
+                extracted.display()
+            )
+        });
+        assert_eq!(
+            content, b"Hello, RAR World!\n",
+            "{}: extracted test_file.txt bytes differ from the fixture payload",
+            archive_name
+        );
 
         common::cleanup(&temp);
     }
