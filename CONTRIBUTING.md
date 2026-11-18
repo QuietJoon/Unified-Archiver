@@ -38,18 +38,18 @@ native call means adding its declaration by hand.
 
 ```bash
 # Default profile (all twelve default features — see `[features]` in Cargo.toml)
-cargo test -- --test-threads=4
+cargo test -- --test-threads=2
 
 # The profiles the release gate requires. An empty feature set no longer compiles:
 # `lib.rs` refuses a build with no backend via `compile_error!`, and the floor is
 # `read-minimal` (`read` + `zip-read`).
-cargo test --all-features -- --test-threads=4
-cargo test --no-default-features --features read,zip-read -- --test-threads=4
-cargo test --no-default-features --features read,zip-read,zip-crypto,sfx -- --test-threads=4
-cargo test --no-default-features --features read,zip-read,zip-crypto,sevenzip,rar-support,libarchive,sfx -- --test-threads=4
-cargo test --no-default-features --features create,read,zip-read,zip-write,sevenzip,libarchive -- --test-threads=4
-cargo test --no-default-features --features modify,zip-read,zip-write,sevenzip,libarchive -- --test-threads=4
-cargo test --no-default-features --features full -- --test-threads=4
+cargo test --all-features -- --test-threads=2
+cargo test --no-default-features --features read,zip-read -- --test-threads=2
+cargo test --no-default-features --features read,zip-read,zip-crypto,sfx -- --test-threads=2
+cargo test --no-default-features --features read,zip-read,zip-crypto,sevenzip,rar-support,libarchive,sfx -- --test-threads=2
+cargo test --no-default-features --features create,read,zip-read,zip-write,sevenzip,libarchive -- --test-threads=2
+cargo test --no-default-features --features modify,zip-read,zip-write,sevenzip,libarchive -- --test-threads=2
+cargo test --no-default-features --features full -- --test-threads=2
 
 # Run one test binary
 cargo test --test integration_tests

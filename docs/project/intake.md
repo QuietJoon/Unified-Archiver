@@ -76,7 +76,7 @@ status: active
 |---|---|---|---|---|
 | Input archive | Caller provides path | Caller's filesystem | (read-only access) | Caller manages lifecycle |
 | Extracted files | Archive contents | Destination dir (caller-specified) | Extracted files + directory structure | Caller manages lifecycle |
-| Temp files (extraction) | extract_to_memory (backend-specific) | OS temp dir or /Volumes/Temp/claude/7zip/ | libarchive: streams directly to memory (no temp dir). SevenZ/ZIP: buffer full entries in memory. UnRAR: extracts via FFI callbacks, may use temp dir for multipart volumes. | RAII cleanup via `tempfile` types (`TempDir` / `TempPath` / `NamedTempFile`) on Drop |
+| Temp files (extraction) | extract_to_memory (backend-specific) | OS temp dir (`std::env::temp_dir()`: `TMPDIR` on Unix) | libarchive: streams directly to memory (no temp dir). SevenZ/ZIP: buffer full entries in memory. UnRAR: extracts via FFI callbacks, may use temp dir for multipart volumes. | RAII cleanup via `tempfile` types (`TempDir` / `TempPath` / `NamedTempFile`) on Drop |
 | Temp files (modification) | commit_changes creates copy | Same directory as source archive | Modified archive via copy-on-write | Atomic rename replaces original; temp removed |
 | Created archives | Creator API output | Caller-specified path | New archive file | Caller manages lifecycle |
 | SFX stubs | extract_stub extracts prefix bytes | In-memory (returns Vec<u8>; caller writes to disk if needed) | Stub binary bytes | Caller manages lifecycle |

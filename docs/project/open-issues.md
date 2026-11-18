@@ -349,7 +349,7 @@ adopted.
    `docs/verification/`: `cargo build` with default features, `cargo build
    --no-default-features --features read,zip-read` (the `read-minimal` floor — a bare
    `--no-default-features` build is refused by `lib.rs`'s `compile_error!` since
-   2026-09-07), and `cargo test --all-features -- --test-threads=4`.
+   2026-09-07), and `cargo test --all-features` at that host's own test-thread count.
    **Restated 2026-09-03 (AD-0070).** This used to read "Add a Windows CI job
    that compiles the crate with default features", which named a mechanism the
    project has ruled out rather than the property it needs.

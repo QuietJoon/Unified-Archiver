@@ -222,7 +222,8 @@ sibling criterion bench.
 
 - **Fixture:** one realistic large ZIP (~1–2 GB total, hundreds–thousands of deflate entries) plus
   a second *stored* (uncompressed) large-entry ZIP to isolate the zero-copy edge where it is
-  biggest. Build fixtures under `/Volumes/Temp/claude/7zip/`.
+  biggest. Build fixtures in a Scratch task directory, e.g.
+  `/Volumes/Scratch/Temp/<agent>/Unified-Archiver/<task>/` — they are too large for the `/Volumes/Temp` RAM disk.
 - **Arms (single-threaded, matching the shipped model):**
   1. piz over `Mmap` — the current default (`PizArchive::extract_all`).
   2. `zip` crate over `std::fs::File` — the proposed Option A default.

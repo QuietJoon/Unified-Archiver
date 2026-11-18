@@ -27,14 +27,16 @@ the coverage table because it contains only `const` items — there is no execut
 ## Measurement
 
 ```bash
-cargo llvm-cov --all-features --no-report -- --test-threads=4   # full suite, instrumented
+cargo llvm-cov --all-features --no-report -- --test-threads=2   # full suite, instrumented
 cargo llvm-cov report
 ```
 
 - Toolchain: `cargo-llvm-cov` 0.8.7 + `llvm-tools-preview` (stable, Rust 2024 edition).
 - Test population: the entire suite (unit + all integration binaries), all features enabled;
   every test passed on the measurement run.
-- Measured at the head of the 001-unified-archive branch on 2026-08-05.
+- Measured at the head of the 001-unified-archive branch on 2026-08-05. That run used four test
+  threads; the command above uses two, the cap for local runs on the project's macOS development
+  machine since 2026-10-26.
 
 ## Measured coverage (src/sfx/)
 
