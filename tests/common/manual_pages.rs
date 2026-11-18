@@ -130,6 +130,9 @@ fn is_korean(path: &Path) -> bool {
 
 /// Every English markdown file in the bundle. Korean mirrors are rejected by
 /// path before any read.
+///
+/// Panics with the path and the OS error if any part of the bundle cannot be
+/// listed; see [`try_walk_manual_at`].
 pub fn walk_manual() -> Vec<PathBuf> {
     let Some(root) = bundle_root() else {
         return Vec::new();
@@ -137,32 +140,51 @@ pub fn walk_manual() -> Vec<PathBuf> {
     walk_manual_at(&root)
 }
 
-/// Walk a supplied bundle root with the same translation exclusions.
+/// Walk a supplied bundle root with the same translation exclusions,
+/// panicking on the first entry that cannot be read.
 pub fn walk_manual_at(root: &Path) -> Vec<PathBuf> {
-    fn go(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        let mut entries: Vec<_> = entries.flatten().collect();
-        entries.sort_by_key(|e| e.path());
-        for e in entries {
-            let p = e.path();
-            if p.is_dir() {
-                if p.file_name().and_then(|n| n.to_str()) == Some("ko") {
-                    continue;
-                }
-                go(root, &p, out);
-            } else if p.is_file()
-                && p.extension().and_then(|x| x.to_str()) == Some("md")
-                && !is_korean(p.strip_prefix(root).expect("entry is inside the bundle"))
-            {
+    try_walk_manual_at(root).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Walk a supplied bundle root with the same translation exclusions.
+///
+/// Every failure is an error naming the path and the OS error (R0003-0057): a
+/// directory that cannot be listed, an entry that cannot be read, and an
+/// entry whose metadata cannot be read, which includes a dangling symlink.
+/// The walk used to return early or drop the entry, so a page or a whole
+/// subtree could fall out of every manual check while the vacuity floors,
+/// which are only lower bounds, still passed.
+///
+/// Translation mirrors are still rejected by path before anything about them
+/// is read, so an unreadable mirror is never an error.
+pub fn try_walk_manual_at(root: &Path) -> Result<Vec<PathBuf>, String> {
+    fn go(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+        let entries = fs::read_dir(dir)
+            .map_err(|e| format!("cannot list manual directory {}: {e}", dir.display()))?;
+        let mut paths = Vec::new();
+        for entry in entries {
+            let entry =
+                entry.map_err(|e| format!("cannot read an entry of {}: {e}", dir.display()))?;
+            paths.push(entry.path());
+        }
+        paths.sort();
+        for p in paths {
+            if is_korean(p.strip_prefix(root).expect("entry is inside the bundle")) {
+                continue;
+            }
+            let meta = fs::metadata(&p)
+                .map_err(|e| format!("cannot read the metadata of {}: {e}", p.display()))?;
+            if meta.is_dir() {
+                go(root, &p, out)?;
+            } else if meta.is_file() && p.extension().and_then(|x| x.to_str()) == Some("md") {
                 out.push(p);
             }
         }
+        Ok(())
     }
     let mut out = Vec::new();
-    go(root, root, &mut out);
-    out
+    go(root, root, &mut out)?;
+    Ok(out)
 }
 
 /// Files the manual profile reserves: the bundle index, every sub-index, and
@@ -209,20 +231,43 @@ fn strip_quotes(s: &str) -> String {
 
 /// Minimal YAML subset: exactly the shapes the manual profile emits.
 /// Anything else is reported, not silently dropped.
-pub fn parse_frontmatter(text: &str) -> Option<(Frontmatter, usize)> {
+///
+/// `Ok(None)` means the text carries no frontmatter block: no opening `---`
+/// line, or no closing one.
+///
+/// A key repeated inside one mapping is an error naming the key and both
+/// lines (R0003-0078): a second top-level key (including a second
+/// `sources:` or `generated:` section), a second field under `generated:`,
+/// and a second field inside one `sources:` entry. This reader used to keep
+/// the last value, or append a second `sources:` list to the first, while
+/// YAML readers reject a repeated key or keep a different copy; a page that
+/// repeats `synced_hash` or `generated.at` would then pass the drift checks
+/// on a value other tools never see.
+///
+/// Every `- ` item under `sources:` is kept, even one whose `id` and
+/// `resource` are both missing, so the structure check can name it rather
+/// than never see it (R0003-0040).
+pub fn parse_frontmatter(text: &str) -> Result<Option<(Frontmatter, usize)>, String> {
     let mut lines = text.lines();
-    if lines.next()?.trim_end() != "---" {
-        return None;
+    match lines.next() {
+        Some(first) if first.trim_end() == "---" => {}
+        _ => return Ok(None),
     }
     let mut fm = Frontmatter::default();
     let mut consumed = 1usize;
     let mut section: Option<String> = None;
     let mut raw = String::new();
+    // Key -> the line that set it, per mapping: the top level, the
+    // `generated:` map, and the `sources:` entry being read.
+    let mut top_keys: BTreeMap<String, usize> = BTreeMap::new();
+    let mut generated_keys: BTreeMap<String, usize> = BTreeMap::new();
+    let mut entry_keys: BTreeMap<String, usize> = BTreeMap::new();
     for line in lines {
         consumed += 1;
+        let lineno = consumed;
         if line.trim_end() == "---" {
             fm.raw = raw;
-            return Some((fm, consumed));
+            return Ok(Some((fm, consumed)));
         }
         raw.push_str(line);
         raw.push('\n');
@@ -234,21 +279,24 @@ pub fn parse_frontmatter(text: &str) -> Option<(Frontmatter, usize)> {
             // or the block form the profile documents.
             let item = item.trim();
             if section.as_deref() == Some("sources") {
+                entry_keys.clear();
                 let inner = item.trim_start_matches('{').trim_end_matches('}');
                 let mut id = String::new();
                 let mut resource = String::new();
                 for part in inner.split(',') {
                     if let Some((k, v)) = part.split_once(':') {
-                        match k.trim() {
+                        let k = k.trim();
+                        if let Some(first) = entry_keys.insert(k.to_string(), lineno) {
+                            return Err(repeated_key(lineno, k, "one `sources:` entry", first));
+                        }
+                        match k {
                             "id" => id = strip_quotes(v),
                             "resource" => resource = strip_quotes(v),
                             _ => {}
                         }
                     }
                 }
-                if !resource.is_empty() || !id.is_empty() {
-                    fm.sources.push((id, resource));
-                }
+                fm.sources.push((id, resource));
             } else if section.as_deref() == Some("checks_exempt") {
                 // tolerated but unused; the repo keeps exemptions test-side
             }
@@ -256,14 +304,25 @@ pub fn parse_frontmatter(text: &str) -> Option<(Frontmatter, usize)> {
         }
         if let Some(kv) = line.strip_prefix("  ") {
             if let Some((k, v)) = kv.split_once(':') {
+                let k = k.trim();
                 if section.as_deref() == Some("generated") {
-                    fm.generated.insert(k.trim().to_string(), strip_quotes(v));
+                    if let Some(first) = generated_keys.insert(k.to_string(), lineno) {
+                        return Err(repeated_key(lineno, k, "`generated:`", first));
+                    }
+                    fm.generated.insert(k.to_string(), strip_quotes(v));
                 } else if section.as_deref() == Some("sources")
-                    && k.trim() == "resource"
                     && let Some(last) = fm.sources.last_mut()
                 {
-                    // Block form: `  - id: x` opened the entry above.
-                    last.1 = strip_quotes(v);
+                    // Block form: `  - id: x` opened the entry above, and its
+                    // remaining fields follow on their own lines.
+                    if let Some(first) = entry_keys.insert(k.to_string(), lineno) {
+                        return Err(repeated_key(lineno, k, "one `sources:` entry", first));
+                    }
+                    match k {
+                        "id" => last.0 = strip_quotes(v),
+                        "resource" => last.1 = strip_quotes(v),
+                        _ => {}
+                    }
                 }
             }
             continue;
@@ -272,6 +331,9 @@ pub fn parse_frontmatter(text: &str) -> Option<(Frontmatter, usize)> {
             continue;
         };
         let key = k.trim().to_string();
+        if let Some(first) = top_keys.insert(key.clone(), lineno) {
+            return Err(repeated_key(lineno, &key, "the frontmatter", first));
+        }
         let val = v.trim();
         if val.is_empty() {
             section = Some(key);
@@ -289,7 +351,11 @@ pub fn parse_frontmatter(text: &str) -> Option<(Frontmatter, usize)> {
         }
         fm.scalars.insert(key, strip_quotes(val));
     }
-    None
+    Ok(None)
+}
+
+fn repeated_key(line: usize, key: &str, mapping: &str, first: usize) -> String {
+    format!("line {line}: key `{key}` is repeated in {mapping} (first set on line {first})")
 }
 
 // ---------------------------------------------------------------------------
@@ -357,17 +423,33 @@ pub fn canonical_body(text: &str) -> (String, usize) {
     (out, body_offset)
 }
 
+/// Loads a page, panicking with the path and the cause if it cannot be read
+/// or its frontmatter is malformed; see [`try_load_page`].
 pub fn load_page(path: &Path) -> Page {
-    let text = fs::read_to_string(path).unwrap_or_default();
+    try_load_page(path).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Loads a page.
+///
+/// A read failure, including a page that is not valid UTF-8, is an error
+/// naming the path and the OS error, as is a frontmatter
+/// [`parse_frontmatter`] rejects. A failed read used to become an empty page
+/// with no frontmatter, which every check then passed over (R0003-0057).
+pub fn try_load_page(path: &Path) -> Result<Page, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("cannot read manual page {}: {e}", path.display()))?;
+    let frontmatter = parse_frontmatter(&text)
+        .map_err(|e| format!("{}: malformed frontmatter: {e}", path.display()))?
+        .map(|(f, _)| f);
     let (body, body_offset) = canonical_body(&text);
-    Page {
+    Ok(Page {
         rel: rel(path),
         path: path.to_path_buf(),
-        frontmatter: parse_frontmatter(&text).map(|(f, _)| f),
+        frontmatter,
         canonical_body: body,
         body_offset,
         text,
-    }
+    })
 }
 
 /// The 27 concept pages: every English page that is not a reserved file.
@@ -401,57 +483,128 @@ pub struct Fence {
     pub offset: usize,
 }
 
-pub fn fences(body: &str) -> Vec<Fence> {
+/// One fenced code block, located by line, as [`scan_fences`] finds it.
+struct FenceSpan {
+    info: String,
+    /// 0-based line of the opening fence.
+    open_line: usize,
+    /// Byte offset of the opening fence.
+    open_offset: usize,
+    content: String,
+    /// 0-based line of the closing fence; `None` when the block runs to the
+    /// end of the body.
+    close_line: Option<usize>,
+}
+
+/// An opening code fence: a run of at least three backticks or three tildes,
+/// then an info string. Returns the fence character, the run's length and
+/// the trimmed info string.
+///
+/// A backtick fence's info string may not contain a backtick (CommonMark):
+/// ```` ```foo` ```` is inline code, not a fence.
+///
+/// CommonMark allows at most three spaces before a fence at the top level,
+/// but a fence inside a list item is indented by the item's content offset,
+/// and this reader does not track list items. It therefore accepts any
+/// leading whitespace, as the reader it replaced did.
+fn fence_opening(line: &str) -> Option<(u8, usize, &str)> {
+    let t = line.trim_start();
+    let ch = *t.as_bytes().first()?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let len = t.bytes().take_while(|b| *b == ch).count();
+    if len < 3 {
+        return None;
+    }
+    let info = t[len..].trim();
+    if ch == b'`' && info.contains('`') {
+        return None;
+    }
+    Some((ch, len, info))
+}
+
+/// A closing fence for a block opened with `len` copies of `ch`: the same
+/// character, at least as many of it, and nothing else but whitespace.
+fn fence_closes(line: &str, ch: u8, len: usize) -> bool {
+    let t = line.trim();
+    t.len() >= len && t.bytes().all(|b| b == ch)
+}
+
+/// The fenced code blocks in `body`, by CommonMark's fence rule
+/// (R0003-0058).
+///
+/// A block opens on a run of three or more backticks or tildes and closes
+/// only on a run of the *same* character at least as long, with no info
+/// string. So a four-backtick block can quote a three-backtick example, a
+/// tilde block can quote a backtick one, and an unterminated block runs to
+/// the end of the body. [`fences`] and [`strip_fences`] both read this, so
+/// they cannot disagree about where a block ends; each used to carry its own
+/// three-backtick rule, which stopped a longer block at the first inner
+/// three-backtick line and never saw a tilde block at all.
+fn scan_fences(body: &str) -> Vec<FenceSpan> {
     let mut out = Vec::new();
-    let mut in_fence: Option<(String, String, usize, usize)> = None;
+    let mut open: Option<(u8, usize, FenceSpan)> = None;
     let mut offset = 0usize;
     for (i, line) in body.split_inclusive('\n').enumerate() {
-        let trimmed = line.trim_end_matches('\n');
-        if let Some((info, content, start_line, start_off)) = in_fence.as_mut() {
-            if trimmed.trim_start().starts_with("```")
-                && trimmed.trim().len() >= 3
-                && trimmed.trim().chars().all(|c| c == '`')
-            {
-                out.push(Fence {
-                    info: info.clone(),
-                    body_line: *start_line,
-                    content: content.clone(),
-                    offset: *start_off,
-                });
-                in_fence = None;
+        let text = line.trim_end_matches('\n');
+        if let Some((ch, len, span)) = open.as_mut() {
+            if fence_closes(text, *ch, *len) {
+                span.close_line = Some(i);
+                if let Some((_, _, span)) = open.take() {
+                    out.push(span);
+                }
             } else {
-                content.push_str(trimmed);
-                content.push('\n');
+                span.content.push_str(text);
+                span.content.push('\n');
             }
-        } else if let Some(rest) = trimmed.trim_start().strip_prefix("```") {
-            in_fence = Some((rest.trim().to_string(), String::new(), i + 1, offset));
+        } else if let Some((ch, len, info)) = fence_opening(text) {
+            open = Some((
+                ch,
+                len,
+                FenceSpan {
+                    info: info.to_string(),
+                    open_line: i,
+                    open_offset: offset,
+                    content: String::new(),
+                    close_line: None,
+                },
+            ));
         }
         offset += line.len();
     }
     // An unterminated fence is still reported, so it can be diagnosed.
-    if let Some((info, content, start_line, start_off)) = in_fence {
-        out.push(Fence {
-            info,
-            body_line: start_line,
-            content,
-            offset: start_off,
-        });
+    if let Some((_, _, span)) = open {
+        out.push(span);
     }
     out
+}
+
+pub fn fences(body: &str) -> Vec<Fence> {
+    scan_fences(body)
+        .into_iter()
+        .map(|s| Fence {
+            info: s.info,
+            body_line: s.open_line + 1,
+            content: s.content,
+            offset: s.open_offset,
+        })
+        .collect()
 }
 
 /// The body with every fenced block replaced by blank lines, so inline-span
 /// scanning never walks into code.
 pub fn strip_fences(body: &str) -> String {
-    let mut out = String::new();
-    let mut inside = false;
-    for line in body.split_inclusive('\n') {
-        let trimmed = line.trim_end_matches('\n');
-        if trimmed.trim_start().starts_with("```") {
-            inside = !inside;
-            out.push('\n');
-            continue;
+    let lines = body.split_inclusive('\n').count();
+    let mut fenced = vec![false; lines];
+    for span in scan_fences(body) {
+        let last = span.close_line.unwrap_or(lines.saturating_sub(1));
+        for slot in &mut fenced[span.open_line..=last] {
+            *slot = true;
         }
+    }
+    let mut out = String::new();
+    for (line, inside) in body.split_inclusive('\n').zip(fenced) {
         if inside {
             out.push('\n');
         } else {
