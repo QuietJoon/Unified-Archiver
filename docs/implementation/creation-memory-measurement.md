@@ -41,8 +41,10 @@ inputs were flat directories of 4 KiB files, totalling 64 and 256 MiB.
 | 65,536 files × 4 KiB | TAR | 58327040 / 57655296 / 60030976 | 55.625 |
 
 All 30 archive processes exited zero. After each process exited, independent
-Python ZIP/TAR readers checked the complete file inventory, every payload byte,
-and the total length. All checks passed. Creation callbacks reported the exact
+Python ZIP/TAR readers checked that every expected file name appeared once, every
+payload byte, and the total length. All checks passed. That run's verifier
+compared member names without their directory part; the current recipe compares
+full member paths (see below). Creation callbacks reported the exact
 cumulative payload size and `total=None`; the callback retained only two counters.
 
 ## Reproduce
@@ -68,12 +70,17 @@ cargo build --locked --release --example create_archive --message-format=json
 ```
 
 It selects the executable from Cargo's artifact message and checks opt-level 3
-with debug assertions disabled. A worker refuses a debug build. Each measured
-command has this form, with `FORMAT`, `SHAPE`, `SOURCE` and `OUTPUT` replaced by
-the recorded case values:
+with debug assertions disabled. A worker refuses a debug build. The script then
+copies that executable into the run directory, checks the copy's SHA-256 before
+every sample, and launches only the copy, so a later build into the shared
+target directory cannot change what is measured. The report keeps Cargo's path
+as `built_binary` and the copy's path and hash as `binary` and `binary_sha256`.
+Only the executable is frozen: the copy still loads the dynamic libraries it
+names, such as libarchive. Each measured command has this form, with `FORMAT`,
+`SHAPE`, `SOURCE` and `OUTPUT` replaced by the recorded case values:
 
 ```text
-/usr/bin/time -l <release-example> --memory-case FORMAT SHAPE SOURCE OUTPUT
+/usr/bin/time -l <run-directory>/create_archive --memory-case FORMAT SHAPE SOURCE OUTPUT
 ```
 
 The worker uses `Archive::create` and `add_file_from_path` for `single`, or
@@ -82,13 +89,41 @@ normal Deflate setting; TAR is uncompressed. This mode is explicitly requested
 through `--memory-case`; ordinary `cargo test` never invokes the measurement.
 `--quick --repeats 1` runs a small harness check and is not the full measurement.
 
+Before the build, the report records the SHA-256 of every file under `src/`
+(which holds the vendored UnRAR sources) and of `Cargo.toml`, `Cargo.lock`,
+`build.rs`, `.cargo/config.toml`, `examples/create_archive.rs` and the script
+(`source_sha256`, `null` for an absent file), plus one combined
+`source_fingerprint`. After the last sample it computes the fingerprint again.
+If any input changed, the run fails and the report lists the changed paths in
+`source_changed`. On a modified working tree these hashes identify the bytes
+that were measured, where `git status` names only the changed paths.
+
+After each sample, independent Python ZIP/TAR readers compare every member's
+full relative path with the generated layout: `large.bin` for the single file,
+or the source directory's own entry and its files under that directory's name
+for the recursive case. Missing, repeated, unexpected and non-normalized members
+fail the run, as do a non-zero payload byte and a wrong payload length.
+
+Each command runs in its own process group. If the driver fails or is
+interrupted while a command runs, it sends that group SIGTERM, then SIGKILL after
+10 seconds or at a second interrupt, reaps the command, and records
+`interrupted`, the signals sent and the native status. Records are replaced
+atomically, so a failed write leaves the previous record in place.
+`python3 -I -B scripts/test_measure_creation_memory.py`, with `TMPDIR` set as
+above, checks these behaviours with stub processes and never starts Cargo.
+
 The actual invocation used
 `TMPDIR=/Volumes/Scratch/Temp/codex/Unified-Archiver/resolve-20261019` and the same
 path for `UNIFIED_ARCHIVE_TEMP_DIR`. The [committed sample data](creation-memory-2026-10-19.json)
 contains the exact command, input bytes/count, native status and peak for each
 sample, plus build and executable identity. The original run directory is
 `creation-memory-57q3ennv` under that `TMPDIR`; its `report.json`, individual
-process records, stdout and stderr are retained locally.
+process records, stdout and stderr are retained locally. That run used the
+first report schema: it hashed only `Cargo.toml`, `Cargo.lock`, the example and
+the script, and launched the executable from the shared target path. The
+private executable copy, the hashes of every build input and the full-path
+member check came later. The run's tracked inputs were clean at the recorded
+revision.
 
 ## Measurement conditions and controls
 
