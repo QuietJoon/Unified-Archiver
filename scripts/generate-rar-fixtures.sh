@@ -396,6 +396,27 @@ if want_volume_set "test_multivol_boundary.part1.rar" "test_multivol_boundary.pa
     done
 fi
 
+# 7. test_multivol_gap.part1.rar .. — a whole entry in volume 1 BEFORE the
+#    split one, and the tail entry after it. A member-fingerprint scan only
+#    meets a missing volume between members if it decodes a member and then
+#    walks across a volume to the next selected one, and no set above has
+#    that shape: test_multivol and test_multivol_tail start with their split
+#    entry, so nothing is decoded before the first volume change, and in the
+#    boundary set the entry after the first file is the last one, so a scan
+#    that reaches it decodes it rather than walking past it. Here entry 0
+#    (test_file.txt) lies wholly in volume 1, volume_payload.bin spans all
+#    three, and tail_marker.txt sits in volume 3.
+#    tests/unrar_callback_context_test.rs removes a later volume once entry 0
+#    has been decoded and checks that the missing volume is named (ticgit
+#    e14287ce). Argument order is storage order.
+if want_volume_set "test_multivol_gap.part1.rar" "test_multivol_gap.part*.rar"; then
+    rm -f "$staging"/test_multivol_gap.part*.rar
+    run_rar a -m0 -ma5 -v20k -ep -idq test_multivol_gap.rar test_file.txt volume_payload.bin tail_marker.txt
+    for part in "$staging"/test_multivol_gap.part*.rar; do
+        made+=("$(basename "$part")")
+    done
+fi
+
 if [[ ${#made[@]} -eq 0 ]]; then
     echo "nothing to do."
     exit 0
@@ -426,6 +447,10 @@ if command -v "$UNRAR_BIN" >/dev/null 2>&1; then
             test_multivol_boundary.part1.rar)
                 "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
             test_multivol_boundary.part*)
+                : ;;  # covered by part1
+            test_multivol_gap.part1.rar)
+                "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
+            test_multivol_gap.part*)
                 : ;;  # covered by part1
             test_encrypted_recovery.rar|test_encrypted_data_recovery.rar)
                 "$UNRAR_BIN" t "-p$PASSWORD" "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
@@ -459,7 +484,8 @@ done
 # staging at all, and without this check every one of its committed parts
 # looked "no longer part of the set" and was deleted (found adding the
 # boundary set, ticgit f8a4c499).
-for glob in "test_multivol.part*.rar" "test_multivol_tail.part*.rar" "test_multivol_boundary.part*.rar"; do
+for glob in "test_multivol.part*.rar" "test_multivol_tail.part*.rar" "test_multivol_boundary.part*.rar" \
+    "test_multivol_gap.part*.rar"; do
     regenerated=0
     for name in "${made[@]}"; do
         # shellcheck disable=SC2053 # $glob is a pattern on purpose
