@@ -45,7 +45,23 @@ usage: scripts/release-gate.sh [options]
                          gate for 66 minutes that way.
   --artifacts DIR        where lane logs go. Default:
                          /Volumes/Temp/claude/gate/release-<date>-<sha>
+                         DIR must not exist yet, or be an empty directory.
+                         The run claims it by creating DIR/SUMMARY.md
+                         exclusively before any lane, so only one run ever
+                         writes into it; a run that loses the claim stops.
   -h, --help             this text
+
+exit status:
+  0  every lane passed, the inputs held still, and all evidence was written
+  1  a lane failed, the inputs changed or could not be re-read after the
+     lanes, or evidence could not be written
+  2  refused before any lane ran: a bad option, an artifacts directory this
+     run could not claim, a fingerprint input that could not be collected,
+     or a starting fingerprint that could not be written to SUMMARY.md.
+     The artifacts, fingerprint and SUMMARY.md refusals name their cause
+     on stderr as `release-gate: refused (<cause>)`.
+  3  refused before any lane ran: another build is using this project's
+     target directory
 USAGE
 }
 
@@ -91,21 +107,39 @@ today="$(date -u +%Y-%m-%d)"
 # run had produced it. A second run that failed could leave a directory whose
 # contents were half from a first run that passed.
 #
-# `mkdir` without `-p` on the leaf is the claim: it fails if the directory
-# already exists, so a run cannot silently adopt another's output. An
-# explicitly supplied `--artifacts` is claimed the same way, so the caller is
-# told rather than quietly sharing.
+# `mkdir` without `-p` on the leaf fails if the directory already exists, so a
+# run cannot silently adopt another's output. An explicitly supplied
+# `--artifacts` may also name an empty directory the caller prepared (what
+# `mktemp -d` gives a wrapper). "Empty" is only a reading, though, and two runs
+# can both read it before either writes, so it is not the claim.
+#
+# R0003-0014: the claim is the exclusive creation of SUMMARY.md, the first
+# thing any run writes into the directory (see "Claim" below). Exactly one
+# process can create it; every other run stops before writing anything. This
+# holds for the default path and for a directory this run made itself as well.
 run_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 if [[ -n "${artifacts}" ]]; then
     mkdir -p "$(dirname "${artifacts}")"
-    if ! mkdir "${artifacts}" 2>/dev/null; then
-        if [[ -d "${artifacts}" ]] && [[ -z "$(ls -A "${artifacts}" 2>/dev/null)" ]]; then
-            : # an empty directory the caller prepared is fine to claim
+    if ! mkdir_err="$(mkdir "${artifacts}" 2>&1)"; then
+        if [[ ! -d "${artifacts}" ]]; then
+            echo "release-gate: refused (artifacts-uncreatable): cannot create the" >&2
+            echo "  artifacts directory ${artifacts}" >&2
+            echo "  reason: ${mkdir_err}" >&2
+            exit 2
+        elif ! listing="$(ls -A "${artifacts}" 2>&1)"; then
+            # An unlistable directory is not known to be empty.
+            echo "release-gate: refused (artifacts-unlistable): cannot list the" >&2
+            echo "  artifacts directory ${artifacts}" >&2
+            echo "  reason: ${listing}" >&2
+            exit 2
+        elif [[ -z "${listing}" ]]; then
+            : # empty: claimable, by whichever run creates SUMMARY.md first
         else
-            echo "refusing to write into an existing non-empty artifacts directory:" >&2
+            echo "release-gate: refused (artifacts-not-empty): the artifacts directory" >&2
             echo "  ${artifacts}" >&2
-            echo "Pass a fresh path, or remove it, so this run's evidence cannot be" >&2
-            echo "mixed with another run's." >&2
+            echo "  already exists and is not empty. Pass a path that does not exist yet," >&2
+            echo "  or an empty directory, so this run's evidence cannot be mixed with" >&2
+            echo "  another run's." >&2
             exit 2
         fi
     fi
@@ -134,30 +168,90 @@ target_dir="$(cargo metadata --format-version 1 --no-deps 2>/dev/null \
 # `git diff HEAD` covers staged and unstaged tracked changes together, and the
 # untracked files are hashed by content through `git hash-object`. Build
 # configuration is included explicitly because it changes what the lanes mean.
+#
+# R0003-0002: every git input above is relative to HEAD, so moving HEAD from
+# one clean commit to another left them all empty and the digest unchanged,
+# while later lanes compiled a different tree. The digest therefore starts with
+# the commit itself, and the diff is taken against that same id. It is the
+# COMMIT id, not the tree id: it is what the preamble records as `commit`, so
+# the digest binds the very id the record names. It also moves when only commit
+# metadata changes (an amend of the message), which costs a re-run, never a
+# wrong attribution.
+#
+# R0003-0013: for a binary file, plain `git diff` prints "Binary files ...
+# differ" under an index line of ABBREVIATED blob ids, so two versions of a
+# tracked fixture were told apart only by a prefix of seven hex digits (the
+# default abbreviation). `--binary` puts the bytes in the stream as a patch and
+# `--full-index` the full ids; a deleted tracked file is a deletion in that
+# patch, not an error. `--no-ext-diff` and `--no-textconv` keep a
+# contributor's diff drivers out of what is hashed.
+#
+# R0003-0016: a digest is evidence only if every input was read. Each required
+# input either contributes its bytes or makes the function fail, saying which;
+# nothing goes to /dev/null. A build file that is absent is skipped, but one
+# that exists and cannot be hashed fails. The explicit `return 0` matters: the
+# loop's last test is false whenever .cargo/config.toml is absent, and that
+# used to be the function's status.
 fingerprint_inputs() {
-    git status --porcelain 2>/dev/null
-    git diff HEAD 2>/dev/null
+    local commit="$1" f
+    printf 'commit %s\n' "${commit}" || return 1
+    git status --porcelain \
+        || { echo "fingerprint: git status failed" >&2; return 1; }
+    git diff --binary --full-index --no-ext-diff --no-textconv "${commit}" -- \
+        || { echo "fingerprint: git diff against ${commit} failed" >&2; return 1; }
     # Untracked, respecting .gitignore: content, not just names.
-    git ls-files --others --exclude-standard -z 2>/dev/null \
-        | xargs -0 -r git hash-object -- 2>/dev/null
+    git ls-files --others --exclude-standard -z \
+        | xargs -0 -r git hash-object -- \
+        || { echo "fingerprint: hashing the untracked files failed" >&2; return 1; }
     # These decide what every lane compiles, tracked or not.
     for f in Cargo.toml Cargo.lock rust-toolchain rust-toolchain.toml .cargo/config.toml; do
-        [[ -f "${f}" ]] && printf '%s ' "${f}" && shasum -a 256 "${f}"
+        [[ -e "${f}" || -L "${f}" ]] || continue
+        { printf '%s ' "${f}" && shasum -a 256 "${f}"; } \
+            || { echo "fingerprint: cannot hash ${f}" >&2; return 1; }
     done
+    return 0
 }
-dirty="$(git status --porcelain 2>/dev/null)"
-tree_digest="$(fingerprint_inputs | shasum -a 256 | cut -d' ' -f1)"
+
+# Prints "<commit> <digest>", or fails with the reason on stderr. `pipefail` is
+# set inside the substitution, so a failed input fails the digest whatever the
+# options at the top of this file say.
+fingerprint() {
+    local commit sum
+    commit="$(git rev-parse --verify HEAD)" \
+        || { echo "fingerprint: cannot resolve HEAD to a commit" >&2; return 1; }
+    sum="$(set -o pipefail; fingerprint_inputs "${commit}" | shasum -a 256)" || return 1
+    sum="${sum%% *}"
+    if [[ ! "${sum}" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "fingerprint: shasum produced no digest" >&2
+        return 1
+    fi
+    printf '%s %s\n' "${commit}" "${sum}"
+}
+
+if ! start_fingerprint="$(fingerprint)"; then
+    echo "release-gate: refused (fingerprint-unavailable): the starting input" >&2
+    echo "  fingerprint could not be collected (reason above). No lane has run:" >&2
+    echo "  a digest of inputs that were not read certifies nothing." >&2
+    exit 2
+fi
+start_commit="${start_fingerprint%% *}"
+tree_digest="${start_fingerprint#* }"
+if ! dirty="$(git status --porcelain)"; then
+    echo "release-gate: refused (worktree-status-unavailable): git status failed," >&2
+    echo "  so the record could not say whether the worktree is clean." >&2
+    exit 2
+fi
 dirty_digest="clean sha256=${tree_digest}"
 if [[ -n "${dirty}" ]]; then
     dirty_digest="DIRTY sha256=${tree_digest}"
 fi
 
-{
+preamble="$(
     echo "# Release gate — ${today}"
     echo
     echo '## Fingerprint'
     echo
-    echo "- commit: \`$(git rev-parse HEAD 2>/dev/null || echo unknown)\`"
+    echo "- commit: \`${start_commit}\`"
     echo "- worktree: ${dirty_digest}"
     echo "- host: \`$(uname -srm)\`$( [[ "$(uname -s)" == Darwin ]] && echo " / macOS $(sw_vers -productVersion 2>/dev/null)" )"
     echo "- rustc: \`$(rustc -V 2>/dev/null)\`"
@@ -166,8 +260,41 @@ fi
     echo "- TMPDIR: \`${TMPDIR:-<unset>}\`"
     echo "- temp volume free: \`$(df -h "${TMPDIR:-/tmp}" 2>/dev/null | tail -1 | awk '{print $4" of "$2}')\`"
     echo "- started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    echo
-} > "${summary}"
+)"
+
+# --- Claim, then the first write. ------------------------------------------
+# R0003-0014: with `noclobber`, bash creates SUMMARY.md exclusively (O_EXCL),
+# so of any number of runs given the same empty directory exactly one gets
+# it. Every other run stops here, having written nothing.
+#
+# R0003-0003: the write of the fingerprint is checked as well. The script runs
+# without `-e`, and the lanes append to SUMMARY.md with `>>`, which creates it,
+# so a failed first write used to leave lane results with no attribution under
+# GATE_EXIT=0. A run that cannot record what it is about to test stops before
+# it tests anything. The preamble is built above and written in one checked
+# write, because a group of echoes reports only the status of its last one.
+if ! claim_err="$( (set -o noclobber; : > "${summary}") 2>&1 )"; then
+    if [[ -e "${summary}" || -L "${summary}" ]]; then
+        echo "release-gate: refused (artifacts-claimed): another run already created" >&2
+        echo "  ${summary}" >&2
+        echo "  so that directory is its evidence. Pass a path that does not exist yet." >&2
+    else
+        echo "release-gate: refused (summary-uncreatable): cannot create ${summary}" >&2
+        echo "  reason: ${claim_err}" >&2
+    fi
+    exit 2
+fi
+if ! write_err="$(printf '%s\n\n' "${preamble}" 2>&1 >> "${summary}")"; then
+    echo "release-gate: refused (summary-unwritable): cannot write the starting" >&2
+    echo "  fingerprint to ${summary}" >&2
+    echo "  reason: ${write_err}" >&2
+    # This run created the file a moment ago, so it is this run's to remove: a
+    # summary with no complete fingerprint must not outlive the refusal.
+    if ! rm -f -- "${summary}"; then
+        echo "  and the incomplete ${summary} could not be removed." >&2
+    fi
+    exit 2
+fi
 
 if [[ -n "${dirty}" ]]; then
     echo "WARNING: worktree is dirty. The record will say so; a dirty record is" >&2
@@ -210,7 +337,15 @@ for pid in $(pgrep -x cargo 2>/dev/null; pgrep -x rustc 2>/dev/null); do
         probe_failures=$((probe_failures + 1))
         continue
     fi
-    if printf '%s\n' "${open_files}" | grep -qF -- "${target_dir}"; then
+    # R0003-0015: matching through `printf ... | grep -q` had the same fault
+    # with `printf` as the writer: on a listing larger than the pipe buffer,
+    # `grep -q` exits at an early match and `printf` dies of SIGPIPE, so the
+    # pipeline failed and the match read as "unrelated". Dropping only `-q`
+    # does not cure it portably: GNU grep treats output to /dev/null like
+    # `-q` and stops at the first match. The match is made in the shell, on the
+    # whole listing, with no pipe and no second process. The quoted expansion
+    # is a literal substring, as `grep -F` would take it.
+    if [[ "${open_files}" == *"${target_dir}"* ]]; then
         same_target+=("${pid}")
     else
         other_builds=$((other_builds + 1))
@@ -477,23 +612,44 @@ gate_exit=0
 #
 # Freezing the inputs is not this script's call to make: it does not own the
 # worktree. What it can do is refuse to certify a run whose inputs moved.
-tree_digest_after="$(fingerprint_inputs | shasum -a 256 | cut -d' ' -f1)"
-if [[ "${tree_digest_after}" != "${tree_digest}" ]]; then
+#
+# R0003-0016: an ending fingerprint that could not be collected is not a match.
+# Two failures alike would compare equal, which is the defect, so the run is
+# not certified and the record says why.
+if ! end_fingerprint="$(fingerprint)"; then
     {
         echo
         echo '## Attribution'
         echo
-        echo "- **INPUTS CHANGED DURING THE RUN.** Before: \`${tree_digest}\`;"
-        echo "  after: \`${tree_digest_after}\`. The lanes above did not all compile the"
-        echo "  same tree, so this gate certifies nothing and exits non-zero regardless"
-        echo "  of the individual lane results."
+        echo "- **INPUTS COULD NOT BE RE-READ AFTER THE RUN.** Before: \`${tree_digest}\`"
+        echo "  at commit \`${start_commit}\`; after: not collected. Nothing shows that the"
+        echo "  lanes above all compiled the tree recorded at the start, so this gate"
+        echo "  certifies nothing and exits non-zero regardless of the lane results."
     } >> "${summary}" || record_evidence_failure "${summary}"
-    echo "attribution: the tree changed while the gate was running." >&2
-    echo "  before: ${tree_digest}" >&2
-    echo "  after:  ${tree_digest_after}" >&2
-    echo "  The lane results cannot be attributed to a single tree. Re-run on a" >&2
-    echo "  quiescent worktree." >&2
+    echo "attribution: the input fingerprint could not be collected after the lanes" >&2
+    echo "  (reason above). The lane results cannot be attributed to a single tree." >&2
     gate_exit=1
+else
+    end_commit="${end_fingerprint%% *}"
+    tree_digest_after="${end_fingerprint#* }"
+    if [[ "${tree_digest_after}" != "${tree_digest}" ]]; then
+        {
+            echo
+            echo '## Attribution'
+            echo
+            echo "- **INPUTS CHANGED DURING THE RUN.** Before: \`${tree_digest}\`;"
+            echo "  after: \`${tree_digest_after}\`. The lanes above did not all compile the"
+            echo "  same tree, so this gate certifies nothing and exits non-zero regardless"
+            echo "  of the individual lane results."
+            echo "- commit before: \`${start_commit}\`; after: \`${end_commit}\`."
+        } >> "${summary}" || record_evidence_failure "${summary}"
+        echo "attribution: the tree changed while the gate was running." >&2
+        echo "  before: ${tree_digest} (commit ${start_commit})" >&2
+        echo "  after:  ${tree_digest_after} (commit ${end_commit})" >&2
+        echo "  The lane results cannot be attributed to a single tree. Re-run on a" >&2
+        echo "  quiescent worktree." >&2
+        gate_exit=1
+    fi
 fi
 
 # R0002-0047: evidence that could not be written is an infrastructure failure,
