@@ -429,44 +429,108 @@ fn test_validation_zip_compression_methods() {
 #[cfg(feature = "integrity")]
 #[test]
 fn test_validation_error_recovery() {
-    // R0002-0078: the failure now happens on the handle under test.
+    // A handle must stay usable after a data-level failure in one member: a
+    // checksum or decode error while reading a damaged entry must not leave
+    // the reader unable to serve the healthy entries after it.
     //
-    // This used to validate a healthy archive, discard the result of opening a
-    // completely different nonexistent path, and validate the same healthy
-    // archive again. Opening `nonexistent.zip` creates no state on the first
-    // handle and cannot put its reader into an error state, so the test was a
-    // repeated-validation smoke check wearing an error-recovery name — it would
-    // have passed with recovery entirely broken.
+    // R0002-0078 moved the provoked failure onto the handle under test, but
+    // provoked it with a request for a member the archive does not contain.
+    // That is refused at the member lookup, before the backend reads a byte,
+    // so the reader's state was never touched by the failure (R0003-0074).
     //
-    // A failed operation ON THIS HANDLE is what the property is about, so the
-    // provoked failure is a request for an entry the archive does not contain:
-    // it goes through the same reader, is refused, and the next validation must
-    // still be correct.
-    let archive = Archive::open("tests/fixtures/batch_test.zip").expect("Open test ZIP");
+    // The failure here is a real one in the backend's read path: a stored
+    // (uncompressed) member whose payload no longer matches its recorded
+    // CRC-32, read in full by the backend's entry reader, which reports the
+    // mismatch as a read error. A healthy member follows it in the archive.
+    const DAMAGED: &str = "damaged.txt";
+    const HEALTHY: &str = "healthy.txt";
+    const DAMAGED_PAYLOAD: &[u8] =
+        b"payload of the member whose bytes no longer match its CRC-32\n";
+    const HEALTHY_PAYLOAD: &[u8] = b"payload of the healthy member read after the failure\n";
 
-    // First validation
-    let report1 = archive.validate_integrity().expect("First validation");
-
-    // A real failure on this handle, not on an unrelated path.
-    let refused = archive.extract_to_memory("no-such-member-in-this-archive.txt");
-    assert!(
-        refused.is_err(),
-        "the provoked failure must actually fail, or nothing is being recovered from"
+    let temp_dir = common::temp_test_dir();
+    let zip_path = temp_dir.join("damaged_then_healthy.zip");
+    // Stored, so the payload bytes appear verbatim in the archive file and
+    // one of them can be changed without touching the recorded CRC-32 or
+    // sizes.
+    common::build_zip(
+        &zip_path,
+        &[
+            ZipMember::File(DAMAGED, DAMAGED_PAYLOAD),
+            ZipMember::File(HEALTHY, HEALTHY_PAYLOAD),
+        ],
+        true,
     );
-
-    // Second validation on the same handle must still be correct.
-    let report2 = archive.validate_integrity().expect("Second validation");
-
+    let mut bytes = fs::read(&zip_path).expect("read the built ZIP");
+    let offsets: Vec<usize> = bytes
+        .windows(DAMAGED_PAYLOAD.len())
+        .enumerate()
+        .filter(|(_, window)| *window == DAMAGED_PAYLOAD)
+        .map(|(offset, _)| offset)
+        .collect();
     assert_eq!(
-        report1.validated(),
-        report2.validated(),
-        "Validation results should be consistent"
+        offsets.len(),
+        1,
+        "the stored payload of {} must appear exactly once in the archive",
+        DAMAGED
     );
+    bytes[offsets[0] + DAMAGED_PAYLOAD.len() / 2] ^= 0x01;
+    fs::write(&zip_path, &bytes).expect("write the damaged ZIP");
+
+    let archive = Archive::open(&zip_path)
+        .expect("only a payload byte changed; the central directory is intact and must open");
+    let crc_checked = unified_archive::ExtractionOptions::default().with_verify_crc32(true);
+
+    // 1. The data failure, on this handle.
+    match archive.extract_to_memory_with_options(DAMAGED, &crc_checked) {
+        Err(unified_archive::ArchiveError::Corruption { path, details }) => {
+            assert_eq!(path, DAMAGED, "the corruption must name the damaged member");
+            assert!(
+                details.contains("CRC32 mismatch"),
+                "the corruption must be the checksum failure, got: {}",
+                details
+            );
+        }
+        other => panic!(
+            "reading {} must fail with ArchiveError::Corruption, got {:?}",
+            DAMAGED, other
+        ),
+    }
+
+    // 2. The healthy member, read next on the same handle, comes back intact.
+    let healthy = archive
+        .extract_to_memory_with_options(HEALTHY, &crc_checked)
+        .expect("the healthy member must still extract after the failed read");
     assert_eq!(
-        report1.failed(),
-        report2.failed(),
-        "Failed lists should be identical"
+        healthy, HEALTHY_PAYLOAD,
+        "the healthy member must read back byte for byte after the failure"
     );
 
-    println!("✓ Validation error recovery: results consistent");
+    // 3. Validation on the same handle reports exactly the damaged member as
+    //    failed and the healthy one as validated.
+    let report = archive
+        .validate_integrity()
+        .expect("validation must complete: a damaged payload is a report entry, not an error");
+    assert_eq!(
+        report.failed(),
+        [DAMAGED.to_string()],
+        "the damaged member, and only it, must be reported as failed"
+    );
+    assert_eq!(
+        report.validated(),
+        1,
+        "the healthy member must be reported as validated"
+    );
+
+    // 4. The validation walk itself just read the damaged member before the
+    //    healthy one; a second walk on the same handle must agree with it.
+    let report_again = archive
+        .validate_integrity()
+        .expect("second validation on the same handle");
+    assert_eq!(
+        report_again, report,
+        "a second validation after the failures must give the same report"
+    );
+
+    common::cleanup(&temp_dir);
 }
