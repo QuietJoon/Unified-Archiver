@@ -14,7 +14,7 @@
 #![allow(deprecated)] // covers the deprecated `Archive` facade on purpose (ticgit `9448d8`).
 use std::path::Path;
 use unified_archive::{
-    Archive, ArchiveError, CompressionLevel, CompressionOptions, Result, WritableFormat,
+    Archive, ArchiveError, CompressionLevel, CompressionOptions, Operation, Result, WritableFormat,
 };
 
 fn main() -> Result<()> {
@@ -163,6 +163,11 @@ fn example_create_tar_gz(base: &Path) -> Result<()> {
 /// `Archive::create` with a password set returns `ArchiveError::OperationBlocked`
 /// for every supported format. Encrypted reads are still fully supported via
 /// `Archive::open_encrypted`.
+///
+/// Only that rejection, attributed to `create`, counts as the demonstrated
+/// outcome. A successful creation or any other error is returned, so the
+/// program exits with a nonzero status instead of reporting success
+/// (R0003-0066).
 // The password setter is deprecated precisely because every value it
 // produces is rejected — which is the point this example demonstrates, so
 // it is the one place in the tree that should still call it.
@@ -174,21 +179,32 @@ fn example_encrypted_creation_rejected(base: &Path) -> Result<()> {
 
     let path = base.join("encrypted.zip");
     match Archive::create(&path, options) {
-        Ok(_) => {
-            println!("   ✗ Unexpected: creation succeeded (should have been blocked)\n");
-        }
-        Err(ArchiveError::OperationBlocked { operation, reason }) => {
+        Err(ArchiveError::OperationBlocked { operation, reason })
+            if operation == Operation::Create.to_string() =>
+        {
             println!(
                 "   ✓ Creation correctly rejected [{}]: {}\n",
                 operation, reason
             );
+            Ok(())
+        }
+        // The handle is dropped on return, and the scratch directory that
+        // holds the file is removed when `main` returns.
+        Ok(_) => {
+            println!("   ✗ Unexpected: creation succeeded (should have been blocked)\n");
+            Err(ArchiveError::io(
+                "encrypted_creation_demo",
+                path,
+                std::io::Error::other(
+                    "Archive::create accepted a password; MADR-0027 requires OperationBlocked",
+                ),
+            ))
         }
         Err(err) => {
-            println!("   ✓ Creation rejected with: {}\n", err);
+            println!("   ✗ Unexpected: creation failed, but not with the expected rejection\n");
+            Err(err)
         }
     }
-
-    Ok(())
 }
 
 /// Create archive with maximum compression
