@@ -4,8 +4,8 @@ title: Backlog
 description: Shared open-work register — ready / needs-decision / blocked items.
 tags: [project-control]
 generated:
-  by: claude/opus-5.5
-  at: 2026-11-18T18:47:22Z
+  by: codex/gpt-6
+  at: 2026-11-25T15:17:15Z
 ---
 
 This file holds live work recorded by the last `/reopen` sweep. Every open item the sweep found is here,
@@ -35,12 +35,78 @@ Use repeated `--tag` with `--tag-mode all` to combine a type with a topic or sce
 or `--tag-mode any` to search for several types together. Use `--all` in place of
 `--open` to include closed tickets that carry these tags.
 
+### Type 2 reassessment on 2026-11-26
+
+The audit reviewed 45 tickets. Three «type 1» documentation corrections are resolved and their entries moved to `backlog-archive.md`. Five tickets now carry `type3` because a dated hold, a native platform run, or the bounded ZIP reader comes first. The other 37 tickets still have an owner choice. Options and the deciding evidence are recorded below for the public entries. Five analyses follow the existing TicGit-only rule.
+
+### Reconciliation on 2026-11-25
+
+- The current TicGit snapshot has 68 open tickets including child tickets. There are 45 tagged
+  `type2` and 23 tagged `type3`. Eight of these are recorded in TicGit only under the owner's
+  existing publication rule. The sections below cover the other 60 tickets.
+- Review 0003 remains at `reviews/0003.md` with `STATUS: COMPLETED`. All 81 findings have a
+  primary TicGit ticket. Four primary tickets are open and 77 are resolved. The 69 public
+  resolutions and their evidence are indexed in `backlog-archive.md` by commit `f3a6d24`.
+  Two distinct follow-ups are still open for findings with resolved primary tickets. Use the
+  follow-up entries below for that remaining work.
+- `docs/project/open-issues.md#OI-0080-004`, Required Action 3, still calls 7z numeric-volume
+  routing a choice. Ticket `b997ddd4-bf3f-466a-b684-71695a58b60b` closed as resolved after
+  adding inspection coverage. The adapter in `src/inspection.rs` and the inspection-path test
+  in `tests/sevenz_multivolume_test.rs` support recording that closure on Required Action 3;
+  the separate cross-format verification box remains open.
+- The September amendment in `docs/records/DCR-010-extraction-rejects-special-entries.md` still
+  describes skipped-entry warnings as libarchive-only. Ticket
+  `af16a63a-b3a6-4927-b271-dc6393443cd4` closed as resolved for ZIP and 7z in commits
+  `84f8fd6` and `8b047a5`. The two readers now call `skipped_unsupported_entry` in their
+  selected extraction walks. The record's amendment is the place to note that narrowed scope.
+- Two tickets remain open after a design record settled the documented behavior.
+  Ticket `05e2dea4-de8f-4457-b4ff-fb364740dfa3` still waits in the queue after DCR-015
+  retained staging for libarchive. Ticket `a4071277-3184-4a9c-9819-fc29205345da` still
+  waits in the queue after the AD-0035 amendment and the DEF-004 register row accepted the
+  incremental sink route. Their backlog entries carry the source decisions and keep the
+  current ticket states visible.
+
 # Type 1 — Ready
 
-For the current ready queue, use the `type1` search above. New tickets can appear there between
-sweeps.
+_none_
 
 # Type 2 — Needs decision
+
+## Decide the scope of the remaining architecture documentation audit
+
+- **Type:** 2
+- **Verified:** yes — the open row in the project's implementation impact report
+- **Sources:** ticgit:7b772d2f-f1f3-4361-b3a9-7946f95647cf, docs/project/implementation-impact-report.md (Known documentation gaps, Architecture docs row)
+- **First seen:** 2026-11-25
+- **Last seen:** 2026-11-26
+
+### Description
+
+The implementation impact report keeps a project-wide row open for stale scenario assignments, verification evidence, and walkthroughs. Later work fixed specific findings. The row gives no list of remaining defects and no criteria for closing the wider audit.
+
+### Background
+
+The implementation impact report records work left after the first implementation baseline. Its documentation section separates two open rows, one for API contracts and one for architecture documents. This item covers the architecture row. The scenario matrix lists the behavior the project intends to support. The verification matrix records the evidence for that behavior. Walkthroughs show how individual calls reach the archive backends. A stale row can send a maintainer to the wrong test or make coverage appear stronger than the available evidence. The report says the older review rounds reconciled some of these documents. The later architecture sweep recorded eighteen concrete findings, and its ticket is resolved after the fixes in commit `de0aae8` and associated corrections. A separate open ticket still asks how to rate the encrypted-creation refusal scenario. The wide row does not define a document list, comparison baseline, or completion condition. The project owner needs to choose the scope before the row can be assigned as an audit.
+
+### Options
+
+- Audit the named documents (source: `docs/project/implementation-impact-report.md`, architecture-docs row). Compare the scenario matrix, verification matrix, and walkthroughs with named governing records and current test evidence. This has the most review effort and may produce several independent fixes. It can be done in small document changes and reversed individually.
+- File only specific discrepancies (proposed by reopen). Record the scope as ongoing, and open a separate item when a named claim and its contradictory evidence are available. This avoids a fixed audit pass and leaves coverage limited to discrepancies reported over time.
+- Close the broad row (proposed by reopen). Cite the later completed sweep and leave individually tracked contradictions in their existing tickets. This changes one register entry, gives no fresh coverage claim, and can be revisited if a future audit is commissioned.
+
+### Reassessment on 2026-11-26
+
+The architecture row in `docs/project/implementation-impact-report.md` is still open and names no
+finish condition. A bounded sweep of specified documents gives a coverage claim. Tracking concrete
+discrepancies individually makes each repair verifiable without claiming full coverage. Closing
+the broad row records the limit of the earlier work. The owner must choose the coverage
+obligation.
+
+### Evidence
+
+- `docs/project/implementation-impact-report.md`, Known documentation gaps, keeps the architecture row `Open` and says the earlier reconciliation was partial.
+- Ticket `224b1071-13db-49d2-81d5-ae96485848dc` is resolved. Its closing comment records eighteen findings corrected and cites commit `de0aae8`.
+- Ticket `496a5f01-9529-44c2-b32d-e4feb9f11b9c` separately tracks the still-open scenario-rating decision.
 
 ## Bound recursive ZIP/TAR creation memory as archive entry counts grow
 
@@ -48,7 +114,7 @@ sweeps.
 - **Verified:** yes — 2026-10-19 release measurement: 30 native-zero archive samples and independent full payload verification.
 - **Sources:** ticgit:4ef67d2e-b791-41af-ad93-ab6d98c781c1, docs/implementation/creation-memory-measurement.md, docs/architecture/scenario-matrix.md#SCN-CRE-04
 - **First seen:** 2026-10-19
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -100,6 +166,14 @@ It inherits option B's default/API decision and option A's storage design; neith
 Open decision
 Should creation preserve acceptance of arbitrary entry counts with disk-backed metadata, impose a resource budget, or narrow the guarantee? The project owner chooses the contract and, for a budget, its default and error behavior. The mixed route is available but does not remove those choices.
 
+### Reassessment on 2026-11-26
+
+`docs/implementation/creation-memory-measurement.md` attributes observed growth to manifest and
+namespace metadata; the payload copy is already bounded. Disk-backed records would cap metadata
+memory at the cost of temporary I/O. An entry or byte budget would preserve in-memory indexing
+with a predictable refusal. A narrower promise would keep current behavior and document the
+metadata growth. The owner must choose the resource contract and acceptable refusal behavior.
+
 ### Evidence
 
 - scripts/measure-creation-memory.py and examples/create_archive.rs at 72f0a3d6e97acbff294779f0485685c5224ad3b1.
@@ -118,7 +192,7 @@ Should creation preserve acceptance of arbitrary entry counts with disk-backed m
 - **Type:** 2
 - **Sources:** ticgit:a389c65d-48a4-4d3f-b7c2-c3a3f996ba84
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -142,6 +216,14 @@ The question for the project owner or documentation-gate maintainer is which rul
 
 **Reassessment 2026-10-19 — Retain Type 2.** Compared R4 named-type liveness, R3 repeated-id row comparisons, and R5 date skew. R4 alone cannot satisfy the ticket criterion that all four violation classes fire: it detects a retired type, not stale encryption/multipart/offset behavior. R3 citation equality is not semantic agreement, and R5 misses undated changes. A combined design option (proposed by reopen): an explicit small fact map for the known encryption-policy, multipart-capability and SFX-access mirrors, plus type-existence checks only on declared live structural references; exclude records, translations and historical absence quotations. Use row-bounded probes and a shrink-only baseline, not whole-document keyword matching. The existing gate still has only R1/R2. Promotion requires settling the maintained fact-map scope and whether the acceptance criterion means all four classes or only the first selected rule; the narrower R4-only route must not be passed off as satisfying all four.
 
+### Reassessment on 2026-11-26
+
+`scripts/doc-hygiene.sh` currently runs the record-amendment and live-register checks. A same-ID
+row comparison catches inconsistent repeats but needs an equivalence rule. Named-type liveness
+catches stale symbols but needs exclusions. Date-skew checks catch delayed mirrors but need an
+authoritative date. The owner must choose blocking scope and waivers before adding a new mandatory
+validation class.
+
 ### Evidence
 
 - scripts/doc-hygiene.sh — header: "Two rules ... R1 The live registers hold live work ... R2 A record that already carries 5 or more `## Amendment` sections, or already exceeds 400 lines, takes no further amendment."; only `== R1` and `== R2` sections
@@ -158,7 +240,7 @@ The question for the project owner or documentation-gate maintainer is which rul
 - **Verified:** yes — gated register or approved baseline (docs/project/open-issues.md); re-checked against the tree on 2026-10-18
 - **Sources:** ticgit:31864280-506a-4c3a-a59c-7fd1626b380f, docs/project/open-issues.md#OI-0080-004 (Verification box 2)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -177,6 +259,14 @@ First add the missing ZIP facade test and re-read the existing 7z and RAR regres
 
 Neither route needs a new architecture decision record merely to document the observed behavior; a broader change to multipart opening policy would be separate work. The question for the project owner is: preserve the original unmet requirement, or adopt the narrower, tested guarantee?
 
+### Reassessment on 2026-11-26
+
+`OI-0080-004` asks for a diagnostic before any backend opens. The 7z inspection report and its
+refusal are covered, but name-based inspection and actual read guarantees differ across formats.
+Keeping the broad box asks for stronger parity. Narrowing it to typed inspection evidence records
+what is guaranteed today. Per-format criteria make the difference explicit and take more upkeep.
+The owner must decide which guarantee the register adopts.
+
 ### Evidence
 
 - `docs/project/open-issues.md#OI-0080-004`: “Incomplete sets produce a first-class diagnostic before any backend open.”
@@ -189,84 +279,12 @@ Neither route needs a new architecture decision record merely to document the ob
 - `tests/multipart_continuity_test.rs`: `the_facade_reports_a_hole_that_the_layout_cannot_express` covers the RAR name-level report.
 - `src/format.rs`: “ZIP split-volume reading (`.z01`, `.z02`, …) is detected at the *name* level only”; split extraction is not implemented end to end.
 
-## Choose and build the way build.rs finds libarchive on Windows (OI-0065-001)
-
-- **Type:** 2
-- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
-- **Sources:** ticgit:1340e934-91c5-49f4-8334-48de16220409, docs/project/open-issues.md#OI-0065-001
-- **First seen:** 2026-08-04
-- **Last seen:** 2026-11-18
-
-### Description
-
-On Windows, `build.rs` emits no link directives for libarchive. Its Windows arm only prints a warning, and only when it cannot see that the operator already supplied a link path by hand. A default-feature Windows build therefore cannot link the libarchive-backed formats (TAR family, ISO, raw compressed files) or the `modify` operation unless the user configures the link by hand or leaves the `libarchive` feature out. Which discovery mechanism to adopt has never been decided, no Windows build has ever been recorded, and the owner deferred Windows work on 2026-09-05.
-
-### Background
-
-OI-0065-001 is the entry in `docs/project/open-issues.md` raised by Review 0065 (findings R0065-0004, R0065-0013 and R0065-0020), and ticket 1340e934 tracks it. With `libarchive` enabled, `build.rs` on macOS links Homebrew's keg-only libarchive or falls back to pkg-config, and on other Unix systems uses pkg-config. On Windows it deliberately emits no `rustc-link-search` or `rustc-link-lib` and prints "Windows libarchive linking will be configured in future implementation" unless `windows_libarchive_link_config_present()` finds a `-L` flag in the rustflags or an `archive.lib`, `libarchive.lib` or `archive_static.lib` in `LIBARCHIVE_LIB_DIR` or `LIB`. The crate's bindings are hand-written: `src/ffi/libarchive.rs` declares `#[link(name = "archive")]` and no C code is compiled against libarchive's headers, so the linker needs only a search path, and README documents two manual routes (vcpkg plus `RUSTFLAGS="-L native=<path>"`, or a vendored precompiled `.lib`). The UnRAR half of the original problem is resolved: since 2026-07-22 the vendored UnRAR sources compile on Windows through the `cc` crate, so Required Action 2 is done and README no longer asks for `make`. Required Action 1 offers two mechanisms, autodetecting a vcpkg root from `VCPKG_ROOT` or `VCPKG_INSTALLATION_ROOT`, or accepting `LIBARCHIVE_LIB_DIR` and `LIBARCHIVE_INCLUDE_DIR` and failing fast with a precise diagnostic; the ticket adds vendoring libarchive and gating Windows support explicitly. Since the AD 0058 feature split (AD = architecture decision record), a Windows user can avoid the problem by selecting features without `libarchive`, at the cost of TAR, ISO, `modify` (which AD-0071 binds to libarchive for every format) and therefore the default-on `v2-api` typed handles. The ticket's second ask, standing up CI, is retired: AD-0070 (2026-09-03) rules that the project adopts no hosted CI and that a platform counts as verified only through a recorded run under `docs/verification/` on a host that can observe it, and Required Action 4 was restated to "run the release gate on a Windows host and record it". AD-0070 also splits this item three ways: the discovery choice is host-independent, the `cfg(windows)` arms can be type-checked on the dev host (release-gate lane L6, owner-invoked only), and only linking and running need Windows. AD 0046 rejected downgrading the Windows support message; README now says Windows is unverified and not auto-configured for libarchive, while `docs/architecture/mvp-scope.md` still says "Build expected to work". A separate defect sits in front of any libarchive-enabled Windows build: `src/ffi/libarchive_wrapper/writer.rs` calls two `libc` functions by names the crate does not export (ticket 0fa86dc7), so no mechanism chosen here can be verified until that is fixed. The Windows arm in `build.rs` is itself selected by the host `#[cfg(target_os = "windows")]`, the same shape OI-0080-001 (cross-compilation) records for the Unix arms. The owner put the Windows lane on hold on 2026-09-01 and deferred Windows platform work on 2026-09-05, which defers this choice with it; AD-0046's position that Windows is a first-class target is unchanged. It is type 2 because a mechanism has to be chosen before any code is written, and that choice is the owner's. Done means the three Verification boxes: Windows builds succeed with default features and with the `read-minimal` profile, and RAR extraction works on Windows, recorded under `docs/verification/` from a Windows host.
-
-### Options
-
-- **vcpkg autodetect** (source: OI-0065-001 Required Action 1, first bullet). Read `VCPKG_ROOT` / `VCPKG_INSTALLATION_ROOT`, find the installed triplet's library directory, emit the link lines. Effort: moderate; either hand-rolled or through the `vcpkg` build-dependency crate (proposed by reopen), which would be a new dependency. Blast radius: the Windows arm of `build.rs` only, but whether vcpkg's libarchive is static or dynamic decides what else has to link, and that is observable only on Windows. Reversible. Record: an OI-0065-001 update plus README and manual edits; no new decision record unless the support message changes.
-- **Explicit environment variables, fail fast** (source: OI-0065-001 Required Action 1, second bullet; the entry's 2026-09-03 update calls it "the smallest step from what ships"). Turn the `LIBARCHIVE_LIB_DIR` that `build.rs` already reads into a `rustc-link-search` line and refuse with a precise message when no route is configured. `LIBARCHIVE_INCLUDE_DIR` would go unused, because nothing compiles against libarchive's headers. Effort: small, no new dependency. Blast radius: Windows builds that succeed today through `RUSTFLAGS="-L ..."` must keep working, so the fail-fast has to accept that route too. Reversible; same record needs as above.
-- **Vendor libarchive** (source: ticket 1340e934 comment of 2026-08-12; README's second manual route). Build libarchive from source the way UnRAR is built, or ship a precompiled `.lib`. Effort: large, since libarchive is a sizeable C library with optional codec dependencies and its own build system. Gives a self-contained Windows build but adds a vendored tree or binary to maintain; needs a decision record, comparable to the UnRAR build records (AD 0039, MADR-0020).
-- **Gate libarchive off on Windows explicitly** (source: ticket 1340e934 comment, "gate Windows support explicitly"). Make a libarchive-enabled Windows build stop with a clear error, or document that Windows builds must leave the feature out. Effort: small. Blast radius: TAR, ISO, `modify` and the `v2-api` handles become unavailable on Windows by policy, which runs against AD-0046's first-class position and needs an AD-0046 amendment. Reversible.
-
-### Evidence
-
-- build.rs `#[cfg(target_os = "windows")]` arm: prints "cargo:warning=Windows libarchive linking will be configured in future implementation" when `windows_libarchive_link_config_present()` is false; `WINDOWS_LINK_CONFIG_VARS` = `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`, `LIBARCHIVE_LIB_DIR`, `LIB`
-- src/ffi/libarchive.rs: "Manual bindings to libarchive"; `#[link(name = "archive")]`
-- docs/project/open-issues.md#OI-0065-001 Status: "OPEN (narrowed 2026-08-04 — the UnRAR half of Required Action 2 landed with Innovation I4; see the update note)"; three Verification boxes unticked
-- docs/project/open-issues.md#OI-0065-001, Update (2026-09-03): explicit env vars are "the smallest step from what ships"
-- docs/records/AD-0070-ci-means-recorded-per-platform-verification.md: "Windows libarchive discovery (OI-0065-001). ... Genuinely blocked — and this is the only one of the four that is."
-- scripts/release-gate.sh lane L6 (`--with-windows-check`, owner-invoked only): `cargo check --target x86_64-pc-windows-msvc --no-default-features --features read,zip-read,create,zip-write,external-rar-create`
-- README.md, Build Requirements, Windows: "Not yet auto-configured. The blocker is libarchive discovery"
-- docs/architecture/mvp-scope.md, platform table: Windows "Unverified — no verification record | Build expected to work."
-- docs/verification/: four macOS records, no Windows record
-- Cargo.toml: `modify = ["read", "create", "libarchive"]`; `v2-api = ["read", "integrity", "create", "modify"]`
-- ticket 1340e934 (state blocked), comment 2026-08-12: "Needs decision: Adopt vcpkg, vendor libarchive, or gate Windows support explicitly? And stand up any CI at all"
-- ticket 0fa86dc7: `libc::_open_osfhandle` / `libc::_close` in src/ffi/libarchive_wrapper/writer.rs do not exist under those names
-
-## Make `src/external/rar.rs`'s test module compile: give `RarCreator` a `Debug` impl or change three tests
-
-- **Type:** 2
-- **Verified:** yes — 2026-09-09, by lifting the cfg gate locally and reading the three `E0277`s
-- **Sources:** ticgit:883f0f6a-c343-4874-ad46-1edf3cfee724
-- **First seen:** 2026-09-09
-- **Last seen:** 2026-11-18
-
-### Description
-
-The `#[cfg(test)]` module in `src/external/rar.rs` has never compiled. Three tests call `Result::expect_err` on a `Result<RarCreator, _>`, which needs `RarCreator: Debug`, and `RarCreator` has no `Debug` implementation, derived or manual. So the three construction-time refusal tests (a batch-file shim, a missing binary, an occupied output) have never run on any platform. Three fixes are on the table and none has been chosen.
-
-### Background
-
-Ticket 883f0f6a was filed on 2026-09-09, after its filer lifted the module's `cfg` gate locally to verify the R0002-0011 and R0002-0012 redaction fixes and the build stopped on three `E0277` errors in this file. `src/external/rar.rs` is the optional WinRAR command-line creator; it compiles only under `cfg(all(target_os = "windows", feature = "external-rar-create"))`, the feature is off by default and outside the `full` aggregate, and nothing on the macOS host builds it. The failing tests are `a_batch_shim_is_refused_at_construction`, `a_missing_binary_is_refused_at_construction` and `an_occupied_output_is_refused_at_construction`, each calling `RarCreator::with_rar_exe_path(...).expect_err(...)`. Nothing about the error is Windows-specific, so `cargo test --features external-rar-create` on Windows cannot build the library's test binary either. `RarCreator` holds `output_path`, `compression_level`, `password: Option<Password>`, `entries`, `rar_exe_path` and `runner: Box<dyn CommandRunner>`, and the public `CommandRunner` trait is declared `pub trait CommandRunner: Send + Sync` with no `Debug` supertrait, which is why a plain derive fails. The ticket's open sub-question is answered by the tree: `Password`'s own `Debug` in `src/password.rs` prints `Password(***)`, so a `Debug` that printed the field through it would not show the value. `AddArgv`, the request struct one module over in `src/external/rar/argv.rs`, already has a hand-written redacting `Debug` that reports only whether a password is present (R0002-0011), which gives a house style to copy. The ticket also asks whoever fixes it to check whether anything else under `src/external/rar/` fails to compile once the gate is lifted, since these three errors were only what surfaced before the build stopped. Ticket e0c7486e notes that any new test in this module waits on this fix, and OI-0076-006's planned layout test would too. The work is also held by the owner's standing instruction to defer non-macOS work, since the fix can be type-checked here only by lifting the gate locally and run only on Windows. It is type 2 because three fixes are named and none is chosen, and the choice decides whether `RarCreator` becomes printable and whether a public trait changes. Done means one fix applied, the module's test binary building with `external-rar-create` on Windows, and the three tests passing there.
-
-### Options
-
-- **Derive `Debug`, making it a supertrait of `CommandRunner`** (source: ticket 883f0f6a, option (a)). Effort: small. Blast radius: a breaking change to a public trait, since every outside implementer of the process seam must then implement `Debug`; the derived output would show the password field as `Password(***)` and would print the runner. Reversible before a release; the crate is unpublished, so no external user is broken today. No record required beyond a changelog note.
-- **Hand-written redacting `Debug` that leaves out the runner** (source: ticket 883f0f6a, option (b), which the ticket calls "probably right"). Effort: small, one impl, no public trait change. It needs one deliberate call: show the password as presence only, as `AddArgv` does, or through `Password(***)`. Reversible; no record.
-- **Rewrite the three tests** (source: ticket 883f0f6a, option (c)). Use `assert!(matches!(...))` on the `Result`, or `.err().expect(...)`. Smallest blast radius, test code only; `RarCreator` stays impossible to log or print. Reversible; no record.
-
-**Re-evaluation (2026-10-19):** retain Type 2 because the owner's non-macOS work hold remains. Current rar.rs still has three constructor expect_err calls and no RarCreator Debug; CommandRunner has no Debug bound, while Password::Debug returns only Password(***). Compared routes: derive plus a CommandRunner supertrait changes public implementor requirements; a custom redacted Debug adds logging surface and maintenance/tests; replacing the three assertions with explicit Result matches or err().expect preserves the checks without any API addition. One option after the owner lifts the hold is the test-only change, followed by the Windows-gated target's compile/test check. A custom Debug may be a separate logging feature; it is unnecessary for testing refused constructors. No gate was lifted and no Windows validation is claimed.
-
-### Evidence
-
-- src/external/rar.rs: `pub struct RarCreator { ... password: Option<Password>, ... runner: Box<dyn CommandRunner>, }`, with no `Debug` impl anywhere
-- src/external/rar.rs tests: `.expect_err("a batch shim must be refused")`, `.expect_err("a missing binary must be refused")`, `.expect_err("an occupied output must be refused")`
-- src/external/rar/runner.rs: `pub trait CommandRunner: Send + Sync {`
-- src/password.rs: `impl std::fmt::Debug for Password` writes `Password(***)`
-- src/external/rar/argv.rs: `impl std::fmt::Debug for AddArgv<'_>`, a redacting impl that reports only presence (R0002-0011)
-- src/lib.rs: `#[cfg(all(target_os = "windows", feature = "external-rar-create"))] pub mod external;`
-- ticket 883f0f6a (state new): fixes (a), (b) and (c) as listed
-
 ## Clear the rustdoc warnings (mostly dead intra-doc links) and decide whether the release gate should run `cargo doc`
 
 - **Type:** 2
 - **Sources:** ticgit:8dd83aaf-e31b-4e6d-9208-32d24b5ed4e8
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -288,6 +306,14 @@ Open question: should the release gate fail on rustdoc warnings, and if so throu
 
 **Re-evaluation (2026-10-19):** retain Type 2 for the complete ticket because release-gate policy is explicitly reserved for the owner. The warning repairs themselves are mechanical and independently actionable; the historical count of 91 has not been remeasured in this pass. Compared routes: repairs alone remove today's broken links but add no recurrence check; crate rustdoc deny attributes still need a doc invocation and make every downstream doc build strict; a release-gate cargo doc lane with RUSTDOCFLAGS=-D warnings checks the maintained all-feature and read,zip-read surfaces without imposing global downstream lint policy. A combined option (proposed by reopen) is mechanical link repair plus strict documentation lanes for both feature surfaces and one broken-link positive control. Crate-wide deny attributes add no coverage once those lanes exist and are optional. The owner must choose whether those new lanes belong to the release contract; no release-gate change is made implicitly.
 
+### Reassessment on 2026-11-26
+
+Existing broken rustdoc references are repairable under the current documentation contract. The
+outstanding ticket also asks how strict future documentation builds should be. A release-gate lane
+checks the maintained build and adds runtime to releases. Crate lint levels extend the effect to
+downstream builds. A one-time link repair preserves build policy. The enforcement level is still
+an owner decision.
+
 ### Evidence
 
 - ticket 8dd83aaf (description; measured on b29cf12; no comments)
@@ -304,7 +330,7 @@ Open question: should the release gate fail on rustdoc warnings, and if so throu
 - **Verified:** yes — 2026-09-10; the figures are `benches/extraction_ratio.rs`'s own recorded values
 - **Sources:** ticgit:9a24b81e-6d8b-406f-b7db-ccb8da690345
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -323,6 +349,14 @@ MADR-0033 (`docs/records/MADR-0033-sc010-measurement-scope-and-profile.md`, a de
 
 Open question: whether to fund decoder work or restate the promise, and for which lanes. The owner answers it.
 
+### Reassessment on 2026-11-26
+
+SC-010 still expresses a 1.2× performance threshold. The reported benchmarks include bottlenecks
+beyond the decoder, so optimization can focus on measured routes. Narrowing the promise reduces
+the coverage claim. Explicitly accepting the current gap keeps the requirement visible without
+shipping a performance redesign. The owner must choose which workload claims must hold; the
+historical ratios were not rerun for this classification.
+
 ### Evidence
 
 - tests/common/sc010.rs: zip `single_large` `recorded: 1.27`, zip `ten_mib` `recorded: 1.35`, 7z `single_large` `recorded: 1.41`, 7z `ten_mib` `recorded: 1.11`, tar `recorded: 0.73` / `1.09`
@@ -340,7 +374,7 @@ Open question: whether to fund decoder work or restate the promise, and for whic
 - **Verified:** yes — gated register or approved baseline (CLAUDE.md, docs/project/open-issues.md); re-checked against the tree on 2026-10-18
 - **Sources:** ticgit:6f24aa76-7439-42aa-a90b-ca802475f2e1, docs/project/open-issues.md#OI-0081-004 (CLOSED NOT PURSUED, box deliberately unticked), docs/project/open-issues.md#OI-0001-002 (fingerprint rejected, boxes cannot be ticked), CLAUDE.md (Register Archive Paths)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -359,6 +393,14 @@ The repository's `CLAUDE.md` section "Register Archive Paths" defines discharge 
 Open question, for the owner: when an entry's remaining boxes describe a route that was deliberately declined or replaced, is it discharged by restating and ticking those boxes, by a new declined-box state in the rule, or not at all?
 
 **Reassessment 2026-10-19 — Retain Type 2.** Compared restating/ticking the two entries, an explicit declined-box disposition, and leaving them live. An option (proposed by reopen): an explicit declined/replaced disposition that retains the original unchecked criterion and cites AD-0074 or DCR-014, with the register preamble and R1 taught the same rule. This avoids repeatedly rewriting a failed criterion into a different successful one. It needs row-bounded probes for an ordinary open box, a declined box, negated pending prose, and a neighboring entry; 101349cb and c9e726a8 remain separate open work. Current evidence still explicitly says Leave it unticked and the fingerprint approach was rejected. Promotion is not yet justified: the owner must choose the discharge convention and authorize its standing-instruction change. The existing rulings settle the ZIP/identity work, not this register contract.
+
+### Reassessment on 2026-11-26
+
+`CLAUDE.md` requires all verification boxes to be satisfied before archiving, while `OI-0081-004`
+deliberately leaves a declined route unticked. Restating a criterion can record its replacement. A
+distinct declined disposition changes register semantics and any validators. Keeping the entry
+open retains visibility and leaves the archived set unchanged. The owner must choose how
+deliberate non-work is recorded.
 
 ### Evidence
 
@@ -382,7 +424,7 @@ Open question, for the owner: when an entry's remaining boxes describe a route t
 - **Verified:** yes — gated register or approved baseline (docs/architecture/mvp-scope.md, docs/project/implementation-impact-report.md, docs/project/intake.md, docs/project/stub-manifest.md); re-checked against the tree on 2026-10-18
 - **Sources:** ticgit:33a606e4-28bc-4989-aced-b4e9157e412f, docs/project/stub-manifest.md#DEF-002, docs/architecture/mvp-scope.md (Out-of-Scope: Split archive creation; Allowed DEFERRED Placeholders: split_size), docs/project/intake.md (Explicit Non-Goals), docs/project/implementation-impact-report.md (Immediate actions: decide whether to promote any DEF entry)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -400,6 +442,14 @@ DEF-002 is a row in `docs/project/stub-manifest.md`, the project's register of f
 - **Close as a non-goal and remove the surface** (source: ticket 9713ff01, "remove (breaking)"; `docs/architecture/effort-and-risk.md`, "Implement or narrow API surface"). The same record and document edits, plus removing the public `CompressionOptions::split_size()` accessor — a breaking change, so it would be deprecated in one release and removed in a later breaking one — while the crate-private field, the refusal branch and its test can go at once. `multipart_write` can stay, reporting `None`. Reversible: re-adding an accessor later is additive.
 
 Open question: should multi-volume creation be built, stay deferred, or be closed as a non-goal — and if closed, does the reserved accessor stay? Answered by the owner (IIR-001 names the project lead).
+
+### Reassessment on 2026-11-26
+
+`DEF-002` and `CompressionOptions` still reserve an accessor but offer no split-write request.
+Implementation creates a new multi-volume output and failure contract. Continued deferral
+preserves the accessor and current refusal. Closing the scope question can leave the accessor
+reserved or remove it in a breaking release. The owner must pick supported formats and public API
+direction.
 
 ### Evidence
 
@@ -430,7 +480,7 @@ Open question: should multi-volume creation be built, stay deferred, or be close
 - **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
 - **Sources:** ticgit:e1128264-f4ac-4b53-9430-a3c106ae8db4
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -444,6 +494,14 @@ The item comes from the 2026-10-16 UnRAR source trace in docs/architecture/insig
 
 Option 1, materialise (source: ticket e1128264, its acceptance criteria and its 'Needs decision' comment): list the entry as EntryType::File, optionally with its target in link_target (which needs a RedirName buffer on each header read); in extract_all, when the walk reaches a reference whose target was extracted earlier in the same walk, copy the target's output in Rust to the reference's sanitised path through the same temp-then-rename install the other files use; for single-file extraction, memory and stream reads and digests, resolve the target through the listing and decode the target's payload under the reference's name. Effort: moderate. The target name comes from the archive and needs the same path validation as any entry name; a selection that includes the reference but not its target needs handling (unrar itself unpacks the source to a temporary name in that case); integrity and digest code must decide what a reference contributes. Blast radius: RAR extraction output, listing types, validate_integrity counts, content digests. Reversibility: low once callers rely on the files appearing. Record: a new architecture decision record (AD) stating that file references are regular files and that FR-022 does not cover them. Option 2, skip under its own kind (source: ticket e1128264, acceptance criteria): list the entry with a distinct type and warn with a dedicated ArchiveWarning variant instead of SkippedHardLink; single-entry paths refuse with a matching message. Effort: small. Blast radius: callers matching on the warning and type. Reversibility: high, it can later move to option 1. Record: an AD documenting the deliberate gap, plus a note in docs/CAPABILITY_MATRIX.md because unrar produces the file. Option 3, skip through the existing special-entry class (proposed by reopen): list the entry as EntryType::Other and report ArchiveWarning::SkippedUnsupportedEntry with a new UnsupportedEntryKind (for example FileReference) and reason UnsupportedKindOnExtract, the way FIFOs and device nodes are reported under DCR-010 (the change record that makes extraction reject non-regular, non-directory entries on every backend). Effort: smallest; no new warning variant and an already-audited path. It does file a regular-file-by-content entry next to device nodes, which may mislead a reader about why it was skipped. Record: a dated amendment to DCR-010. Question to answer, by the owner: should RAR file-reference entries be produced as copies of their target, or reported as skipped — and if skipped, under a new warning or under DCR-010's unsupported-entry warning?
 
+### Reassessment on 2026-11-26
+
+`parse_header_named` still classifies RAR file references with hard links. Materializing
+references changes which entries are produced and requires an explicit reference contract.
+Retaining a skip with a dedicated reason is smaller and changes diagnostics. Documenting the
+current skip preserves the observable result. The owner must decide which file-reference behavior
+the API promises.
+
 ### Evidence
 
 - src/ffi/wrapper.rs parse_header_named: '} else if header.redir_type == 4 || header.redir_type == 5 {' followed by 'EntryType::HardLink'
@@ -456,46 +514,13 @@ Option 1, materialise (source: ticket e1128264, its acceptance criteria and its 
 - docs/records/DCR-010-extraction-rejects-special-entries.md and src/error.rs ArchiveWarning::SkippedUnsupportedEntry
 - docs/architecture/insight/unrar-file-bridge.md, finding F3
 
-## Decide what the capability matrix's Streaming ratings mean now that a crate-internal push route streams every backend
-
-- **Type:** 2
-- **Verified:** yes, in part — reopen 2026-10-18 reproduced only part of the claim at HEAD 4cadcef, and this entry describes that part alone; the rest is in the verdict comment on the ticket
-- **Sources:** ticgit:b9ecf6fd-0cbc-4fcc-a304-879f4c6cd91d
-- **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
-
-### Description
-
-The capability matrix rates ZIP and 7z as only partly streaming because their dependencies cannot do it, and RAR as not streaming because the work is 'simply not written'. Hours after those ratings were written, a push route landed that delivers an entry's bytes to a callback without a whole-entry buffer or a temp file on every backend, and the records now say that meets the library's definition of streaming. But the route is internal: the public extract_to_stream call still buffers ZIP and 7z and still writes RAR entries to disk first. The section is stale, yet simply re-rating it as supported would overstate what a caller gets, so someone must decide what the rating describes.
-
-### Background
-
-docs/CAPABILITY_MATRIX.md is the document that says, per archive format, what the library cannot do and why, and it declares itself canonical over the README, the crate rustdoc and Limitations.md. Every partial or missing mark carries a 'kind': 'upstream' means the dependency cannot do it, and 'unbuilt' means it is in scope, nothing blocks it, and it is simply not written. Its Streaming section defines streaming for this library as reading and processing an entry in memory without a temp file - the shape checksum and integrity work needs - which is the owner's definition recorded in the 2026-09-05 amendment to AD-0035, a decision record on 7z streaming. Against that, it rates ZIP and 7z as partial with kind upstream (the whole entry is decoded into a buffer because neither the zip crate nor sevenz-rust2 hands out an owned per-entry reader) and RAR as unsupported with kind unbuilt (the entry is written to a real temp file and read back, and 'the real obstacle is adapting a push callback to a pull Read'). The matrix was committed at 16:50 on 2026-09-05; at 22:16 the same day commit 1f1cdd7 added stream_payload_to_sink_by_listing_id on all four backends, which pushes decoded chunks into a callback with no whole-entry buffer and, for RAR, runs UnRAR in test mode so its UCM_PROCESSDATA callback delivers each block while nothing is written. The same day the stub manifest's DEF-004 - the deferral for true streaming on the non-libarchive backends - was closed on a rewritten criterion that this sink satisfies, and a later matrix edit on 2026-09-08 left the Streaming section untouched. That much of the reconcile-docs ticket filed on 2026-09-14 holds: the section never mentions the sink, and 'simply not written' for RAR and 'the dependency cannot do it' for ZIP and 7z no longer describe the tree. What the ticket missed is that the sink is crate-internal (pub(crate)), and its only consumer is the content-multiset digest, which takes it for entries that carry no stored CRC-32 checksum. The public extract_to_stream is unchanged: for ZIP and 7z it still returns a cursor over a fully decoded buffer, and for RAR it still extracts into a temporary directory and reads the file back, exactly as the matrix says. So the matrix's descriptions remain true for callers while its kinds and reasons are out of date for the crate, and a straight re-rating to supported would tell callers they can stream RAR without disk when no public call lets them. The DEF-004 ticket a4071277 is still open even though the manifest row is closed, which is a sign the same ambiguity exists outside this document. Because the matrix is canonical, whatever it settles on has to be propagated to the README, the crate rustdoc and Limitations.md. While this stays open, a reader of the canonical document believes the RAR gap is unwritten work blocked only by an adapter, and a fixer following the ticket would overclaim. This is type 2 because the edit cannot be written until someone decides whether the Streaming axis rates what callers can reach or what the crate does internally, or whether the sink should become public first. Done means the Streaming section names the sink route, its ratings and kinds follow the chosen reading, and the documents the matrix claims precedence over agree with it.
-
-### Options
-
-(A) Rate the caller-reachable surface. Keep the marks, since public extract_to_stream still buffers ZIP/7z and still stages RAR, but correct the reasons: say the crate already pushes every backend's payload into a sink for its own digest; change ZIP/7z's kind from upstream (a push route exists) and RAR's reason from 'adapting a push callback' to 'no public sink or pull adapter'; keep RAR as unbuilt in the 'not written' sense. Effort: rewrite three bullets plus the tail note. Blast radius: the matrix and the README, rustdoc and Limitations.md wording it governs. Reversible. Record: none (proposed by reopen). (B) Rate the crate's own checksum/integrity capability. Mark ZIP, 7z and RAR as supported for the library's definition because the digest streams through the sink, and add a stated limit that extract_to_stream itself still buffers (and stages RAR) - the stub manifest's 'pull-shaped API's cost'. Effort: similar to (A). Blast radius: same documents, plus FormatCapabilities' 'No way to ask' bullet. Reversible. Record: none, if it follows AD-0035's amendment; a reader-facing caveat is essential (source: ticket b9ecf6fd, route 2, narrowed by reopen). (C) Expose the sink publicly, then rate it supported. Add a public method on the archive types that takes a caller's chunk callback and forwards to stream_payload_to_sink_by_listing_id, with tests on each backend; then mark the three formats supported for streaming with no caveat beyond extract_to_stream's buffering. Effort: an API addition, its documentation and tests. Blast radius: public API surface and semver. Reversibility: low once released. Record: an architecture decision for the new public API (proposed by reopen). (D) Declare the sink out of the axis. Rule that streaming on this axis means a pull reader, narrowing the stated definition, and record that in a change record; ratings stay but the definition sentence changes (source: ticket b9ecf6fd, route 1). Compared: (A) and (B) are documentation-only and differ in whose view the mark takes; (C) changes the code so the two views coincide; (D) contradicts AD-0035's amendment and needs a record. Question to answer: does the canonical matrix's Streaming axis rate what a caller can reach, what the crate does internally, or should the sink become public first? The owner, who defined the library's meaning of streaming, answers.
-
-### Evidence
-
-- docs/CAPABILITY_MATRIX.md: 'This file is the canonical answer. Where it disagrees with README, the crate rustdoc, or `Limitations.md`, this file is right and the other should be fixed.'
-- docs/CAPABILITY_MATRIX.md, Streaming: '**ZIP, 7z - △ `upstream`.** They stream in name only: the whole entry is decoded into a `Vec<u8>` ... Neither dependency hands out an owned per-entry reader'
-- docs/CAPABILITY_MATRIX.md, Streaming: '**RAR / RAR5 - ❌ `unbuilt`.** ... the entry is written to a **real file on disk** ... The real obstacle is adapting a push callback to a pull `Read`.'
-- Commits 727b4eb (2026-09-05 16:50, matrix added), 1f1cdd7 (2026-09-05 22:16, 'feat(streaming): push payloads into a sink, on every backend (DEF-004)'), c419c69 (2026-09-08, later matrix edit outside Streaming).
-- src/ffi/wrapper.rs, UnRAR sink: 'Push the entry's decoded payload into `sink` without staging it to disk (DEF-004).' and 'The operation is `RAR_TEST`, not `RAR_EXTRACT`'
-- src/backend/sink_streaming_tests.rs: 'The method is `pub(crate)`. More importantly, the only *public* path that reaches it is the content-multiset digest, and that path only calls it for entries whose `crc32` is `None`'
-- src/ffi/wrapper.rs, UnrarArchive::extract_to_stream rustdoc: 'currently stages the entry to a temporary file on disk, then loads it into memory before wrapping it in a cursor'
-- docs/records/AD-0035-oi-0057-007-sevenz-source-streaming-deferred.md, 2026-09-05 amendment: DEF-004's criterion becomes 'every backend can deliver an entry's payload to a caller-supplied sink without a temp file'
-- docs/project/stub-manifest.md, DEF-004: 'The buffered `Cursor` described above is still what `extract_to_stream` returns on the three non-libarchive backends; that is the pull-shaped API's cost, not a remaining deferral.'
-- ticket a4071277 (DEF-004, still open); ticket 59c7cf26 (ten other capability-matrix drifts, including the 7z-as-modification-source bullet of this section; open)
-
 ## Decide what the stub manifest's version number means, then make the stamp and its citations agree
 
 - **Type:** 2
 - **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
 - **Sources:** ticgit:f1579596-5240-4a11-a4ab-f4d02f85cd8c
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -515,6 +540,14 @@ docs/project/stub-manifest.md is the design-first-architecture workflow's invent
 Question to answer: when a stub-manifest row's exit condition or status changes, must the manifest version move and its citations follow, or is the version a series number under a live register? The project owner answers it, acting for the design track, to which the ticket assigns the manifest (phase-state.yaml's artifacts list names docs/project/stub-manifest.md but assigns no track).
 
 **Reassessment 2026-10-19 — Retain Type 2.** Compared a content revision bump, treating 1 as a permanent series number, and a new DCR that carries a revised manifest. A combined option (proposed by reopen): retain the baseline identity, assign a new manifest content revision with a dated change summary, synchronize the two live pins (phase-state/status), and explicitly label the baseline/skeleton/IIR references as historical or update them through the design change that governs them. A series number alone leaves the implementation drift check unable to detect changed exit criteria. The manifest remains version 1 despite dated criterion changes and its live-row declaration. Promotion still requires the owner to settle whether the three baseline references are frozen snapshots or live sync assertions; a blind five-file number replacement would assert a re-sync that has not been established.
+
+### Reassessment on 2026-11-26
+
+`stub-manifest.md` calls its rows live, yet `phase-state.yaml` still pins version 1 after row
+changes. Treating the number as a revision would require refreshing its mirrors when content
+changes. Treating it as a series number would preserve the value and qualify what sync means.
+Publishing a new baseline snapshot separates historical evidence from the live register. The owner
+must decide the version semantics.
 
 ### Evidence
 
@@ -536,7 +569,7 @@ Question to answer: when a stub-manifest row's exit condition or status changes,
 - **Verified:** yes — follow-up a design change record (DCR) calls for; checked undone against the tree on 2026-10-18
 - **Sources:** ticgit:097fe228-5485-4126-bdc3-ff67de569b98, docs/records/DCR-013-recursive-creation-emits-directory-metadata.md
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -554,6 +587,14 @@ DCR-013 (design change record "Recursive creation emits every directory once, ca
 - **Leave them for an `ffi` exposure decision** (source: DCR-013, "belongs with the AD 0058 / OI-0058-001 work"). No effort now, but nothing currently tracks that decision (ticket a0503f35 does not mention `ffi`), so this route needs that question given an owner first; until then the dead code stays.
 
 Open question: remove or reroute the two methods now, deprecate first, or wait for a decision on what `ffi` exposes? Answered by the owner.
+
+### Reassessment on 2026-11-26
+
+The raw `add_directory_recursive` methods remain public in the hidden `ffi` module, while
+`src/creation.rs` uses the manifest path. Removal changes availability for direct users.
+Deprecation gives those users a transition. Delegating to the manifest changes directory and
+conflict handling. The owner must choose the compatibility policy even though the facade has no
+need for the two methods.
 
 ### Evidence
 
@@ -579,7 +620,7 @@ Re-evaluated 2026-10-19: remains Type 2. Compared removing the two hidden-public
 - **Verified:** yes — the ticket carries its filer's `verified` tag
 - **Sources:** ticgit:60902dc5-9ee1-4427-83aa-141a77ff7e7d
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -599,6 +640,14 @@ Open question: should the constitution be published in the repository, restated 
 
 **Reassessment 2026-10-19 — Retain Type 2.** Compared publishing the entire private constitution, making the existing five public principles authoritative, and dropping the binding principles. A combined option (proposed by reopen): keep the five already-public principles and current contribution checks as the public policy, replace normative spec citations with links to that tracked policy, and mark any older constitution citations retained for provenance as historical. Leave agent configuration ignored. This is reversible and avoids publishing additional private sections merely to fix a link. Current search still finds the dangling path in CONTRIBUTING and data-model; other specs cite principles by name. Promotion requires an owner decision about whether any additional untracked governance sections remain binding; those obligations cannot be silently discarded or published.
 
+### Reassessment on 2026-11-26
+
+`CONTRIBUTING.md` cites the untracked constitution while telling contributors to follow its
+summarized principles. Publishing the whole authority exposes material currently outside Git.
+Making the public principles authoritative changes where contributors look. Removing the normative
+reference reduces the policy rather than moving it. The owner must say which policy is public and
+authoritative.
+
 ### Evidence
 
 - ticket 60902dc5 (description; no comments)
@@ -615,7 +664,7 @@ Open question: should the constitution be published in the repository, restated 
 - **Verified:** yes — 2026-09-13, from the ticket
 - **Sources:** ticgit:81f344c0-8584-4ca9-afaf-a0d7d97613b5, docs/project/open-issues.md#OI-0076-001 (RA5 residual)
 - **First seen:** 2026-09-13
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -632,6 +681,13 @@ AD-0064 (architecture decision record 0064) sets the crate's non-UTF-8 path poli
 - **Decline and record the disk route as the answer** (proposed by reopen). An AD-0064 amendment states that colliding entries are read through `extract_by_ids` to a directory and gives the temporary-directory workaround; the ticket closes. No code; no new surface. Callers needing in-memory access to colliding entries keep the workaround.
 
 Open question for the owner: should `v2::ReadArchive` gain a public by-id read route, stream only or stream and memory, or is extraction to disk the accepted answer?
+
+### Reassessment on 2026-11-26
+
+`ReadArchive` exposes extraction by ID to disk, while the internal by-ID readers already carry
+backend-specific rules. A public bounded reader would cover remote or in-memory consumers. Adding
+both stream and memory conveniences makes a broader commitment. Keeping disk-only access retains
+the existing API. The owner must choose a public routing and lifetime contract.
 
 ### Evidence
 
@@ -652,7 +708,7 @@ Re-evaluated 2026-10-19: remains Type 2. Compared a v2-only by-id stream, paired
 - **Verified:** yes — gated register or approved baseline (docs/architecture/mvp-scope.md, docs/project/intake.md, docs/records/AD-0053); re-checked against the tree on 2026-10-18
 - **Sources:** ticgit:46663f13-8f3b-4f05-82b7-b66862fb6535, docs/architecture/mvp-scope.md (Out-of-Scope: Backend trait abstraction), docs/project/intake.md (Explicit Non-Goals: Write/modify backend trait abstraction), docs/records/AD-0053-r0068-group-d-architectural-pass-design-baseline.md (LibarchiveWriter impls a future WriteBackend)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -670,6 +726,14 @@ AD-0053 (architecture decision record "Review 0068 Group D — design baseline f
 - **Leave as is** (source: current mvp-scope and intake wording). No effort; the deferral keeps pointing at a record that does not hold it.
 
 Open question: are internal write/modify traits wanted, or is enum dispatch the settled design for those paths? Answered by the owner.
+
+### Reassessment on 2026-11-26
+
+`src/creation.rs` uses an enum for its two writers, and AD-0053 does not put a write trait in its
+final remaining scope. Introducing traits changes internal routing and multiplies the
+implementation changes. Retaining enum dispatch requires only a scope correction. Recording a
+trigger such as a third backend preserves the option with little immediate code cost. The owner
+must settle the internal architecture target.
 
 ### Evidence
 
@@ -694,7 +758,7 @@ Open question: are internal write/modify traits wanted, or is enum dispatch the 
 - **Verified:** yes — 2026-09-10; `AtomicOutputFile::commit` and `sync_parent_dir` are both in `src/ffi/common.rs`
 - **Sources:** ticgit:c4f35204-e6ca-4656-94d4-30f749410a68
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -712,6 +776,13 @@ The cost sits in `AtomicOutputFile::commit` in `src/ffi/common.rs`, the staged w
 - **Use `sync_data` where the platform distinguishes it** (source: ticket c4f35204). A one-line change in `commit`, but a no-op on macOS, where both calls are `F_FULLFSYNC`, so it does not move the measured ratios; it only affects Linux, whose work is deferred by owner instruction. Reverses R0080-0071's reasoning about metadata durability.
 
 Whichever route is taken, the libarchive extraction path that flushes nothing should be brought to the same policy or the difference written down (proposed by reopen). Open question for the owner: should extraction keep paying two full flushes per entry, and if not, which guarantee is given up?
+
+### Reassessment on 2026-11-26
+
+The staging path and final installation have separate persistence concerns. Keeping both flushes
+preserves the strongest current durability. Using one full flush changes which failure window the
+library covers. Exposing a caller durability option adds API and test surface but allows callers
+to choose the cost. The owner must select the default guarantee.
 
 ### Evidence
 
@@ -732,7 +803,7 @@ Whichever route is taken, the libarchive extraction path that flushes nothing sh
 - **Verified:** yes — 2026-09-10, filed from the code as part of `32ae28`'s second half
 - **Sources:** ticgit:b0818b4c-656b-42ed-b2e2-30953542f05e
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -749,6 +820,14 @@ An SFX file is a program stub followed by an archive payload. `Archive::open_at_
 - **Narrow to explicit offsets** (source: ticket b0818b4c). Admit any name when the caller passed an explicit offset to the public `open_at_offset`, and keep the gate for detection-driven opens such as `open_sfx`. Effort: small to moderate, because the explicit and detection-driven paths currently converge on one internal function and would need a flag telling them apart. Blast radius: explicit-offset callers only. Record: as for lifting.
 
 Open question: whether `try_open_in_place` keeps requiring an executable-looking name. The owner answers it.
+
+### Reassessment on 2026-11-26
+
+DCR-015 and the scope register distinguish the executable-name guard from the already-landed
+encrypted reopen. Lifting the guard expands which inputs use in-place access and changes snapshot
+behavior. Keeping it preserves disk-copy behavior on nonmatching paths and warrants an accurate
+rationale. A narrowed rule needs its own scope and tests. The owner must decide the observable
+in-place policy.
 
 ### Evidence
 
@@ -767,7 +846,7 @@ Open question: whether `try_open_in_place` keeps requiring an executable-looking
 - **Verified:** yes — 2026-09-10, from the ticket; `tests/libarchive_sparse_entry_test.rs` carries the `short_map` builder it names
 - **Sources:** ticgit:654fadbe-9261-4125-b3df-f32b30561b20
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -785,6 +864,14 @@ Ticket 654fadbe was found on 2026-09-09 while fixing R0002-0004 (commit `d6c6f70
 
 Open question: whether streaming reads hold libarchive entries to their promised data extent. The owner answers it.
 
+### Reassessment on 2026-11-26
+
+The pull libarchive reader still calls `archive_read_data`, whereas other paths inspect reported
+data extents. Strict validation of sparse data requires retaining valid holes while checking that
+data extents are present. Limiting strict validation to an explicit stream option creates two
+reader contracts. Documenting the existing behavior preserves compatibility. The owner must settle
+whether and where strictness applies.
+
 ### Evidence
 
 - src/ffi/libarchive_wrapper/reader.rs: `"Declared size {} bytes but decoded {} bytes"` raised when `logical_end != expected` (R0080-0014)
@@ -796,57 +883,13 @@ Open question: whether streaming reads hold libarchive entries to their promised
 
 Re-evaluated 2026-10-19: remains Type 2. Compared strict sparse-map validation on every libarchive stream, documenting current permissive padding, and strictness only for an explicit bound. An option (proposed by reopen) is strict validation using a block-based reader shared by pull and sink routes, preserving genuine sparse holes but rejecting absent promised data. A final byte-count check alone is insufficient because archive_read_data has already padded the malformed entry to its advertised length. Current LibarchiveStreamReader still returns clean EOF without sparse extent validation. The mixed alternative (strict only on requested bounds) preserves permissive callers but leaves two integrity contracts and requires threading mode through both routes. Original ticket explicitly reserves this behavior choice and notes bsdtar accepts the malformed input. Jev confirms needs-decision at 0.96; no promotion until strictness is selected.
 
-## Decide whether modifying a ZIP archive should eventually read it with the same Rust library as every other ZIP operation
-
-- **Type:** 2
-- **Verified:** yes — reopen verified 2026-08-16: `src/modification.rs`'s backend selection rejects only `Rar`/`Rar5` and sends every other format, ZIP included, to `LibarchiveArchive::open`
-- **Sources:** ticgit:fdd5f381-8103-476c-ba2a-f8b1f53c6618, docs/architecture/mvp-scope.md (Deferred Integrations)
-- **First seen:** 2026-08-16
-- **Last seen:** 2026-11-18
-
-### Description
-
-When a ZIP archive is modified, the crate reads the original through the C library libarchive but writes the result with the Rust `zip` crate, which handles every other ZIP operation. The owner ruled on 2026-09-02 that libarchive stays, and AD-0071 recorded that as permanent; three days later an amendment to AD-0071 found its reasons false and made the arrangement conditional on a streaming precondition (DEF-004). DEF-004 was then closed by a different mechanism than the one the amendment had in mind, so it is unclear whether the precondition is now met. The ticket still sits blocked on its original 'migrate or keep' question, and three documents still call the arrangement permanent.
-
-### Background
-
-`Archive::modify` (in `src/modification.rs`) opens the source archive with `LibarchiveArchive::open` for every modifiable format, ZIP included, while a ZIP produced by `commit_changes` is written by the `zip` crate's writer (`WriteArchiveBackend::ZipWriter`). DCR-009 (design change record 009) had earlier made the `zip` crate the only ZIP reader, but it covered the read path only and said nothing about modification. Ticket fdd5f381 was filed on 2026-08-16 because `docs/architecture/mvp-scope.md`, the document listing what the minimum viable product defers, still described a 'ZIP-native modify pipeline' as planned work nobody had committed to; it asked the owner to choose between migrating and accepting libarchive permanently. The owner chose libarchive on 2026-09-02; the mvp-scope row was rewritten to "Accepted as permanent" and AD-0071 (architecture decision record 0071) recorded the decision, which met the ticket's first acceptance criterion. On 2026-09-05 an amendment to AD-0071, checked against AD-0072 (the record making one uniform interface across formats the library's purpose), ruled the record's two stated reasons false. It named the costs of the split instead: each ZIP commit walks the central directory a second time through the `zip` crate to recover the archive comment and per-entry compression method libarchive cannot report, a cross-check exists only to reconcile the two readers, and `src/modification.rs` is the one orchestration module importing a backend crate directly. It gave the real reason as a precondition: the `zip` crate's pull-style reader (`extract_to_stream`) loads a whole entry into memory, so moving the modify read path to it today would lose the rewrite's bounded memory use; the migration is "not planned work while DEF-004's ZIP streaming reader is open" and "becomes reconsiderable when that lands", and "It is the answer" was withdrawn. DEF-004 is the stub-manifest deferral for true streaming on the non-libarchive backends; it was closed the same evening (commit 1f1cdd7) on a rewritten criterion, a push route that hands each entry's bytes to a caller-supplied sink in 64 KiB chunks, while the pull reader the amendment named still buffers and the modify replay of retained entries still uses the pull reader; DEF-004's own ticket a4071277 is still blocked. A related cost of the current arrangement is that the `modify` Cargo feature must pull in `libarchive` (AD-0058 decision 1), so no build without the C library can modify even a ZIP. The mvp-scope row, the debt row in `docs/architecture/effort-and-risk.md`, AD-0071's own frontmatter description and a comment in `src/modification.rs` still call the binding permanent; tickets c651c52a and 5b288a15 track that wording. It is type 2 because the question the ticket asked was answered and then made conditional, and someone has to rule whether the condition is met; done means AD-0071's latest word, the scope documents and this ticket agree on whether the migration is planned, waiting, or ruled out.
-
-### Options
-
-- **Close the ticket as answered by AD-0071** (proposed by reopen). Its first acceptance criterion (a record naming which pipeline owns ZIP modification) is met by AD-0071, and its second (the mvp-scope row restated) was met when written. The wording now stale against the amendment is left to tickets c651c52a and 5b288a15. Effort: one ticket closure, no record. Leaves the amendment's 'reconsiderable when DEF-004 lands' trigger with no ticket watching it.
-- **Rule the precondition met and plan the migration** (proposed by reopen; the migration itself is the ticket's first route). The owner decides the push route that closed DEF-004 is the streaming reader AD-0071 waited for. A dated AD-0071 amendment says so, and this ticket becomes the work: open ZIP sources with the `zip` crate in `Archive::modify`, replay retained entries through a non-buffering route, and remove the second central-directory walk and the reader cross-check. Large effort in `src/modification.rs` and its tests; it could also let ZIP modification build without libarchive, which would mean revisiting the `modify` feature's dependency (AD-0058 decision 1). Reversible until released.
-- **Rule the precondition not met and wait on a named prerequisite** (proposed by reopen). The owner decides the push route does not discharge AD-0071's condition because the replay needs a non-buffering pull reader, or a replay rebuilt on the push route. An AD-0071 amendment names that prerequisite, since DEF-004 as a manifest row is closed and can no longer carry it; this ticket stays open as a blocked item waiting on it. Small effort now (one amendment); no code.
-
-In every route the stale 'permanent' wording is corrected through tickets c651c52a and 5b288a15. Open question for the owner, who made the 2026-09-02 ruling: does DEF-004's closure through the push-to-sink route satisfy the precondition in AD-0071's 2026-09-05 amendment?
-
-### Evidence
-
-- src/modification.rs: `let archive = LibarchiveArchive::open(&path_buf)?;` under `#[cfg(feature = "libarchive")]`, preceded by the comment "AD-0071 makes this binding permanent for every modifiable format"
-- src/archive.rs: `pub(crate) enum WriteArchiveBackend { ZipWriter(Box<ZipWriter>), ... }`, held as `ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(..))`
-- docs/records/AD-0071-libarchive-owns-zip-modification.md, The decision: "**Modify mode reads ZIP through libarchive, permanently.**"
-- AD-0071, '## Amendment (2026-09-05, the stated reasons were wrong; the real one is a precondition)': "**they are false**" and "**Permanence becomes conditional.** The migration is not planned work *while DEF-004's ZIP streaming reader is open*. It becomes reconsiderable when that lands. \"It is the answer\", and the blanket ban on the phrase appearing anywhere, are withdrawn."
-- commit 19d2494 (2026-09-05, evening) "docs(records): AD 0071's stated reasons were false; name the real one"; commit 1f1cdd7 (same evening, about three and a half hours later) "feat(streaming): push payloads into a sink, on every backend (DEF-004)"
-- docs/project/stub-manifest.md, DEF-004: "**Closed (2026-09-05, AD-0035 amendment + `1f1cdd7`)**" and "The buffered `Cursor` described above is still what `extract_to_stream` returns on the three non-libarchive backends"
-- src/ffi/zip_wrapper.rs `extract_to_stream`: "Note: Currently loads the entire file into memory before wrapping in a cursor."
-- src/modification.rs `retained_stream`: `src.extract_to_stream_by_id(...)` with fallback `src.extract_to_stream(&entry.path)`
-- docs/architecture/mvp-scope.md, Deferred Integrations row 'ZIP-native modify pipeline': "**Accepted as permanent, owner ruling 2026-09-02 ...** ... It is the answer."
-- docs/architecture/effort-and-risk.md: "modify mode reads ZIP through libarchive permanently and the ZIP-native pipeline is not coming"
-- Cargo.toml: `modify = ["read", "create", "libarchive"]`
-- ticket fdd5f381 (blocked), only comment 2026-08-16: "Needs decision: does ZIP modification migrate to the `zip` crate ... or does libarchive stay the permanent ZIP rewriter"
-- tickets c651c52a and 5b288a15 (both state new, no comments); ticket a4071277 (DEF-004, blocked)
-
-### Re-evaluation (2026-10-19)
-
-Re-evaluated 2026-10-19: remains Type 2. Compared (A) migrate the modify reader immediately to the zip crate, (B) restore permanent libarchive ownership by a new ruling, and (C) keep current libarchive reads/native writes while proving a bounded ZIP reader seam, then decide migration. A combined option (proposed by reopen): C, plus correction of withdrawn permanence in the scope/debt summaries. AD-0071 lines 148-169 already makes permanence conditional and separates DEF-005 caveats from reader ownership; the sink route closing DEF-004 does not itself supply the pull reader consumed by modify replay. A needs an implementation/ownership decision and parity/performance evidence; B would reverse the September 5 amendment. Neither is authorized merely by a documentation drift. Promotion condition: an owner selects the migration criterion and implementation disposition, or a narrowly scoped prose-only correction is split off. Jev: needs_decision auto (0.89); original record and ticket inspected.
-
 ## Decide whether the archive-name policy stays a process-wide switch or becomes an option of each create or modify operation
 
 - **Type:** 2
 - **Verified:** yes — gated register or approved baseline (docs/project/open-issues.md); re-checked against the tree on 2026-10-18
 - **Sources:** ticgit:b6bd8046-5752-433f-8d51-972fe4c0d6f5, docs/project/open-issues.md#OI-0001-004 (Related: Residual, reported not resolved)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -864,6 +907,13 @@ OI-0001-004 is an open-issues entry (OI) in `docs/project/open-issues.md`, from 
 - **Keep only the scoped form** (proposed by reopen). Deprecate `set_archive_path_policy` in 0.5.0 and remove it later, leaving `with_archive_path_policy` as the one way to opt in. Effort: small. Blast radius: callers of the setter. Reversible before removal. Record: AD-0044 amendment.
 
 Open question, for the owner: should the write-side naming policy stay ambient or travel with each create or modify operation?
+
+### Reassessment on 2026-11-26
+
+The amendment to `AD-0044` documents the portable default and the existing ambient override.
+Keeping the switch preserves the API but shares policy among callers. A per-operation field allows
+isolation and changes how callers pass the policy. Binding it to the write handle avoids per-call
+plumbing and changes when policy is captured. The owner must select the scope of the override.
 
 ### Evidence
 
@@ -885,7 +935,7 @@ Open question, for the owner: should the write-side naming policy stay ambient o
 - **Verified:** yes — 2026-09-13, from the ticket
 - **Sources:** ticgit:7dd69d12-b8f8-49bf-bb89-aa8a5457780c
 - **First seen:** 2026-09-13
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -902,6 +952,14 @@ AD-0053 (architecture decision record 0053) planned typed handles, `v2::ReadArch
 - **Record some or all as deliberately not carried over** (source: ticket 7dd69d12, "record a decision that each is deliberately not carried over and say what a caller does instead"). For each dropped method the record says what a caller does instead; the legacy method is then deprecated with a note saying it has no replacement. Least code; callers who relied on custom SFX limits, the payload-access answer or commit warnings lose them when `Archive` is removed. Record: DCR-004 amendment listing what is dropped and why.
 
 Open question for the owner: for each of the five, does v2 gain a counterpart (as is, or through a consolidated constructor), or is it dropped on the record?
+
+### Reassessment on 2026-11-26
+
+`src/archive/facade.rs` and DCR-004 identify legacy methods without replacements. Adding all
+counterparts preserves capability and expands the typed API. Adding selected replacements reduces
+API surface but requires a recorded withdrawal for the rest. Keeping the facade delays the
+migration and avoids immediate loss of old entry points. The owner must decide which guarantees
+survive removal.
 
 ### Evidence
 
@@ -920,7 +978,7 @@ Open question for the owner: for each of the five, does v2 gain a counterpart (a
 - **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
 - **Sources:** ticgit:a0503f35-f61b-4f56-be84-d4ec26a5a2df, docs/project/open-issues.md#OI-0058-001
 - **First seen:** 2026-08-04
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -937,6 +995,13 @@ The item comes from AD-0058 (architecture decision record 0058, `docs/records/AD
 - **Keep the parked option tracked** (source: AD-0058's 2026-09-02 amendment and OI-0058-001's status line). Ticket a0503f35 and OI-0058-001 stay open as the Stage 2 tracker. To stop the item reading as ready work, the ticket would be restated to Stage 2 only and moved to a waiting state with a concrete revisit trigger (for example a consumer reporting the `read-minimal` footprint as too large, or a stated size threshold) (trigger proposed by reopen). No code; the item keeps appearing in register passes until the trigger fires.
 
 Open question for the owner: is Stage 2 closed, parked without a tracker, or kept open with a named trigger?
+
+### Reassessment on 2026-11-26
+
+AD-0058's first-stage feature profiles have landed and the facade-package stage is parked. Closing
+the stage removes a future obligation. Parking it with an explicit trigger preserves a roadmap
+without scheduling work. Reopening it would require separate package and release compatibility
+decisions. The owner still needs to choose the roadmap disposition.
 
 ### Evidence
 
@@ -957,7 +1022,7 @@ Re-evaluated 2026-10-19: remains Type 2. Compared (A) retiring Stage 2 and closi
 - **Verified:** yes — gated register or approved baseline (docs/project/open-issues.md); re-checked against the tree on 2026-10-18
 - **Sources:** ticgit:c3a4e97a-b0ed-40d7-8f75-510e2464dffa, docs/project/open-issues.md#OI-0001-004 (Verification box 2)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -973,6 +1038,14 @@ OI-0001-004 ("Write-side path validation is host-dependent rather than archive-p
 - **Rule that the amendment is enough** (source: the box's 2026-08-21 comment, which names this as the alternative). The owner records that an AD amendment carrying the full delta discharges the DCR clause; the box is reworded to say so and ticked, keeping the original criterion in its comment, as was done for this entry's third box. Effort: trivial. Blast radius: none in code, but it sets a reading that differs from the OI-0001-010 precedent, so future entries with the same clause would follow it. Reversible. Record: none beyond the ruling itself.
 
 Open question, for the owner of `docs/records/`: is a separate DCR owed for the 2026-08-20 path-policy change, or does AD-0044's amendment discharge the clause?
+
+### Reassessment on 2026-11-26
+
+`OI-0001-004` has an unticked DCR criterion, and the effective policy already appears in the dated
+`AD-0044` amendment. Writing a retrospective design change record would satisfy the literal
+criterion and add another registered record. Accepting the amendment would require the record
+owner to say it discharges that criterion. Preserving the unchecked box keeps the discrepancy
+visible. The source reserves the discharge decision for the record owner.
 
 ### Evidence
 
@@ -991,7 +1064,7 @@ Open question, for the owner of `docs/records/`: is a separate DCR owed for the 
 - **Verified:** yes — 2026-09-10, from the ticket; measured at ~27 us/entry
 - **Sources:** ticgit:e33a2ca7-80e4-414a-8118-cd1a3e90ad04
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1009,6 +1082,14 @@ Ticket e33a2ca7 was filed on 2026-09-09 while attributing the SC-010 gap (SC-010
 
 Open question: whether the repetition is a deliberate layer of the defence. The owner answers it.
 
+### Reassessment on 2026-11-26
+
+The facade and backends perform checks at different stages of extraction. Sharing validated input
+can remove repeat name work while retaining destination checks. Removing checks more broadly would
+change when risk is detected. Keeping both stages preserves the current defense at a throughput
+cost. The owner must settle which guarantees and validation boundaries are mandatory for the
+optimization.
+
 ### Evidence
 
 - src/extraction.rs `check_overwrite_conflicts`: `let output_path = sanitize_entry_path_with_base(&entry.path, destination, &canonical_dest)?;`
@@ -1023,7 +1104,7 @@ Open question: whether the repetition is a deliberate layer of the defence. The 
 - **Verified:** yes — gated register or approved baseline (docs/architecture/mvp-scope.md, docs/project/intake.md); re-checked against the tree on 2026-10-18
 - **Sources:** ticgit:4d6039a9-c65e-44e1-a557-d1c2420a43be, docs/architecture/mvp-scope.md (User Story 4: minimal-temp optimization deferred to future release), docs/project/intake.md (SCN-MOD-04)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1041,6 +1122,14 @@ The promise is the last bullet of User Story 4 in `docs/architecture/mvp-scope.m
 - **Rewrite ZIPs by raw-copying retained entries** (proposed by reopen). `raw_copy_file` copies an entry's compressed bytes without decoding, so a ZIP commit stops decompressing and recompressing every retained entry. Temporary disk stays equal to the archive size — this answers SCN-MOD-04's "efficiently" in time, not the "minimal-temp" wording — and it needs the source read through the `zip` crate, which is exactly AD-0071's question. Needs an AD-0071 amendment; medium effort; ZIP only.
 
 Open question: is a cheaper-than-full-rewrite modify path wanted at all, and if so for which format and which operations? Answered by the owner.
+
+### Reassessment on 2026-11-26
+
+The scope document still describes full-rewrite modification with a lower-disk optimization
+deferred. The project can retire the optimization, track a bounded study limited to specific
+operations, or design a new mutation route. The last option changes failure recovery and
+durability, and the study only buys evidence. The owner must choose which archive formats and
+operations justify work.
 
 ### Evidence
 
@@ -1064,7 +1153,7 @@ Open question: is a cheaper-than-full-rewrite modify path wanted at all, and if 
 - **Type:** 2
 - **Sources:** ticgit:ff94878b-c746-4d25-9132-69973851d8ab, docs/project/implementation-impact-report.md (Known documentation gaps: Contract drift row, Open)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1082,6 +1171,14 @@ The directory is the original feature specification produced during planning: `s
 - **Make the contracts maintained and normative (proposed by reopen).** Line-edit the six contracts (2,658 lines) to the shipped API, remove their banners, keep `tests/contract/` aligned, and relocate the rest. Effort: highest. Blast radius: it creates a third API description beside `docs/API_REFERENCE.md` and the rustdoc, which every future API change must update. Record: an AD, because it reverses the banners' "canonical behavior is in the source tree".
 
 **Open question:** for each file under `specs/001-unified-archive/`, is it a maintained contract, a stale reference that is still cited, or history to move out of the repository? The owner answers it, because the ticket records that this was outside the scope the owner approved for the compaction pass.
+
+### Reassessment on 2026-11-26
+
+The spec bundle still holds frozen or historical materials alongside citations from live
+documents. Retaining the bundle preserves old links and leaves readers to distinguish authority.
+Promoting an explicit subset makes those contracts maintainable and requires reference cleanup.
+Moving retired files to history changes links and provenance. The owner must choose which
+individual contracts remain normative.
 
 ### Evidence
 
@@ -1105,7 +1202,7 @@ The directory is the original feature specification produced during planning: `s
 - **Verified:** yes, in part — reopen 2026-10-18 reproduced only part of the claim at HEAD 4cadcef, and this entry describes that part alone; the rest is in the verdict comment on the ticket
 - **Sources:** ticgit:dabd1403-0d3e-4e95-bb29-f3b00dc67bb6
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1119,6 +1216,14 @@ Four documents state what the project covers: `docs/project/design-baseline.md` 
 
 (A) Adopt the command's order: design baseline (when its body says Status: approved), then mvp-scope, then intake, then the architecture README (source: reconcile-docs command definition; quoted in ticket dabd1403's 2026-10-08 comment). Effort: one new architecture decision record (AD) in `docs/records/`, registered in `index.yaml`, plus a one-line pointer from `docs/project-index.md`. Blast radius: future conflicts resolve toward the baseline, so lower documents get annotated, and the command's assumption becomes repository fact. Reversible by a superseding record. (B) Adopt the design-first derivation: mvp-scope is the scope definition, the baseline is a downstream snapshot re-synced through DCRs, and intake is the origin (source: ticket dabd1403's 2026-10-08 comment, citing `phase-state.yaml` and the method's artifact inventory). Same record cost as (A). It differs wherever the baseline and mvp-scope disagree: the baseline would be corrected toward mvp-scope rather than the reverse, and the command's definition would then disagree with the repository. That would need a ticket in the repository that holds the global commands, since global commands are not edited from here. (C) Ratify clause 1 only: active records in `docs/records/index.yaml` and the code outrank all four documents, and there is no order among the four (source: same comment, codifying AD-0071 and DCR-015). Lowest effort, and it matches how the 2026-10-09 repairs were actually decided, but conflicts between two of the four with no record or code behind either stay unresolvable. (D) Keep the deferral (source: owner decision 2026-10-09, `docs/log.md`). No cost now, and the gap stays. (C) can be combined with (A) or (B). Question to answer: what is the declared precedence among design-baseline.md, mvp-scope.md, intake.md and architecture/README.md, if any? The project owner answers it.
 
+### Reassessment on 2026-11-26
+
+The design baseline, scope, intake, and architecture overview serve different roles, and none
+establishes a universal precedence order. A single hierarchy is easy to apply but may discard a
+domain-specific authority. A hierarchy by field preserves existing ownership and needs explicit
+tie rules. Requiring a decision record for each conflict preserves case-by-case review. The owner
+must authorize the conflict-resolution rule.
+
 ### Evidence
 
 - docs/project-index.md: '- [records/index.yaml](./records/index.yaml) — the authoritative catalogue' (the only case-sensitive hit)
@@ -1130,50 +1235,13 @@ Four documents state what the project covers: `docs/project/design-baseline.md` 
 - TicGit ticket dabd1403 comment 2026-10-08: 'Owner decision 2026-10-09: DEFERRED'
 - Records cited for clause 1: AD-0071, DCR-015; closed sibling ticket d5af941b (ladder timestamps)
 
-## Hold the UnRAR lock for a whole RAR operation so concurrent threads stop reading each other's error codes
-
-- **Type:** 2
-- **Verified:** yes — 2026-09-13, from the ticket, which carries a measured reproduction
-- **Sources:** ticgit:b614375a-10e6-4020-85e7-0f3906d0ceb9
-- **First seen:** 2026-09-13
-- **Last seen:** 2026-11-18
-
-### Description
-
-`unrar_lock()` in `src/ffi/wrapper.rs` serialises each individual UnRAR FFI call (FFI = foreign function interface, here the calls into the vendored C++ UnRAR library), such as open, read header, process file and close. It releases the lock between calls, even though UnRAR keeps its error state process-wide across the several calls that make up one operation. A second thread's calls can slip in between, and each thread can then read the other's error code. Ticket b614375a measured this as an encrypted RAR reporting `UnRAR error code: 21` (`ERAR_UNKNOWN`) in place of a password error in about one run in three. The test suite is kept deterministic by serialising RAR tests, which does nothing for library callers. The fix is not mechanical, because the lock deliberately refuses re-entry on the same thread.
-
-### Background
-
-AD-0019 (`docs/records/AD-0019-unrar-process-wide-mutex.md`; AD = architecture decision record) introduced `UNRAR_LOCK`, a process-wide `std::sync::Mutex<()>`. It chose to hold the lock around each FFI call, not around each method, because `fresh_handle()` re-enters `RAROpenArchiveEx` from inside other methods and a method-level lock would deadlock itself. Its 2026-07-18 amendment (R0081-0063) added the thread-local `IN_UNRAR` sentinel. A caller's progress callback runs inside `RARProcessFile` while the lock is held, so a callback that starts another UnRAR operation on the same thread now gets a typed `OperationBlocked` error instead of a permanent deadlock. Ticket b614375a (filed 2026-09-05) measured what the call-level scope costs: `archive::tests::test_open_encrypted_rar` failed about one run in three, and none of ten runs failed after the RAR tests were serialised. A 2026-10-16 source trace, section F1 of `docs/architecture/insight/unrar-file-bridge.md` (an advisory analysis, commit `e63a0f8`), names the mechanism. UnRAR's `ErrHandler` exit code is process-global and sticky, only `RAROpenArchiveEx` clears it, and the per-handle `Cmd.DllError` survives across `RARReadHeaderEx`. The same trace notes that AD-0019 names "file-pointer registries", which the vendored UnRAR 7.13 does not have. In the tree, each guarded site takes and drops the lock around one call: in `open_with_mode_and_password`, `open_with_password`, `read_header_with_flags`, `skip_entry`, `extract_all_with_options`, `stream_payload_to_sink_by_listing_id`, `test_integrity`, `unrar_extract_atomic` and `Drop for UnrarArchive`. The mitigation has grown since the ticket counted 13 serialised tests: 158 `#[serial_test::file_serial(rar)]` annotations across 35 files at `4cadcef`, and 174 across 36 after the 2026-10-18 volumes commit. Moving the existing guard up to operation scope does not work as it stands, because every nested acquisition inside a held operation would trip the sentinel and fail. AD-0019's 2026-09-05 amendment reopened its Considered Option 5, a dedicated UnRAR worker thread or worker-process pool, as ordinary work, and said that landing it needs its own record because it interacts with cancellation, progress callbacks and the sentinel. A single worker would serialise whole operations as a side effect. Ticket 6830d822 covers the single-thread effect of the same sticky error state, and ticket 5c74fd19 covers the split-file double count. Neither is fixed by this item alone, and process-wide UnRAR effects that no lock can cover are tracked separately in ticket 9b933d97. While this stays open, a caller driving two RAR archives from two threads can get the wrong error kind. The most visible case is an encrypted archive that does not report a password error, which callers rely on to prompt for one; the extracted data itself is not affected. It is Type 2 because the repair changes the lock scope AD-0019 chose and decides what happens to the re-entrancy diagnostic. Done means concurrent RAR operations on different archives each return their own error codes, pinned by a regression test that runs two operations at once and checks the encrypted one still reports the password error, with AD-0019 amended or superseded.
-
-### Options
-
-- **Re-entrant lock** (source: ticket b614375a). Replace the `Mutex<()>` with a lock the owning thread may take again, and acquire it once at the start of each operation. `std::sync::ReentrantLock` is still unstable, and the crate's `rust-version` is 1.93, so this means a dependency or a small owner-thread-plus-count wrapper. Effort: small to moderate. Blast radius: every guarded site. The `IN_UNRAR` sentinel no longer detects same-thread re-entry once the lock admits it, so the R0081-0063 diagnostic would have to be rebuilt some other way. Reversible. Record: an AD-0019 amendment.
-- **Guard passed through the walks** (source: ticket b614375a). Take `unrar_lock()` once at the top of each public operation and pass the guard, or a token proving it is held, into `fresh_handle`, `read_header_with_flags`, `skip_entry` and the other helpers, which then call UnRAR without locking again. Effort: moderate, with signature changes across the internals of `src/ffi/wrapper.rs`. Blast radius: that file only, and the sentinel and its diagnostic stay as they are. RAR operations then never overlap, which costs no throughput because their FFI calls already never run concurrently. Reversible. Record: an AD-0019 amendment, since its outcome "Lock scope is the individual `unsafe` block" changes.
-- **Dedicated worker thread** (source: AD-0019 amendment of 2026-09-05, Considered Option 5). Run every UnRAR call on one thread and send it whole operations. Effort: large, touching cancellation, progress callbacks, the sentinel and the synchronous open contract. A worker-process pool would also lift the throughput limit, at greater cost. Record: its own record, which the amendment requires. Fixes this item as a side effect.
-- **Keep per-call scope and document** (proposed by reopen). State in AD-0019 and the RAR documentation that using RAR from several threads at once can misreport error kinds. Effort: small. Leaves the defect in place, and goes against AD-0019's own driver that callers should not need to know RAR is special, and against AD-0072 (the record stating that one uniform interface across formats is the product). Record: an AD-0019 amendment.
-
-Open question: which way the lock should cover a whole operation, and what happens to the same-thread re-entrancy diagnostic. The owner answers it.
-
-### Evidence
-
-- src/ffi/wrapper.rs: `static UNRAR_LOCK: Mutex<()> = Mutex::new(());` and doc "The lock is acquired at small scopes (one `unsafe { ffi_call() }` each)"
-- src/ffi/wrapper.rs `unrar_lock()`: `if IN_UNRAR.get() { return Err(ArchiveError::operation_blocked(... "re-entrant UnRAR access detected ..."`
-- docs/records/AD-0019-unrar-process-wide-mutex.md: "Lock scope is the individual `unsafe` block (not the surrounding method) so that re-entrant paths through `fresh_handle()` do not self-deadlock."
-- docs/records/AD-0019-unrar-process-wide-mutex.md, Amendment (2026-09-05): "Considered Option 5 (a dedicated UnRAR worker thread, or a worker-process pool) is reopened"
-- docs/architecture/insight/unrar-file-bridge.md section F1: "`UNRAR_LOCK` serialises UnRAR calls but does not isolate their error state"
-- ticket b614375a: "got: Format { format: Some(Rar), message: \"UnRAR error code: 21\" }"; 1/3 runs failed before serialising, 0/10 after
-- `#[serial_test::file_serial(rar)]`: 158 uses across 35 files under src/ and tests/ at 4cadcef; 174 across 36 at 4c0705c
-- Cargo.toml: `rust-version = "1.93"`; `std::sync::ReentrantLock` is `#[unstable(feature = "reentrant_lock", issue = "121440")]`
-- ticket 6830d822 (sticky error code, single thread), ticket 5c74fd19 (split-file double count), ticket 9b933d97 (process-wide effects outside the lock)
-
 ## Make `verify_crc32` say what it does for ZIP, and stop hashing ZIP payloads twice
 
 - **Type:** 2
 - **Verified:** yes — 2026-09-10, from the ticket and the `zip` 2.4.2 source it cites
 - **Sources:** ticgit:6576c349-e301-461f-91f3-47d11ee30fe8
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1190,6 +1258,14 @@ CRC-32 is the 32-bit cyclic redundancy check ZIP stores for each entry. `verify_
 - **Make `false` really skip verification** (proposed by reopen). Read ZIP entries without the `zip` crate's `Crc32Reader`, using its raw access (`by_index_raw`) and decompressing here, so `false` means unverified and a bad CRC can be tolerated. Effort: large, since it reimplements the crate's decompression dispatch and encryption handling. Blast radius: every ZIP read. Record: an AD-0062 amendment.
 
 Open question: what `verify_crc32` should mean for ZIP. The owner answers it.
+
+### Reassessment on 2026-11-26
+
+`src/ffi/zip_wrapper.rs` still passes an extra expected CRC when `verify_crc32` is enabled, and
+the ZIP reader has its own validation. Removing the extra pass improves throughput but needs
+agreement on diagnostics and alternate readers. Retention keeps the stronger current
+interpretation and can be documented. A true opt-out changes the integrity contract and needs an
+explicit policy. The owner must choose what the flag promises.
 
 ### Evidence
 
@@ -1210,7 +1286,7 @@ Re-evaluated 2026-10-19: remains Type 2. Compared dropping the duplicate ZIP CRC
 - **Verified:** yes — reopen verified 2026-10-18 by re-reading the cited documents and code at HEAD 4cadcef; the check is recorded in the verdict comment on the ticket
 - **Sources:** ticgit:cba8dddc-3134-4b93-9c38-573f2ef58f88
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1223,6 +1299,15 @@ This comes from finding F2 of docs/architecture/insight/unrar-file-bridge.md (fi
 ### Options
 
 Ready parts (proposed by reopen; no decision needed): (1) in unrar_extract_atomic, label ERAR_ECREATE, ERAR_EWRITE and ERAR_ECLOSE with the destination path, which the function already holds as safe_path, instead of the archive; (2) when the result is not success and there is no extract context, or the extract context recorded no abort, consult the handle's UnrarHandleContext (its pointer is already passed in as handle_context) the way UnrarArchive::unrar_error does, so single-file and uncapped memory or stream extraction get the typed missing-volume error; (3) add constants and named arms for ERAR_UNKNOWN, ERAR_EREFERENCE and code 25, with code 25 handled together with ticket df80bbd4. The directory-at-next-volume case reaches no callback; it can stay a checksum error documented as a known gap, or, when an extraction from a multi-volume set fails, the crate can check whether the next volume's name is a directory (parse_volume_set already reports volume-set defects) and return the typed error, at the cost of a filesystem probe after failure. The open question is ERAR_EREAD. Option A (proposed by reopen): leave the code as UnRAR returns it, but when ERAR_EREAD comes back from an extraction, report an Io error that names both the archive and the destination and says the library does not distinguish a read failure from an output-close failure; small, Rust-only, reversible, no record. Option B (proposed by reopen): patch the vendored dll.cpp RarErrorToDll or File::Close so that a close failure and the deterministic faults return distinct codes; precise, but nothing in the repository records a local patch to the vendored tree today, every UnRAR upgrade would have to re-apply the patch, and AD-0039, the record for the hermetic UnRAR build, would have to say the tree is patched. Option C (proposed by reopen): accept the ambiguity, drop that expectation from the item, and document in map_unrar_error and the error rustdoc that ERAR_EREAD may be a fault that retrying will not fix; smallest, no behaviour change. Question to answer, by the owner: should the crate try to separate UnRAR's ERAR_EREAD causes (A or B), or document that it cannot (C)?
+
+### Reassessment on 2026-11-26
+
+The current Rust-owned staging path identifies its own writes and prior work covers the
+single-entry missing-volume diagnostic. `map_unrar_error` still receives one SDK read code for
+multiple causes. Keeping that code and adding narrowly proven context preserves compatibility.
+Differentiating causes in the vendored SDK increases maintenance. Documenting the unresolved
+ambiguity preserves the current mapping. The owner must choose the SDK error contract for the
+remaining scope.
 
 ### Evidence
 
@@ -1239,48 +1324,13 @@ Ready parts (proposed by reopen; no decision needed): (1) in unrar_extract_atomi
 
 Re-evaluated 2026-10-19: remains Type 2 for its complete scope. The late missing-volume slice is now implemented in 312c1ba under e487def0: all seven new single-entry regressions fail before the fix and pass after it, and 26 multi-volume component tests pass. This does not cover a directory occupying a later volume name. Compared contextual Rust error mapping, patching the vendored DLL to distinguish read/close/deterministic causes, and documenting the SDK ambiguity. A combined option (proposed by reopen): destination paths for unambiguous write/create/close codes, named result-code mappings, and both archive/destination context with explicit ambiguity for ERAR_EREAD; keep the vendor unmodified unless precise cause separation is selected. The original deterministic-fault expectation still needs a ruling because the SDK merges those causes. Jev returned 0.83 uncertain; manually confirmed the original acceptance criteria and the October 18 comment that explicitly separates ready work from this decision. No claim that the complete ticket is resolved.
 
-## Remove the withdrawn 'permanent' ruling on ZIP modification from the scope document and settle what condition replaces it
-
-- **Type:** 2
-- **Verified:** yes, in part — reopen 2026-10-18 reproduced only part of the claim at HEAD 4cadcef, and this entry describes that part alone; the rest is in the verdict comment on the ticket
-- **Sources:** ticgit:c651c52a-9285-445b-8233-a012a18144e8
-- **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
-
-### Description
-
-The project's MVP scope document still says, in its Deferred Integrations table, that modify mode reading ZIP archives through libarchive is 'Accepted as permanent' and 'the answer'. It justifies that with two sentences that the governing decision record has since declared false. The record, AD-0071, was amended on 2026-09-05. The arrangement still stands, but only for as long as a named precondition (the open deferral DEF-004) holds, and the 'It is the answer' wording was withdrawn. The same withdrawn wording also survives in the effort-and-risk debt table and in AD-0071's own one-line description. Fixing the text is easy. Stating the current condition is not, because DEF-004 has since been closed in a way that may or may not meet the precondition.
-
-### Background
-
-Archive::modify is the crate's API for adding, removing or replacing entries in an existing archive. For every format it reads the source through libarchive, a C library, while a ZIP result is written by the Rust zip crate, which handles every other ZIP path. On 2026-09-02 the owner ruled that this asymmetry is permanent. The ruling was written into the 'ZIP-native modify pipeline' row of docs/architecture/mvp-scope.md, and architecture decision record AD-0071 (under docs/records/) was then written to record it. On 2026-09-05 AD-0071 was amended after a re-examination against AD-0072, the record that makes a uniform interface across formats the library's purpose. The amendment found both stated reasons false. Migration would not rewrite the commit path, and the split does cost callers: a second central-directory walk per commit, a layering violation, and a reconciliation detail the amendment flags (details are in the ticket). It named the real reason as a precondition. The zip crate's read side did not stream, so moving the modify read path to it would make memory use scale with the largest retained entry. That deferral is tracked as DEF-004 in docs/project/stub-manifest.md. The amendment withdrew 'It is the answer' and said the migration becomes reconsiderable once DEF-004's streaming reader lands. About three and a half hours later, commit 1f1cdd7 closed DEF-004 under a rewritten exit criterion: every backend can now push an entry's payload into a caller-supplied sink in 64 KiB chunks, ZIP included. The manifest was annotated to match on 2026-10-09 (commit 2dbe088). But the same manifest cell notes that extract_to_stream, the pull-shaped call, still buffers whole entries on the ZIP backend, and the modify retained-entry replay in src/modification.rs still uses that call. The reconcile-docs run of 2026-09-20 filed the stale mvp-scope row, and the scope row has not changed since. A sibling ticket, 5b288a15, separately questions the row's placement in a 'Deferred Integrations' table. While the row stands, a reader of the scope document is told a question is closed for good when its own record says it is conditional, and is given two reasons that record calls false. This is type 2 because the replacement wording depends on a ruling: has the precondition been met? Done means every surface states AD-0071's conditional position and the condition's real status.
-
-### Options
-
-Option A — state the condition neutrally, without ruling (proposed by reopen). Rewrite the mvp-scope row, the effort-and-risk.md debt row and AD-0071's frontmatter description. They should say that modify reads ZIP through libarchive under AD-0071, that the migration is not planned while AD-0071's precondition stands, and that DEF-004 closed on 2026-09-05 through the sink route while the modify replay still uses the buffered pull call. Drop 'permanent', 'It is the answer' and both rationale sentences. Effort is small, the change is reversible, and no record is needed. It leaves the substantive question visible but unanswered, and reconcile passes may re-flag it. Option B — rule the precondition met (proposed by reopen). The owner decides that the sink route is the streaming reader AD-0071 waited for, so the ZIP-native modify read path is now reconsiderable. The row then says so and states whether it is planned. The cost is a dated amendment to AD-0071 recording that the precondition was discharged. AD-0071 is 173 lines with one amendment, so it is under the cap and can take one. If migration is then planned, the scope document gains real work, and the reconciliation detail the amendment flags (details are in the ticket) becomes part of that work. Option C — rule the precondition not met (proposed by reopen). The owner decides the replay needs a streaming pull reader, or a replay rewritten onto the sink route, and that the sink route alone does not discharge DEF-004's role in AD-0071. An AD-0071 amendment then names the precise precondition, since DEF-004 as a manifest row is closed and can no longer carry it. The rows are rewritten to cite that. Effort is a record amendment plus three wording fixes, and it keeps the arrangement stable. In all three options the same text change reaches three files, and the sibling ticket 5b288a15 on the row's table placement can be settled in the same edit. Question for the owner: does DEF-004's 2026-09-05 closure through the push-to-sink route satisfy the precondition in AD-0071's 2026-09-05 amendment?
-
-### Evidence
-
-- docs/architecture/mvp-scope.md, Deferred Integrations, row 'ZIP-native modify pipeline': '**Accepted as permanent, owner ruling 2026-09-02 ...** ... It is the answer. The split is ugly rather than harmful — every other ZIP path in the crate goes through the zip crate — and migrating means rewriting the commit path for no user-visible gain on its own.'
-- docs/records/AD-0071-libarchive-owns-zip-modification.md, '## Amendment (2026-09-05, the stated reasons were wrong; the real one is a precondition)': 'they are false' and '**Permanence becomes conditional.** The migration is not planned work *while DEF-004's ZIP streaming reader is open*. It becomes reconsiderable when that lands. "It is the answer", and the blanket ban on the phrase appearing anywhere, are withdrawn.'
-- docs/records/AD-0071-libarchive-owns-zip-modification.md frontmatter description: 'The ZIP-native modify pipeline is not deferred work; it is not coming.'
-- docs/architecture/effort-and-risk.md debt table: 'modify mode reads ZIP through libarchive permanently and the ZIP-native pipeline is not coming'
-- docs/project/stub-manifest.md DEF-004 status cell: '**Closed (2026-09-05, AD-0035 amendment + 1f1cdd7)**'; same row: 'The buffered Cursor described above is still what extract_to_stream returns on the three non-libarchive backends'
-- src/modification.rs retained-entry replay: 'match src.extract_to_stream_by_id(' falling back to 'src.extract_to_stream(&entry.path)'
-- commits 19d2494 (AD-0071 amendment, 2026-09-05 18:37 +0900), 1f1cdd7 (sink route, 2026-09-05 22:16 +0900), 2dbe088 (manifest DEF-004 closed, 2026-10-09)
-- ticket c651c52a; sibling ticket 5b288a15
-
-### Re-evaluation (2026-10-19)
-
-Re-evaluated 2026-10-19: whole ticket remains Type 2; its mechanical prose correction is independently ready. Compared (A) moving/retaining the permanent wording, (B) replacing it with the existing AD-0071 conditional ruling and explicitly identifying the unresolved reader precondition, and (C) a new decision redefining that precondition after the sink-route closure. A combined option (proposed by reopen): B for accurate present-state prose, then C only if the owner changes or settles the condition; coordinate with fdd5f381 and 5b288a15. A contradicts AD-0071 lines 157-159. The current stub manifest has now been corrected under 1d2d44a2 to distinguish sink closure from reader readiness, without selecting a migration. Do not turn the withdrawn permanence into a new permanent ruling or mark the precondition met by inference. Promotion of the whole ticket requires the owner disposition its prior verification comment requests; the correction-only slice can be Type 1. Jev returned review (needs_decision 0.66); manual review of the original September 5 amendment and current pull/sink distinction retained Type 2.
-
 ## Settle the non-UTF-8 path sites OI-0076-001 left for an owner decision, starting with the on-disk name of an extracted entry
 
 - **Type:** 2
 - **Verified:** yes — gated register or approved baseline (docs/project/open-issues.md); re-checked against the tree on 2026-10-18
 - **Sources:** ticgit:6fc17efc-8e7a-48f2-b9e3-83b622c8bac8, docs/project/open-issues.md#OI-0076-001 (Status: Still open; Verification boxes 1-3)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1299,6 +1349,14 @@ Whichever route is chosen, the first step is the same: re-derive the five unname
 - **Refuse to extract such an entry to disk** (proposed by reopen, mirroring the 2026-09-06 write-side ruling that refuses rather than substitutes). Effort: small to moderate. Blast radius: archives that extract today, with substituted names, start failing, so an opt-out would likely be wanted. Reversible. Record: AD 0064 amendment, and a design change record (DCR) for the behaviour change.
 
 Open question for the owner: should an extracted entry whose stored name is not valid UTF-8 land on disk under its exact bytes, under the lossy rendering, or not at all?
+
+### Reassessment on 2026-11-26
+
+The open issue still separates archive listing identity from how an output filename is
+represented. Preserving exact bytes on Unix improves round-tripping and requires a
+platform-specific contract. Using the display name preserves compatibility but can collapse
+distinct names. Refusing unrepresentable names avoids ambiguity and changes successful
+extractions. The owner must choose the public behavior and the supported platform split.
 
 ### Evidence
 
@@ -1322,7 +1380,7 @@ Open question for the owner: should an extracted entry whose stored name is not 
 - **Verified:** yes — the ticket carries its filer's `verified` tag
 - **Sources:** ticgit:cb344fde-5ecb-4ba6-840f-625ef25d0081
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1344,6 +1402,15 @@ Artifacts default (points 1 and 2):
 
 Open question (narrowed 2026-11-18): with the thread count settled at 2 and one agent's store ruled out as a shared default, should the gate's default artifacts path come from the running agent's own store with a portable fallback, or should the bare command refuse with a pointer to `--artifacts`? The owner answers it. The review finding R0003-0024 (an `--artifacts` directory inside the checkout invalidates the run's own fingerprint) is a separate entry that bears on the same argument.
 
+### Reassessment on 2026-11-26
+
+The local Mac mini thread ceiling is settled. `scripts/release-gate.sh` still carries a
+machine-specific default for its output and uses four threads in several lanes. Taking an explicit
+path leaves ownership with the caller. An agent-owned default needs a portable fallback and a way
+to identify the right store. A tool-created portable default needs an evidence-retention policy.
+The owner must choose the fallback contract; the local thread cap is a separate mechanical
+requirement.
+
 ### Evidence
 
 - ticket cb344fde (description; no comments)
@@ -1354,48 +1421,13 @@ Open question (narrowed 2026-11-18): with the thread count settled at 2 and one 
 - scripts/release-gate.sh `--help`: "Default: /Volumes/Temp/claude/gate/release-<date>-<sha>" (no run id)
 - CONTRIBUTING.md: "Run `scripts/release-gate.sh` in the foreground of a terminal you own"; test commands with `--test-threads=4`
 
-## Settle what mvp-scope says about the ZIP-native modify migration, now that AD-0071 has withdrawn its permanence
-
-- **Type:** 2
-- **Verified:** yes, in part — reopen 2026-10-18 reproduced only part of the claim at HEAD 4cadcef, and this entry describes that part alone; the rest is in the verdict comment on the ticket
-- **Sources:** ticgit:5b288a15-3a8e-4f0a-8b7f-afdcde01d679
-- **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
-
-### Description
-
-The MVP scope document lists the 'ZIP-native modify pipeline' (having modify mode read ZIP archives with the Rust zip crate instead of the C library libarchive) in its Deferred Integrations table, but the row's text says the opposite: the libarchive route was accepted as permanent by an owner ruling on 2026-09-02. The ticket that found this assumed the row's text was right and the table was wrong. It is the other way round, or at least unsettled: the decision record behind the ruling, AD-0071, was amended on 2026-09-05 to withdraw the permanence and make the migration conditional, so the row's wording is what is stale. Which status is current - conditional, permanent again, or reconsiderable now - needs an owner ruling before the row can be rewritten or moved.
-
-### Background
-
-docs/architecture/mvp-scope.md is the live document that states what the minimum viable product (MVP) covers, what it explicitly does not, and which integrations are deferred. Its Deferred Integrations table has the columns Integration and Reason for Deferral, and one of its two rows is the ZIP-native modify pipeline. That row's cell opens 'Accepted as permanent, owner ruling 2026-09-02', says modify mode will keep reading ZIP through libarchive, says 'It is the answer', and justifies it with two sentences: the split is 'ugly rather than harmful', and migrating 'means rewriting the commit path for no user-visible gain on its own'. The reconcile-docs command filed this on 2026-09-14 as a placement defect: a settled item in a table of deferred ones, to be fixed by moving the row to a section of settled splits. The code does read ZIP through libarchive in modify mode - src/modification.rs binds LibarchiveArchive as the source, and its error for builds without libarchive cites AD 0071 - so the cell is right about today's behaviour. AD-0071 is the architecture decision record that wrote the 2026-09-02 ruling down, titled 'libarchive owns ZIP modification; the zip crate owns everything else ZIP'. Nine days before the ticket was filed, on 2026-09-05, AD-0071 gained an amendment that quotes the row's two rationale sentences and calls them false: a ZIP commit walks the central directory twice, a cross-check exists only to reconcile two readers and its CRC arm can never fire, and the modify module is the only orchestration module that imports a backend crate directly. The amendment names the real reason instead - the zip crate's extract_to_stream loads a whole entry into memory, so swapping the read side today would make a bounded-memory rewrite scale with the largest entry - and calls that 'a precondition, not a permanent answer', tied to DEF-004, the stub-manifest deferral for true streaming on the non-libarchive backends. It then rules 'Permanence becomes conditional' and withdraws 'It is the answer', so under the latest record the integration is a conditional deferral and the Deferred Integrations container fits; it is the cell's wording that is out of date, which is what the separate open ticket c651c52a (filed 2026-09-20) says. A second ambiguity blocks a mechanical rewrite: DEF-004 is now marked closed in docs/project/stub-manifest.md on a rewritten criterion - a push 'sink' route that hands an entry's bytes to a callback - while the ZIP pull reader the amendment named still buffers, and the DEF-004 ticket a4071277 is still open, so whether the precondition is met is itself unclear. AD-0071's own head and description, and docs/architecture/effort-and-risk.md, still say 'permanently', so three surfaces disagree with the latest amendment. While this stays open, a reader of the scope document is given a firm 'never' that the governing record has withdrawn, and anyone following the original ticket's repair would move and harden that wording. This is type 2 because the row cannot be written until the owner says which status is current, and the scope document, effort-and-risk.md and AD-0071's latest amendment must then all say the same thing. Done means the row's placement and text agree with the latest word in AD-0071, and tickets 5b288a15 and c651c52a close together.
-
-### Options
-
-(A) Treat AD-0071's 2026-09-05 amendment as current. Keep the row under Deferred Integrations; rewrite the cell to say modify reads ZIP through libarchive, that the migration is not planned while the ZIP streaming precondition (DEF-004) is unmet, and that it becomes reconsiderable when it is met; drop 'Accepted as permanent', 'It is the answer' and the two sentences the amendment calls false; restate effort-and-risk.md's row the same way. Effort: two table cells. Blast radius: mvp-scope and effort-and-risk only. Reversible. Record: none, the amendment already says it. Weakness: it inherits the unclear status of DEF-004 in the condition (source: ticket c651c52a and the AD-0071 amendment). (B) Re-affirm permanence. The owner withdraws the conditionality; that is written as a new dated amendment to AD-0071 (173 lines and one amendment, under the five-amendment / 400-line cap in docs/records/README.md), and only then is the row moved out of Deferred Integrations - into 'Out-of-Scope (Explicit Non-Goals)' or a new settled-splits subsection - with its rationale replaced by whatever reason the new amendment gives. Effort: one amendment plus a row move. Blast radius: AD-0071, mvp-scope, effort-and-risk. Reversible only by another amendment. Record: AD-0071 amendment (source: ticket 5b288a15's route 'if the cell is right', made conditional on a record by reopen). (C) Rule on the precondition first. Decide whether DEF-004's closure on the sink criterion (stub-manifest; AD-0035 amendment) satisfies AD-0071's 'DEF-004's ZIP streaming reader'. If it does, the migration is reconsiderable now and the row becomes a live deferral (or planned work) with that reason, and ticket fdd5f381 is the place to plan it; if it does not, (A) applies with the unmet condition named precisely as the ZIP pull reader. Effort: one ruling recorded as an AD-0071 amendment, then (A) or a planning item. Blast radius: AD-0071, mvp-scope, possibly the DEF-004 ticket a4071277 (proposed by reopen). Compared: (A) is cheapest and follows the latest record word for word but leaves the DEF-004 ambiguity inside the cell; (B) reverses the latest amendment and needs a record; (C) removes the ambiguity (A) inherits at the cost of a ruling. Question to answer: is the ZIP-native modify migration conditionally deferred as AD-0071's amendment says, permanently ruled out again, or reconsiderable now that DEF-004 is closed on the sink criterion? The owner, who made the 2026-09-02 ruling, answers.
-
-### Evidence
-
-- docs/architecture/mvp-scope.md, '## Deferred Integrations', header '| Integration | Reason for Deferral |', row '| ZIP-native modify pipeline | **Accepted as permanent, owner ruling 2026-09-02 (was: "Planned: use zip crate for ZIP modification").** ... It is the answer. The split is ugly rather than harmful ...'
-- docs/records/AD-0071-libarchive-owns-zip-modification.md, '## Amendment (2026-09-05, the stated reasons were wrong; the real one is a precondition)': 'A re-examination against AD-0072 checked them against the tree. They are not merely inverted reasoning; **they are false**'
-- Same amendment: '**Permanence becomes conditional.** The migration is not planned work *while DEF-004's ZIP streaming reader is open*. It becomes reconsiderable when that lands. "It is the answer", and the blanket ban on the phrase appearing anywhere, are withdrawn.'
-- Commit 19d2494 (2026-09-05) 'docs(records): AD 0071's stated reasons were false; name the real one' - predates the ticket.
-- src/modification.rs: the libarchive-gated modify backend 'LibarchiveArchive::open(&path_buf)' and the error text 'modification is implemented on the libarchive backend for every format (AD 0071)'.
-- docs/project/stub-manifest.md, DEF-004 status cell: 'Closed (2026-09-05, AD-0035 amendment + 1f1cdd7)'; src/ffi/zip_wrapper.rs ZipArchive::extract_to_stream still buffers through extract_to_memory_capped.
-- docs/architecture/effort-and-risk.md: 'modify mode reads ZIP through libarchive permanently and the ZIP-native pipeline is not coming'.
-- Open TicGit tickets c651c52a (the cell carries wording AD-0071 withdrew), fdd5f381 (ZIP-native modify pipeline), a4071277 (DEF-004), 7318f6ca (DEF-005 caveats).
-
-### Re-evaluation (2026-10-19)
-
-Re-evaluated 2026-10-19: remains Type 2 in its registered scope, coordinated with c651c52a/fdd5f381. Compared (A) moving the unchanged permanent-acceptance cell out of Deferred Integrations, (B) keeping a conditional deferral row with corrected rationale and an explicit unresolved reader prerequisite, and (C) removing the deferral only after a renewed permanent-ownership or migration decision. A combined option (proposed by reopen): B with c651c52a's prose repair; settle the prerequisite once under fdd5f381 before C. A would preserve wording AD-0071 explicitly withdrew on September 5 and therefore is no longer a valid cosmetic fix. A correction-only slice can be Type 1; the whole scope still includes the replacement-policy ruling named by its latest verification. Jev returned review (needs_decision 0.69); original ticket, scope row, AD-0071, and the closed sink criterion were read manually.
-
 ## Make the `operation` label in refusal errors the same for one public call on every backend
 
 - **Type:** 2
 - **Verified:** yes — 2026-09-10, from the ticket
 - **Sources:** ticgit:c9e726a8-379f-46c7-8cd4-82123825515a, docs/project/open-issues.md#OI-0001-002
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1413,6 +1445,14 @@ OI-0001-002, an entry in `docs/project/open-issues.md` (OI = open-issues entry),
 
 Open question: how far the label must be threaded. The owner answers it.
 
+### Reassessment on 2026-11-26
+
+The public error carries an `operation` string, while facade and backend code still use a mix of
+generic and specific labels. Threading the requested operation through the routes gives uniform
+attribution and changes observable strings. A limited correction can preserve some compatibility
+and leaves known exceptions. Documenting and testing existing labels preserves the surface. The
+owner must settle which compatibility promise applies.
+
 ### Evidence
 
 - src/ffi/sevenz_wrapper.rs `extract_all_with_options`: `let mut reader = self.open_reader(crate::error::ops::EXTRACT)?;`
@@ -1429,7 +1469,7 @@ Open question: how far the label must be threaded. The owner answers it.
 - **Type:** 2
 - **Sources:** ticgit:496a5f01-9529-44c2-b32d-e4feb9f11b9c
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1448,6 +1488,14 @@ SCN-CRE-03 is the scenario id for "Create password-protected archive (rejected)"
 
 **Open question:** is SCN-CRE-03 a core-verification scenario, and should the three flag columns be defined or merged? The project owner answers it.
 
+### Reassessment on 2026-11-26
+
+The scenario and verification matrices still disagree on whether encrypted-creation refusal is
+core. Marking it core commits to that test in the relevant profile. Leaving it outside core keeps
+the current baseline boundary while preserving ordinary tests. Separating the flag meanings would
+permit different values but changes the documentation schema. The owner must choose the coverage
+guarantee.
+
 ### Evidence
 
 - docs/architecture/verification-matrix.md — `| SCN-CRE-03 | Create password-protected archive (rejected) | No | Yes | Integration |` (columns Smoke?, Core Skeleton?)
@@ -1465,7 +1513,7 @@ SCN-CRE-03 is the scenario id for "Create password-protected archive (rejected)"
 - **Verified:** no — un-gated finding R0003-0024 in reviews/0003.md (Review 0003, a static review completed 2026-10-25; indy-review-gate has not processed it)
 - **Sources:** ticgit:c4a7add4-fdd1-4f95-b1a7-d3f6222c534b, reviews/0003.md#R0003-0024
 - **First seen:** 2026-11-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-26
 
 ### Description
 
@@ -1487,6 +1535,14 @@ Ticket cb344fde (open, owned in the backlog) records that the gate's artifacts p
 
 The question for the owner: should the gate refuse any artifacts directory that its own fingerprint would see (option 1), exclude its own output from the fingerprint (option 2), or accept exactly the directories the checkout already ignores (option 3)? The owner answers it, together with the open ticket cb344fde on the gate's path settings.
 
+### Reassessment on 2026-11-26
+
+`fingerprint_inputs` in `scripts/release-gate.sh` includes visible untracked inputs, and
+`--artifacts` can write inside the checkout. Early refusal preserves that fingerprint boundary but
+changes the failure point. An explicit exception admits the output path but narrows the inputs the
+run covers. Permitting only already ignored paths preserves the boundary and limits where callers
+may put logs. The owner must choose the accepted path contract.
+
 ### Evidence
 
 - `scripts/release-gate.sh`: `cd "${repo_root}" || ...` runs before the `--artifacts` handling; the `artifacts` block creates the directory with `mkdir`; the fingerprint is computed afterwards, and `SUMMARY.md` is written afterwards.
@@ -1498,6 +1554,254 @@ The question for the owner: should the gate refuse any artifacts directory that 
 
 # Type 3 — Blocked
 
+## Decide whether extracted ZIP files should honor a zero permission mask
+
+- **Type:** 3
+- **Blocked by:** The owner deferred the permission decision until December 2026.
+- **Sources:** ticgit:9290eadb-f35d-4183-aba7-88b6f16d21d7
+- **First seen:** 2026-11-25
+- **Last seen:** 2026-11-26
+
+### Description
+
+An extracted regular ZIP file can receive a mode that grants no access when the source record carries zero permission bits. Directory extraction already treats the same zero mask as absent. The owner deferred the choice about regular files until December 2026.
+
+### Background
+
+ZIP directory records and regular-file records can both carry Unix permissions. The extraction option `preserve_permissions` controls whether the extractor copies that metadata. For a ZIP record with zero permission bits, the library must distinguish a requested mode from missing metadata. The current regular-file route can apply a zero mask. That result can leave an owner unable to read the extracted file until the permissions are changed. The ZIP directory fix for Review 0003 finding R0003-0009 omits zero mode when applying directory metadata. The 7z backend also treats a zero permission mask as absent. The original directory ticket is resolved, and this ticket records the separate file policy. Changing the file policy would affect existing callers who preserve permissions. Keeping it would preserve the observed regular-file behavior and the difference between entry kinds. The owner's dated hold prevents work until December 2026. The permission policy remains open for that review.
+
+### Options
+
+- Treat zero as absent for regular files (source: ticket 9290eadb). Match ZIP directories and the 7z backend. Update the permissions contract and release notes, and add a test for a record with a zero mask. The change affects file modes on extraction and is reversible by changing the rule again.
+- Honor stored zero for regular files (source: ticket 9290eadb). Keep current output modes. State the distinction in the options documentation and pin it with a regression test. No output mode changes.
+
+### Reassessment on 2026-11-26
+
+Applying zero as an explicit permission mask preserves existing regular-file modes. Treating zero
+as absent aligns regular files with ZIP directory extraction and changes outputs for those
+records. Both choices remain available during the December review. The dated owner hold is the
+immediate prerequisite.
+
+### Evidence
+
+- Ticket `9290eadb-f35d-4183-aba7-88b6f16d21d7` records the choice and the owner comment that defers it to December 2026.
+- `src/ffi/zip_wrapper.rs`, directory metadata capture, filters modes with `mode & 0o7777 != 0`. The resolved directory finding is `reviews/0003.md#R0003-0009`.
+
+## Choose and build the way build.rs finds libarchive on Windows (OI-0065-001)
+
+- **Type:** 3
+- **Blocked by:** The owner must recall Windows work and provide native Windows verification. A discovery method still needs a choice, and AD-0070 already governs hosted CI.
+- **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
+- **Sources:** ticgit:1340e934-91c5-49f4-8334-48de16220409, docs/project/open-issues.md#OI-0065-001
+- **First seen:** 2026-08-04
+- **Last seen:** 2026-11-26
+
+### Description
+
+On Windows, `build.rs` emits no link directives for libarchive. Its Windows arm only prints a warning, and only when it cannot see that the operator already supplied a link path by hand. A default-feature Windows build therefore cannot link the libarchive-backed formats (TAR family, ISO, raw compressed files) or the `modify` operation unless the user configures the link by hand or leaves the `libarchive` feature out. Which discovery mechanism to adopt has never been decided, no Windows build has ever been recorded, and the owner deferred Windows work on 2026-09-05.
+
+### Background
+
+OI-0065-001 is the entry in `docs/project/open-issues.md` raised by Review 0065 (findings R0065-0004, R0065-0013 and R0065-0020), and ticket 1340e934 tracks it. With `libarchive` enabled, `build.rs` on macOS links Homebrew's keg-only libarchive or falls back to pkg-config, and on other Unix systems uses pkg-config. On Windows it deliberately emits no `rustc-link-search` or `rustc-link-lib` and prints "Windows libarchive linking will be configured in future implementation" unless `windows_libarchive_link_config_present()` finds a `-L` flag in the rustflags or an `archive.lib`, `libarchive.lib` or `archive_static.lib` in `LIBARCHIVE_LIB_DIR` or `LIB`. The crate's bindings are hand-written: `src/ffi/libarchive.rs` declares `#[link(name = "archive")]` and no C code is compiled against libarchive's headers, so the linker needs only a search path, and README documents two manual routes (vcpkg plus `RUSTFLAGS="-L native=<path>"`, or a vendored precompiled `.lib`). The UnRAR half of the original problem is resolved: since 2026-07-22 the vendored UnRAR sources compile on Windows through the `cc` crate, so Required Action 2 is done and README no longer asks for `make`. Required Action 1 offers two mechanisms, autodetecting a vcpkg root from `VCPKG_ROOT` or `VCPKG_INSTALLATION_ROOT`, or accepting `LIBARCHIVE_LIB_DIR` and `LIBARCHIVE_INCLUDE_DIR` and failing fast with a precise diagnostic; the ticket adds vendoring libarchive and gating Windows support explicitly. Since the AD 0058 feature split (AD = architecture decision record), a Windows user can avoid the problem by selecting features without `libarchive`, at the cost of TAR, ISO, `modify` (which AD-0071 binds to libarchive for every format) and therefore the default-on `v2-api` typed handles. The ticket's second ask, standing up CI, is retired: AD-0070 (2026-09-03) rules that the project adopts no hosted CI and that a platform counts as verified only through a recorded run under `docs/verification/` on a host that can observe it, and Required Action 4 was restated to "run the release gate on a Windows host and record it". AD-0070 also splits this item three ways: the discovery choice is host-independent, the `cfg(windows)` arms can be type-checked on the dev host (release-gate lane L6, owner-invoked only), and only linking and running need Windows. AD 0046 rejected downgrading the Windows support message; README now says Windows is unverified and not auto-configured for libarchive, while `docs/architecture/mvp-scope.md` still says "Build expected to work". A separate defect sits in front of any libarchive-enabled Windows build: `src/ffi/libarchive_wrapper/writer.rs` calls two `libc` functions by names the crate does not export (ticket 0fa86dc7), so no mechanism chosen here can be verified until that is fixed. The Windows arm in `build.rs` is itself selected by the host `#[cfg(target_os = "windows")]`, the same shape OI-0080-001 (cross-compilation) records for the Unix arms. The owner put the Windows lane on hold on 2026-09-01 and deferred Windows platform work on 2026-09-05, which defers this choice with it; AD-0046's position that Windows is a first-class target is unchanged. The Windows hold and native verification come first. The choice of discovery mechanism remains with the owner. Done means the three Verification boxes: Windows builds succeed with default features and with the `read-minimal` profile, and RAR extraction works on Windows, recorded under `docs/verification/` from a Windows host.
+
+### Options
+
+- **vcpkg autodetect** (source: OI-0065-001 Required Action 1, first bullet). Read `VCPKG_ROOT` / `VCPKG_INSTALLATION_ROOT`, find the installed triplet's library directory, emit the link lines. Effort: moderate; either hand-rolled or through the `vcpkg` build-dependency crate (proposed by reopen), which would be a new dependency. Blast radius: the Windows arm of `build.rs` only, but whether vcpkg's libarchive is static or dynamic decides what else has to link, and that is observable only on Windows. Reversible. Record: an OI-0065-001 update plus README and manual edits; no new decision record unless the support message changes.
+- **Explicit environment variables, fail fast** (source: OI-0065-001 Required Action 1, second bullet; the entry's 2026-09-03 update calls it "the smallest step from what ships"). Turn the `LIBARCHIVE_LIB_DIR` that `build.rs` already reads into a `rustc-link-search` line and refuse with a precise message when no route is configured. `LIBARCHIVE_INCLUDE_DIR` would go unused, because nothing compiles against libarchive's headers. Effort: small, no new dependency. Blast radius: Windows builds that succeed today through `RUSTFLAGS="-L ..."` must keep working, so the fail-fast has to accept that route too. Reversible; same record needs as above.
+- **Vendor libarchive** (source: ticket 1340e934 comment of 2026-08-12; README's second manual route). Build libarchive from source the way UnRAR is built, or ship a precompiled `.lib`. Effort: large, since libarchive is a sizeable C library with optional codec dependencies and its own build system. Gives a self-contained Windows build but adds a vendored tree or binary to maintain; needs a decision record, comparable to the UnRAR build records (AD 0039, MADR-0020).
+- **Gate libarchive off on Windows explicitly** (source: ticket 1340e934 comment, "gate Windows support explicitly"). Make a libarchive-enabled Windows build stop with a clear error, or document that Windows builds must leave the feature out. Effort: small. Blast radius: TAR, ISO, `modify` and the `v2-api` handles become unavailable on Windows by policy, which runs against AD-0046's first-class position and needs an AD-0046 amendment. Reversible.
+
+### Reassessment on 2026-11-26
+
+AD-0070 already settles hosted CI. For Windows discovery, vcpkg introduces a managed dependency,
+vendoring adds build maintenance, and an explicit feature or supplied path changes installation
+requirements. Windows work remains on hold and the accepted route must be verified natively. The
+choice of discovery mechanism follows that prerequisite.
+
+### Evidence
+
+- build.rs `#[cfg(target_os = "windows")]` arm: prints "cargo:warning=Windows libarchive linking will be configured in future implementation" when `windows_libarchive_link_config_present()` is false; `WINDOWS_LINK_CONFIG_VARS` = `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`, `LIBARCHIVE_LIB_DIR`, `LIB`
+- src/ffi/libarchive.rs: "Manual bindings to libarchive"; `#[link(name = "archive")]`
+- docs/project/open-issues.md#OI-0065-001 Status: "OPEN (narrowed 2026-08-04 — the UnRAR half of Required Action 2 landed with Innovation I4; see the update note)"; three Verification boxes unticked
+- docs/project/open-issues.md#OI-0065-001, Update (2026-09-03): explicit env vars are "the smallest step from what ships"
+- docs/records/AD-0070-ci-means-recorded-per-platform-verification.md: "Windows libarchive discovery (OI-0065-001). ... Genuinely blocked — and this is the only one of the four that is."
+- scripts/release-gate.sh lane L6 (`--with-windows-check`, owner-invoked only): `cargo check --target x86_64-pc-windows-msvc --no-default-features --features read,zip-read,create,zip-write,external-rar-create`
+- README.md, Build Requirements, Windows: "Not yet auto-configured. The blocker is libarchive discovery"
+- docs/architecture/mvp-scope.md, platform table: Windows "Unverified — no verification record | Build expected to work."
+- docs/verification/: four macOS records, no Windows record
+- Cargo.toml: `modify = ["read", "create", "libarchive"]`; `v2-api = ["read", "integrity", "create", "modify"]`
+- ticket 1340e934 (state blocked), comment 2026-08-12: "Needs decision: Adopt vcpkg, vendor libarchive, or gate Windows support explicitly? And stand up any CI at all"
+- ticket 0fa86dc7: `libc::_open_osfhandle` / `libc::_close` in src/ffi/libarchive_wrapper/writer.rs do not exist under those names
+
+## Make `src/external/rar.rs`'s test module compile: give `RarCreator` a `Debug` impl or change three tests
+
+- **Type:** 3
+- **Blocked by:** The owner must recall non-macOS work and provide a Windows test build. The assertion-only fix needs no new public Debug contract.
+- **Verified:** yes — 2026-09-09, by lifting the cfg gate locally and reading the three `E0277`s
+- **Sources:** ticgit:883f0f6a-c343-4874-ad46-1edf3cfee724
+- **First seen:** 2026-09-09
+- **Last seen:** 2026-11-26
+
+### Description
+
+The `#[cfg(test)]` module in `src/external/rar.rs` has never compiled. Three tests call `Result::expect_err` on a `Result<RarCreator, _>`, which needs `RarCreator: Debug`, and `RarCreator` has no `Debug` implementation, derived or manual. So the three construction-time refusal tests (a batch-file shim, a missing binary, an occupied output) have never run on any platform. Three fixes are on the table and none has been chosen.
+
+### Background
+
+Ticket 883f0f6a was filed on 2026-09-09, after its filer lifted the module's `cfg` gate locally to verify the R0002-0011 and R0002-0012 redaction fixes and the build stopped on three `E0277` errors in this file. `src/external/rar.rs` is the optional WinRAR command-line creator; it compiles only under `cfg(all(target_os = "windows", feature = "external-rar-create"))`, the feature is off by default and outside the `full` aggregate, and nothing on the macOS host builds it. The failing tests are `a_batch_shim_is_refused_at_construction`, `a_missing_binary_is_refused_at_construction` and `an_occupied_output_is_refused_at_construction`, each calling `RarCreator::with_rar_exe_path(...).expect_err(...)`. Nothing about the error is Windows-specific, so `cargo test --features external-rar-create` on Windows cannot build the library's test binary either. `RarCreator` holds `output_path`, `compression_level`, `password: Option<Password>`, `entries`, `rar_exe_path` and `runner: Box<dyn CommandRunner>`, and the public `CommandRunner` trait is declared `pub trait CommandRunner: Send + Sync` with no `Debug` supertrait, which is why a plain derive fails. The ticket's open sub-question is answered by the tree: `Password`'s own `Debug` in `src/password.rs` prints `Password(***)`, so a `Debug` that printed the field through it would not show the value. `AddArgv`, the request struct one module over in `src/external/rar/argv.rs`, already has a hand-written redacting `Debug` that reports only whether a password is present (R0002-0011), which gives a house style to copy. The ticket also asks whoever fixes it to check whether anything else under `src/external/rar/` fails to compile once the gate is lifted, since these three errors were only what surfaced before the build stopped. Ticket e0c7486e notes that any new test in this module waits on this fix, and OI-0076-006's planned layout test would too. The work is also held by the owner's standing instruction to defer non-macOS work, since the fix can be type-checked here only by lifting the gate locally and run only on Windows. The assertions can be fixed without changing public interfaces. The Windows work hold and native test build are the remaining prerequisites. Done means one fix applied, the module's test binary building with `external-rar-create` on Windows, and the three tests passing there.
+
+### Options
+
+- **Derive `Debug`, making it a supertrait of `CommandRunner`** (source: ticket 883f0f6a, option (a)). Effort: small. Blast radius: a breaking change to a public trait, since every outside implementer of the process seam must then implement `Debug`; the derived output would show the password field as `Password(***)` and would print the runner. Reversible before a release; the crate is unpublished, so no external user is broken today. No record required beyond a changelog note.
+- **Hand-written redacting `Debug` that leaves out the runner** (source: ticket 883f0f6a, option (b), which the ticket calls "probably right"). Effort: small, one impl, no public trait change. It needs one deliberate call: show the password as presence only, as `AddArgv` does, or through `Password(***)`. Reversible; no record.
+- **Rewrite the three tests** (source: ticket 883f0f6a, option (c)). Use `assert!(matches!(...))` on the `Result`, or `.err().expect(...)`. Smallest blast radius, test code only; `RarCreator` stays impossible to log or print. Reversible; no record.
+
+**Re-evaluation (2026-10-19):** retain Type 2 because the owner's non-macOS work hold remains. Current rar.rs still has three constructor expect_err calls and no RarCreator Debug; CommandRunner has no Debug bound, while Password::Debug returns only Password(***). Compared routes: derive plus a CommandRunner supertrait changes public implementor requirements; a custom redacted Debug adds logging surface and maintenance/tests; replacing the three assertions with explicit Result matches or err().expect preserves the checks without any API addition. One option after the owner lifts the hold is the test-only change, followed by the Windows-gated target's compile/test check. A custom Debug may be a separate logging feature; it is unnecessary for testing refused constructors. No gate was lifted and no Windows validation is claimed.
+
+### Reassessment on 2026-11-26
+
+The three `expect_err` calls in the Windows-only test module require a `Debug` implementation for
+the success type. Matching on `Result` preserves the assertions and avoids a public interface
+change. A redacted `Debug` implementation would add observable formatting, and adding a runner
+trait bound would change requirements for implementors. The owner hold and native verification
+determine when the assertion-only repair can be completed.
+
+### Evidence
+
+- src/external/rar.rs: `pub struct RarCreator { ... password: Option<Password>, ... runner: Box<dyn CommandRunner>, }`, with no `Debug` impl anywhere
+- src/external/rar.rs tests: `.expect_err("a batch shim must be refused")`, `.expect_err("a missing binary must be refused")`, `.expect_err("an occupied output must be refused")`
+- src/external/rar/runner.rs: `pub trait CommandRunner: Send + Sync {`
+- src/password.rs: `impl std::fmt::Debug for Password` writes `Password(***)`
+- src/external/rar/argv.rs: `impl std::fmt::Debug for AddArgv<'_>`, a redacting impl that reports only presence (R0002-0011)
+- src/lib.rs: `#[cfg(all(target_os = "windows", feature = "external-rar-create"))] pub mod external;`
+- ticket 883f0f6a (state new): fixes (a), (b) and (c) as listed
+
+## Decide whether modifying a ZIP archive should eventually read it with the same Rust library as every other ZIP operation
+
+- **Type:** 3
+- **Blocked by:** AD-0071 holds migration until a ZIP reader can feed retained entries to the rewrite without buffering a whole entry. The checksum sink is separate.
+- **Verified:** yes — reopen verified 2026-08-16: `src/modification.rs`'s backend selection rejects only `Rar`/`Rar5` and sends every other format, ZIP included, to `LibarchiveArchive::open`
+- **Sources:** ticgit:fdd5f381-8103-476c-ba2a-f8b1f53c6618, docs/architecture/mvp-scope.md (Deferred Integrations)
+- **First seen:** 2026-08-16
+- **Last seen:** 2026-11-26
+
+### Description
+
+When a ZIP archive is modified, the crate reads the original through the C library libarchive but writes the result with the Rust `zip` crate, which handles every other ZIP operation. The owner ruled on 2026-09-02 that libarchive stays, and AD-0071 recorded that as permanent; three days later an amendment to AD-0071 found its reasons false and made the arrangement conditional on a streaming precondition (DEF-004). DEF-004 was then closed by a different mechanism than the one the amendment had in mind, so it is unclear whether the precondition is now met. The ticket still sits blocked on its original 'migrate or keep' question, and three documents still call the arrangement permanent.
+
+### Background
+
+`Archive::modify` (in `src/modification.rs`) opens the source archive with `LibarchiveArchive::open` for every modifiable format, ZIP included, while a ZIP produced by `commit_changes` is written by the `zip` crate's writer (`WriteArchiveBackend::ZipWriter`). DCR-009 (design change record 009) had earlier made the `zip` crate the only ZIP reader, but it covered the read path only and said nothing about modification. Ticket fdd5f381 was filed on 2026-08-16 because `docs/architecture/mvp-scope.md`, the document listing what the minimum viable product defers, still described a 'ZIP-native modify pipeline' as planned work nobody had committed to; it asked the owner to choose between migrating and accepting libarchive permanently. The owner chose libarchive on 2026-09-02; the mvp-scope row was rewritten to "Accepted as permanent" and AD-0071 (architecture decision record 0071) recorded the decision, which met the ticket's first acceptance criterion. On 2026-09-05 an amendment to AD-0071, checked against AD-0072 (the record making one uniform interface across formats the library's purpose), ruled the record's two stated reasons false. It named the costs of the split instead: each ZIP commit walks the central directory a second time through the `zip` crate to recover the archive comment and per-entry compression method libarchive cannot report, a cross-check exists only to reconcile the two readers, and `src/modification.rs` is the one orchestration module importing a backend crate directly. It gave the real reason as a precondition: the `zip` crate's pull-style reader (`extract_to_stream`) loads a whole entry into memory, so moving the modify read path to it today would lose the rewrite's bounded memory use; the migration is "not planned work while DEF-004's ZIP streaming reader is open" and "becomes reconsiderable when that lands", and "It is the answer" was withdrawn. DEF-004 is the stub-manifest deferral for true streaming on the non-libarchive backends; it was closed the same evening (commit 1f1cdd7) on a rewritten criterion, a push route that hands each entry's bytes to a caller-supplied sink in 64 KiB chunks, while the pull reader the amendment named still buffers and the modify replay of retained entries still uses the pull reader; DEF-004's own ticket a4071277 is still blocked. A related cost of the current arrangement is that the `modify` Cargo feature must pull in `libarchive` (AD-0058 decision 1), so no build without the C library can modify even a ZIP. The mvp-scope row, the debt row in `docs/architecture/effort-and-risk.md`, AD-0071's own frontmatter description and a comment in `src/modification.rs` still call the binding permanent; tickets c651c52a and 5b288a15 track that wording. The current amendment holds migration until a bounded ZIP reader can feed the retained-entry rewrite. Once that route is available, the owner can revisit which reader the rewrite uses.
+
+### Options
+
+- **Close the ticket as answered by AD-0071** (proposed by reopen). Its first acceptance criterion (a record naming which pipeline owns ZIP modification) is met by AD-0071, and its second (the mvp-scope row restated) was met when written. The wording now stale against the amendment is left to tickets c651c52a and 5b288a15. Effort: one ticket closure, no record. Leaves the amendment's 'reconsiderable when DEF-004 lands' trigger with no ticket watching it.
+- **Rule the precondition met and plan the migration** (proposed by reopen; the migration itself is the ticket's first route). The owner decides the push route that closed DEF-004 is the streaming reader AD-0071 waited for. A dated AD-0071 amendment says so, and this ticket becomes the work: open ZIP sources with the `zip` crate in `Archive::modify`, replay retained entries through a non-buffering route, and remove the second central-directory walk and the reader cross-check. Large effort in `src/modification.rs` and its tests; it could also let ZIP modification build without libarchive, which would mean revisiting the `modify` feature's dependency (AD-0058 decision 1). Reversible until released.
+- **Rule the precondition not met and wait on a named prerequisite** (proposed by reopen). The owner decides the push route does not discharge AD-0071's condition because the replay needs a non-buffering pull reader, or a replay rebuilt on the push route. An AD-0071 amendment names that prerequisite, since DEF-004 as a manifest row is closed and can no longer carry it; this ticket stays open as a blocked item waiting on it. Small effort now (one amendment); no code.
+
+In every route the stale 'permanent' wording is corrected through tickets c651c52a and 5b288a15. Open question for the owner, who made the 2026-09-02 ruling: does DEF-004's closure through the push-to-sink route satisfy the precondition in AD-0071's 2026-09-05 amendment?
+
+### Reassessment on 2026-11-26
+
+Migration now would need a bounded retained-payload route, while adopting a permanent libarchive
+rule would supersede the current amendment. A separate ZIP visitor compatible with
+`visit_payloads_by_listing_id` could provide evidence of bounded rewrite reads.
+`src/modification/replay.rs` already consumes such a visitor but ZIP has no implementation of that
+visitor. The internal checksum sink does not supply the rewrite with its reader. Reconsider
+migration when that prerequisite is met.
+
+### Evidence
+
+- src/modification.rs: `let archive = LibarchiveArchive::open(&path_buf)?;` under `#[cfg(feature = "libarchive")]`, preceded by the comment "AD-0071 makes this binding permanent for every modifiable format"
+- src/archive.rs: `pub(crate) enum WriteArchiveBackend { ZipWriter(Box<ZipWriter>), ... }`, held as `ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(..))`
+- docs/records/AD-0071-libarchive-owns-zip-modification.md, The decision: "**Modify mode reads ZIP through libarchive, permanently.**"
+- AD-0071, '## Amendment (2026-09-05, the stated reasons were wrong; the real one is a precondition)': "**they are false**" and "**Permanence becomes conditional.** The migration is not planned work *while DEF-004's ZIP streaming reader is open*. It becomes reconsiderable when that lands. \"It is the answer\", and the blanket ban on the phrase appearing anywhere, are withdrawn."
+- commit 19d2494 (2026-09-05, evening) "docs(records): AD 0071's stated reasons were false; name the real one"; commit 1f1cdd7 (same evening, about three and a half hours later) "feat(streaming): push payloads into a sink, on every backend (DEF-004)"
+- docs/project/stub-manifest.md, DEF-004: "**Closed (2026-09-05, AD-0035 amendment + `1f1cdd7`)**" and "The buffered `Cursor` described above is still what `extract_to_stream` returns on the three non-libarchive backends"
+- src/ffi/zip_wrapper.rs `extract_to_stream`: "Note: Currently loads the entire file into memory before wrapping in a cursor."
+- src/modification.rs `retained_stream`: `src.extract_to_stream_by_id(...)` with fallback `src.extract_to_stream(&entry.path)`
+- docs/architecture/mvp-scope.md, Deferred Integrations row 'ZIP-native modify pipeline': "**Accepted as permanent, owner ruling 2026-09-02 ...** ... It is the answer."
+- docs/architecture/effort-and-risk.md: "modify mode reads ZIP through libarchive permanently and the ZIP-native pipeline is not coming"
+- Cargo.toml: `modify = ["read", "create", "libarchive"]`
+- ticket fdd5f381 (blocked), only comment 2026-08-16: "Needs decision: does ZIP modification migrate to the `zip` crate ... or does libarchive stay the permanent ZIP rewriter"
+- tickets c651c52a and 5b288a15 (both state new, no comments); ticket a4071277 (DEF-004, blocked)
+
+### Re-evaluation (2026-10-19)
+
+Re-evaluated 2026-10-19: remains Type 2. Compared (A) migrate the modify reader immediately to the zip crate, (B) restore permanent libarchive ownership by a new ruling, and (C) keep current libarchive reads/native writes while proving a bounded ZIP reader seam, then decide migration. A combined option (proposed by reopen): C, plus correction of withdrawn permanence in the scope/debt summaries. AD-0071 lines 148-169 already makes permanence conditional and separates DEF-005 caveats from reader ownership; the sink route closing DEF-004 does not itself supply the pull reader consumed by modify replay. A needs an implementation/ownership decision and parity/performance evidence; B would reverse the September 5 amendment. Neither is authorized merely by a documentation drift. Promotion condition: an owner selects the migration criterion and implementation disposition, or a narrowly scoped prose-only correction is split off. Jev: needs_decision auto (0.89); original record and ticket inspected.
+
+## Hold the UnRAR lock for a whole RAR operation so concurrent threads stop reading each other's error codes
+
+- **Type:** 3
+- **Blocked by:** The owner deferred the concurrency decision until December 2026.
+- **Verified:** yes — 2026-09-13, from the ticket, which carries a measured reproduction
+- **Sources:** ticgit:b614375a-10e6-4020-85e7-0f3906d0ceb9
+- **First seen:** 2026-09-13
+- **Last seen:** 2026-11-26
+
+### Description
+
+`unrar_lock()` in `src/ffi/wrapper.rs` serialises each individual UnRAR FFI call (FFI = foreign function interface, here the calls into the vendored C++ UnRAR library), such as open, read header, process file and close. It releases the lock between calls, even though UnRAR keeps its error state process-wide across the several calls that make up one operation. A second thread's calls can slip in between, and each thread can then read the other's error code. Ticket b614375a measured this as an encrypted RAR reporting `UnRAR error code: 21` (`ERAR_UNKNOWN`) in place of a password error in about one run in three. The test suite is kept deterministic by serialising RAR tests, which does nothing for library callers. The fix is not mechanical, because the lock deliberately refuses re-entry on the same thread.
+
+### Background
+
+AD-0019 (`docs/records/AD-0019-unrar-process-wide-mutex.md`; AD = architecture decision record) introduced `UNRAR_LOCK`, a process-wide `std::sync::Mutex<()>`. It chose to hold the lock around each FFI call, not around each method, because `fresh_handle()` re-enters `RAROpenArchiveEx` from inside other methods and a method-level lock would deadlock itself. Its 2026-07-18 amendment (R0081-0063) added the thread-local `IN_UNRAR` sentinel. A caller's progress callback runs inside `RARProcessFile` while the lock is held, so a callback that starts another UnRAR operation on the same thread now gets a typed `OperationBlocked` error instead of a permanent deadlock. Ticket b614375a (filed 2026-09-05) measured what the call-level scope costs: `archive::tests::test_open_encrypted_rar` failed about one run in three, and none of ten runs failed after the RAR tests were serialised. A 2026-10-16 source trace, section F1 of `docs/architecture/insight/unrar-file-bridge.md` (an advisory analysis, commit `e63a0f8`), names the mechanism. UnRAR's `ErrHandler` exit code is process-global and sticky, only `RAROpenArchiveEx` clears it, and the per-handle `Cmd.DllError` survives across `RARReadHeaderEx`. The same trace notes that AD-0019 names "file-pointer registries", which the vendored UnRAR 7.13 does not have. In the tree, each guarded site takes and drops the lock around one call: in `open_with_mode_and_password`, `open_with_password`, `read_header_with_flags`, `skip_entry`, `extract_all_with_options`, `stream_payload_to_sink_by_listing_id`, `test_integrity`, `unrar_extract_atomic` and `Drop for UnrarArchive`. The mitigation has grown since the ticket counted 13 serialised tests: 158 `#[serial_test::file_serial(rar)]` annotations across 35 files at `4cadcef`, and 174 across 36 after the 2026-10-18 volumes commit. Moving the existing guard up to operation scope does not work as it stands, because every nested acquisition inside a held operation would trip the sentinel and fail. AD-0019's 2026-09-05 amendment reopened its Considered Option 5, a dedicated UnRAR worker thread or worker-process pool, as ordinary work, and said that landing it needs its own record because it interacts with cancellation, progress callbacks and the sentinel. A single worker would serialise whole operations as a side effect. Ticket 6830d822 covers the single-thread effect of the same sticky error state, and ticket 5c74fd19 covers the split-file double count. Neither is fixed by this item alone, and process-wide UnRAR effects that no lock can cover are tracked separately in ticket 9b933d97. While this stays open, a caller driving two RAR archives from two threads can get the wrong error kind. The most visible case is an encrypted archive that does not report a password error, which callers rely on to prompt for one; the extracted data itself is not affected. The dated owner hold applies until December 2026. The subsequent decision covers the lock scope and the re-entry diagnostic. Done means concurrent RAR operations on different archives each return their own error codes, pinned by a regression test that runs two operations at once and checks the encrypted one still reports the password error, with AD-0019 amended or superseded.
+
+### Options
+
+- **Re-entrant lock** (source: ticket b614375a). Replace the `Mutex<()>` with a lock the owning thread may take again, and acquire it once at the start of each operation. `std::sync::ReentrantLock` is still unstable, and the crate's `rust-version` is 1.93, so this means a dependency or a small owner-thread-plus-count wrapper. Effort: small to moderate. Blast radius: every guarded site. The `IN_UNRAR` sentinel no longer detects same-thread re-entry once the lock admits it, so the R0081-0063 diagnostic would have to be rebuilt some other way. Reversible. Record: an AD-0019 amendment.
+- **Guard passed through the walks** (source: ticket b614375a). Take `unrar_lock()` once at the top of each public operation and pass the guard, or a token proving it is held, into `fresh_handle`, `read_header_with_flags`, `skip_entry` and the other helpers, which then call UnRAR without locking again. Effort: moderate, with signature changes across the internals of `src/ffi/wrapper.rs`. Blast radius: that file only, and the sentinel and its diagnostic stay as they are. RAR operations then never overlap, which costs no throughput because their FFI calls already never run concurrently. Reversible. Record: an AD-0019 amendment, since its outcome "Lock scope is the individual `unsafe` block" changes.
+- **Dedicated worker thread** (source: AD-0019 amendment of 2026-09-05, Considered Option 5). Run every UnRAR call on one thread and send it whole operations. Effort: large, touching cancellation, progress callbacks, the sentinel and the synchronous open contract. A worker-process pool would also lift the throughput limit, at greater cost. Record: its own record, which the amendment requires. Fixes this item as a side effect.
+- **Keep per-call scope and document** (proposed by reopen). State in AD-0019 and the RAR documentation that using RAR from several threads at once can misreport error kinds. Effort: small. Leaves the defect in place, and goes against AD-0019's own driver that callers should not need to know RAR is special, and against AD-0072 (the record stating that one uniform interface across formats is the product). Record: an AD-0019 amendment.
+
+Open question: which way the lock should cover a whole operation, and what happens to the same-thread re-entrancy diagnostic. The owner answers it.
+
+### Reassessment on 2026-11-26
+
+An operation-wide lock gives a stronger serialization boundary and requires a defined re-entry
+policy. More precise error ownership could preserve the current per-call lock and needs a separate
+contract with the SDK. Keeping the current boundary preserves the implementation and leaves the
+documented limitation. The owner's comment defers this decision until December 2026.
+
+### Evidence
+
+- src/ffi/wrapper.rs: `static UNRAR_LOCK: Mutex<()> = Mutex::new(());` and doc "The lock is acquired at small scopes (one `unsafe { ffi_call() }` each)"
+- src/ffi/wrapper.rs `unrar_lock()`: `if IN_UNRAR.get() { return Err(ArchiveError::operation_blocked(... "re-entrant UnRAR access detected ..."`
+- docs/records/AD-0019-unrar-process-wide-mutex.md: "Lock scope is the individual `unsafe` block (not the surrounding method) so that re-entrant paths through `fresh_handle()` do not self-deadlock."
+- docs/records/AD-0019-unrar-process-wide-mutex.md, Amendment (2026-09-05): "Considered Option 5 (a dedicated UnRAR worker thread, or a worker-process pool) is reopened"
+- docs/architecture/insight/unrar-file-bridge.md section F1: "`UNRAR_LOCK` serialises UnRAR calls but does not isolate their error state"
+- ticket b614375a: "got: Format { format: Some(Rar), message: \"UnRAR error code: 21\" }"; 1/3 runs failed before serialising, 0/10 after
+- `#[serial_test::file_serial(rar)]`: 158 uses across 35 files under src/ and tests/ at 4cadcef; 174 across 36 at 4c0705c
+- Cargo.toml: `rust-version = "1.93"`; `std::sync::ReentrantLock` is `#[unstable(feature = "reentrant_lock", issue = "121440")]`
+- ticket 6830d822 (sticky error code, single thread), ticket 5c74fd19 (split-file double count), ticket 9b933d97 (process-wide effects outside the lock)
+
+## Set directory modification times in the Windows archive rewrite tests
+
+- **Type:** 3
+- **Blocked by:** The owner must lift the Windows work hold and make a native Windows verification run available.
+- **Sources:** ticgit:aa95a7da-0636-4bf1-9c74-ba99f0a24168
+- **First seen:** 2026-11-25
+- **Last seen:** 2026-11-25
+
+### Description
+
+The rewrite tests set the modification time on a fixture directory through `File::open`. The ticket identifies this setup as incompatible with opening a Windows directory for timestamp changes. A native run is needed to confirm the failure and verify the selected test change.
+
+### Background
+
+The archive rewrite tests create a source directory and give it a known modification time. They then rewrite the archive and inspect the retained directory entry. This catches accidental replacement of the source timestamp by a writer default. The fixture helper calls `File::open` on that directory before calling `set_modified`. The ticket explains that Windows needs a directory handle opened with permission to change attributes. A fixture setup failure would stop the tests before they reach the archive rewrite. The underlying rewrite finding R0003-0010 and this Windows setup issue have separate tickets. The ZIP rewrite change in commit `c556824` changed the assertion to compare against the source listing and still uses the same fixture setup. The holder of the platform-work decision must lift the existing hold. A native Windows run is also required to establish that the fixture setup and assertions work there. This is type 3 because those prerequisites are outside the test's implementation.
+
+### Options
+
+- Use a Windows-capable directory open for the fixture (source: ticket aa95a7da). Keep the known timestamp and its assertions on Windows. The change stays in test setup and needs a native run.
+- Condition the fixture stamp and fixed-time assertion on the platforms that can set it (source: ticket aa95a7da). Keep the before-and-after listing check everywhere. This uses less test setup code on Windows and drops the fixed-time evidence there.
+- Wait for native Windows verification (source: the ticket's blocking comment). Keep the full check pending until the owner authorizes Windows work and a host is available.
+
+### Evidence
+
+- `tests/modification_rewrite_test.rs`, `source_tree`, calls `File::open(&kept)` before `set_modified(dir_mtime())`.
+- Ticket `aa95a7da-0636-4bf1-9c74-ba99f0a24168` records the Windows handle requirements and the hold. Commit `c556824` records the ZIP rewrite timing change.
+
 ## Verify RAR fractional-second extraction on Intel macOS
 
 - **Current implementation:** Rust applies the timestamp to the output handle after decoding. The SDK-only path described below was the one checked by the November 18 sweep. Intel macOS runtime verification is still required.
@@ -1506,7 +1810,7 @@ The question for the owner: should the gate refuse any artifacts directory that 
 - **Blocked by:** an Intel macOS runner or an authorized working x86_64 execution environment
 - **Sources:** ticgit:b81fcef0-8610-4401-bbc4-7530e3fd5d97
 - **First seen:** 2026-10-19
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1538,7 +1842,7 @@ First obtain runtime evidence and the existing supported deployment constraint. 
 - **Blocked by:** Ticket a4071277's filer. The ticket is `blocked` on "upstream crate APIs ... cannot hand out an owned entry reader", which AD-0035's 2026-09-05 amendment withdrew as the blocker of DEF-004, and nothing in the tree waits on upstream for the rewritten criterion. Only the owned-pull-reader reading of the ticket is still blocked upstream (`sevenz-rust2` 0.22.2 hands out entry readers only inside a callback).
 - **Sources:** ticgit:a4071277-3184-4a9c-9819-fc29205345da, docs/project/stub-manifest.md#DEF-004
 - **First seen:** 2026-08-04
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1574,7 +1878,7 @@ DEF-004 is a row in `docs/project/stub-manifest.md`, the register of deferred or
 - **Blocked by:** Ticket 3f7dfa37 (state blocked) bundles item 6 with item 5 and is this item's only owner; closing or narrowing it is its filer's call, and OI-0076-003 in docs/project/open-issues.md, which /reopen does not edit, still lists item 6 as open.
 - **Sources:** ticgit:3f7dfa37-4ca0-47a7-bd02-7660e1244253, docs/project/open-issues.md#OI-0076-003
 - **First seen:** 2026-08-04
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1621,7 +1925,7 @@ Every closeout route must also record the existing item-5 accept-and-document ru
 - **Blocked by:** The owner's standing instruction to defer non-macOS work (Windows platform work deferred 2026-09-05; the Windows lane on hold since 2026-09-01). It clears when the owner calls Windows work back in.
 - **Sources:** ticgit:0fa86dc7-eeaa-44b8-bf71-256ae1e3a93b, docs/project/open-issues.md#OI-0065-001
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1658,7 +1962,7 @@ Ticket 0fa86dc7 was filed on 2026-09-03 while an unrelated change (Required Acti
 - **Blocked by:** The ticket's filer has to close ticket 05e2dea4. DCR-015's 2026-09-05 amendment reserves that close to the filer, and /reopen does not close tickets.
 - **Sources:** ticgit:05e2dea4-de8f-4457-b4ff-fb364740dfa3, docs/records/DCR-015-in-place-offset-opens-for-rar-and-sevenz.md (Follow-through), docs/architecture/mvp-scope.md
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1693,7 +1997,7 @@ DEF-001 is a deferral in `docs/project/stub-manifest.md` (DEF-nnn = a stub-manif
 - **Blocked by:** The owner's standing ruling (Review 0080 gate, 2026-07-17) that cross-compilation is out of scope before v2; it clears when the owner lifts it or v2 planning takes it up. Linking a cross-built Linux binary also needs a Linux sysroot or container, whose use the owner deferred on 2026-09-03.
 - **Sources:** ticgit:ffccd4e8-515b-4dd9-9976-3bb992e0fb55, docs/project/open-issues.md#OI-0080-001
 - **First seen:** 2026-08-04
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1728,7 +2032,7 @@ This is OI-0080-001 (an OI is an entry in `docs/project/open-issues.md`, the pro
 - **Blocked by:** The owner's standing instruction to defer non-macOS work: `src/external/rar/` compiles on nothing on this host. It clears when the owner calls Windows work back in.
 - **Sources:** ticgit:e0c7486e-86ce-4405-a089-9f802b997eb4
 - **First seen:** 2026-09-10
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1760,7 +2064,7 @@ _Held at its pre-2026-10-16 level of detail under the owner's security ruling; t
 - **Blocked by:** A Linux host for the Unix runtime evidence and a Windows host for the wide-character work, each producing a recorded release-gate run under docs/verification/ (AD-0070), plus the owner's call lifting the standing deferral of non-macOS work; the Windows half additionally waits on ticket 0fa86dc7 (the crate does not type-check for Windows with libarchive) and OI-0065-001 (libarchive discovery on Windows).
 - **Sources:** ticgit:60ff23d2-fd91-4c3e-b475-78a3c991f083, docs/project/open-issues.md#OI-0075-001 (Status narrowed 2026-10-09; last Verification box), docs/project/open-issues.md#OI-0076-001 (RA4 compile-verified only; path_to_cstring cfg(not(unix)) arm)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1799,7 +2103,7 @@ OI-0075-001 ("Non-UTF-8 path fidelity across backends") and OI-0076-001 ("Non-UT
 - **Blocked by:** Removal of the deprecated legacy `Archive` facade so the typed v2 handles are the only facade; that removal waits on ticket 7dd69d12 (five methods with no v2 counterpart) and a deprecation cycle, and no ticket owns it.
 - **Sources:** ticgit:84b324d1-ad74-423b-9498-3ceda4ab5bf1, docs/project/open-issues.md#OI-0069-002
 - **First seen:** 2026-08-04
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1837,8 +2141,9 @@ The second route also clears the blocker itself: it removes the dependency on th
 - **Verified:** yes — gated register (indy-review-gate route or approved design baseline); reopen re-confirmed the source still lists it 2026-08-12
 - **Blocked by:** Ownership: the owner ruled on 2026-09-03 that the migration is tracked externally (codex) and is not agent work in this repository. It clears only if the external effort stalls or hands the work back, recorded as a dated note on ticket 2fe44544.
 - **Sources:** ticgit:2fe44544-99d0-48ea-9e7e-9bea63985bcb
+- **TicGit status:** in progress, assigned to `developer@yongjoon.net` for the external migration.
 - **First seen:** 2026-08-04
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1870,7 +2175,7 @@ Ticket 2fe44544, "Migrate docs bundle to OKF v0.2", tracks moving this repositor
 - **Blocked by:** The owner's hold of 2026-09-01 on the opt-in, recorded as MADR-0027's 2026-09-02 amendment and on ticket 2c54e53e. Only the owner lifting it clears it.
 - **Sources:** ticgit:2c54e53e-4ca0-4b32-ba26-aee055befb6a, docs/project/open-issues.md#OI-0081-006, docs/project/implementation-slice-checklists.md (Slice 3)
 - **First seen:** 2026-08-04
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1908,7 +2213,7 @@ OI-0081-006 is the entry in `docs/project/open-issues.md` that tracks shipping e
 - **Blocked by:** A Linux host or container on which the owner runs `scripts/release-gate.sh` and commits the record under `docs/verification/` (AD-0070 condition 2) — deferred by the owner's 2026-09-03 instruction to hold work that needs a non-macOS host until called for; the gate's machine-specific default artifacts path (ticket cb344fde) must be overridden with `--artifacts` or fixed before such a run.
 - **Sources:** ticgit:0feec95e-136d-4a75-ba91-5adf9f2f5c32, docs/architecture/mvp-scope.md (Platform Status: Linux), docs/project/intake.md (Explicit Non-Goals: Windows/Linux production-grade support)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1951,7 +2256,7 @@ Clearing it from this repository alone is not possible: a macOS run cannot satis
 - **Blocked by:** Ticket 7dd69d12 (five `Archive` methods with no v2 counterpart: add them to the v2 handles or record that each is deliberately not carried over), and a released version (0.5.0 per the CHANGELOG) that ships the `#[deprecated]` attributes first, since the deprecation and the removal must not ride one release.
 - **Sources:** ticgit:3eb4c5dc-ae44-447e-8d1c-d1cd34aaad49, docs/records/DCR-004-oi-0076-004-v2-api-parity-and-drop-ownership.md (Migration / Follow-up), docs/records/AD-0053-r0068-group-d-architectural-pass-design-baseline.md (D2 migration step 4)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -1995,7 +2300,7 @@ Clearing it here is not available: removal cannot precede a released deprecation
 - **Blocked by:** An owner-invoked release-gate run on a Windows host, recorded under docs/verification/ per AD-0070, which the owner has deferred along with all non-macOS work; a full-feature run additionally waits on ticket 0fa86dc7 and OI-0065-001.
 - **Sources:** ticgit:3b7bf0f4-e9aa-465e-9938-0f23e29fbabd, docs/project/open-issues.md#OI-0081-005 (Verification box)
 - **First seen:** 2026-10-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -2032,7 +2337,7 @@ OI-0081-005 ("Windows self-ingestion file identity") is an open-issues entry (OI
 - **Blocked by:** Platform and owner instruction: the defect is in a `cfg(not(unix))` branch that can be neither observed nor tested on the macOS host, and the owner's standing instruction defers non-macOS work (Windows platform work deferred 2026-09-05). It clears when the owner calls Windows work back in and a Windows host is available.
 - **Sources:** ticgit:dbe6adc0-51c1-4d0f-815d-3aeda9c341de, docs/project/open-issues.md#OI-0002-001
 - **First seen:** 2026-09-09
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -2063,7 +2368,7 @@ OI-0002-001 is an entry in `docs/project/open-issues.md` from Review 0002 (findi
 - **Blocked by:** The owner's 2026-09-01 ruling that both remaining items stay deferred while present exposure is zero, plus the standing owner deferral of Windows-dependent work. Either lifting clears it. The module also compiles on nothing on the macOS dev host, so the work could not be built or tested here in any case.
 - **Sources:** ticgit:e69bb2e8-7fb9-4d1d-8d50-efcff1fb7e5d, docs/project/open-issues.md#OI-0076-006
 - **First seen:** 2026-08-04
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -2098,7 +2403,7 @@ OI-0076-006 is an entry in `docs/project/open-issues.md` raised by Review 0076 a
 - **Blocked by:** Stable `std` exposes no Windows file-identity accessor (`windows_by_handle` is still unstable), and the owner deferred Windows-target work on 2026-09-01, to be triggered explicitly by the owner.
 - **Sources:** ticgit:101349cb-dff1-4709-8011-5074287d8bf0, docs/project/open-issues.md#OI-0001-002
 - **First seen:** 2026-09-13
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -2130,7 +2435,7 @@ _Held at its pre-2026-10-16 level of detail under the owner's security ruling; t
 - **Blocked by:** the owner's standing hold on Windows and Linux work (Windows work on hold since 2026-09-01; non-macOS work deferred 2026-09-03), and a Windows host on which to reproduce the failure and verify the fix
 - **Sources:** ticgit:14ae521e-deab-4c16-96c3-19764d587243, reviews/0003.md#R0003-0005
 - **First seen:** 2026-11-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
@@ -2172,7 +2477,7 @@ The question to answer, by the owner: does the hold on Windows work cover a chan
 - **Blocked by:** the owner's standing hold on Windows and Linux work (Windows work on hold since 2026-09-01; non-macOS work deferred 2026-09-03), and a Windows host on which to reproduce and verify
 - **Sources:** ticgit:7cedc05d-dabf-489b-b644-44155fef2d3e, reviews/0003.md#R0003-0025
 - **First seen:** 2026-11-18
-- **Last seen:** 2026-11-18
+- **Last seen:** 2026-11-25
 
 ### Description
 
