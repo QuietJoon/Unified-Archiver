@@ -1475,7 +1475,7 @@ impl ArchiveState {
                             .metadata()
                             .map_err(|e| ArchiveError::io("backup", &self.path, e))?
                             .permissions();
-                        std::fs::set_permissions(&backup_path, perms)
+                        dst.set_permissions(perms)
                             .map_err(|e| ArchiveError::io("backup", &backup_path, e))?;
                     }
                     #[cfg(not(unix))]
