@@ -42,6 +42,7 @@ pub const ERAR_BAD_PASSWORD: c_int = 24;
 // Open modes
 pub const RAR_OM_LIST: c_uint = 0;
 pub const RAR_OM_EXTRACT: c_uint = 1;
+pub const RAR_OM_LIST_INCSPLIT: c_uint = 2;
 
 // Process operations
 pub const RAR_SKIP: c_int = 0;

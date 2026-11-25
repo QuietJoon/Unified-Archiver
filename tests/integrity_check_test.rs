@@ -81,6 +81,15 @@ fn test_integrity_check_damaged_solid_rar_is_incomplete() {
     }
 }
 
+#[cfg(feature = "rar-support")]
+#[test]
+#[serial_test::file_serial(rar)]
+fn test_listing_a_damaged_solid_rar_still_reads_all_headers() {
+    let path = "tests/fixtures/integrity_solid_damaged.rar";
+    let archive = Archive::open(path).expect("open solid RAR");
+    assert_eq!(archive.list_files().expect("list headers only").len(), 4);
+}
+
 #[cfg(all(feature = "integrity", feature = "rar-support"))]
 #[test]
 #[serial_test::file_serial(rar)]

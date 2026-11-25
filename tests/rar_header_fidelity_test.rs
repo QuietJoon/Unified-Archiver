@@ -77,8 +77,8 @@ fn a_long_entry_name_is_not_truncated() {
 /// R0002-0026: an archived mode-000 file must still be readable into memory.
 ///
 /// The memory path stages the entry into a private temp dir and reopens it.
-/// It asked for permission preservation, so `finalize_staged_file` put the
-/// archived mode back on that staging file — and mode 000 denies the owner, so
+/// It previously asked for permission preservation and the extractor put the
+/// archived mode on that staging file. Mode 000 denies the owner, so
 /// the reopen failed with `PermissionDenied` after the decompression had
 /// already succeeded. Measured before the fix:
 /// `I/O error during open_extracted: ... (Permission denied (os error 13))`.

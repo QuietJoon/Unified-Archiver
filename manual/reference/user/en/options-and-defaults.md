@@ -72,10 +72,9 @@ documentation:
   file's default mode.
 - **7z** — applied when the archive stores a Unix mode in the upper half of the attribute field
   (the p7zip convention).
-- **RAR / RAR5** — honoured as an opt-out, on Unix only. The UnRAR library stamps the entry's mode
-  on the file it writes. With `false` the extractor then resets the file to its own `0o600`
-  staging mode; with `true` it keeps the mode UnRAR applied. On other platforms the flag makes no
-  difference for this backend.
+- **RAR / RAR5** — restores archived Unix mode bits on files and explicit directory entries on
+  Unix. A file keeps the private staging mode when permission preservation is disabled or the
+  archive carries no Unix mode. Directory modes are applied after all children have been written.
 - **libarchive-backed** (TAR family, ISO, standalone compressed streams) — honoured through
   `ARCHIVE_EXTRACT_PERM`.
 
@@ -87,9 +86,8 @@ Modification times on extracted files:
 
 - **ZIP** — the DOS-precision (two-second) modification time is applied to each extracted file.
 - **7z** — the NT-time modification timestamp is applied when the archive carries one.
-- **RAR / RAR5** — honoured as an opt-out, on every platform. The UnRAR library stamps the
-  archived modification time on the file it writes. With `false` the extractor overwrites it with
-  the current time after the write; with `true` the archived time stays.
+- **RAR / RAR5** — restores archived modification times on files and explicit directory entries
+  when enabled. A directory's archived time is set after the last child is written.
 - **libarchive-backed** — honoured through `ARCHIVE_EXTRACT_TIME`.
 
 The native Rust backends restore only the modification time. Accessed and created times are

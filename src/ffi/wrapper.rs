@@ -18,8 +18,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::common::normalize_path;
-use tempfile::NamedTempFile;
+use super::common::{
+    AtomicOutputFile, DeferredDirectoryMetadata, apply_deferred_directory_metadata,
+    apply_preserved_metadata, normalize_path, verify_exact_mtime,
+};
 
 /// Seconds between Windows FILETIME epoch (1601-01-01) and Unix epoch (1970-01-01)
 const FILETIME_UNIX_EPOCH_DIFF_SECS: u64 = 11_644_473_600;
@@ -434,7 +436,15 @@ impl UnrarArchive {
     /// callback is never asked and the payload path needs the password set
     /// the ordinary way.
     pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> Result<Self> {
-        let archive = Self::open_with_mode_and_password(path, RAR_OM_EXTRACT, Some(password))?;
+        Self::open_in_mode_with_password(path, RAR_OM_EXTRACT, password)
+    }
+
+    fn open_in_mode_with_password(
+        path: impl AsRef<Path>,
+        mode: c_uint,
+        password: &str,
+    ) -> Result<Self> {
+        let archive = Self::open_with_mode_and_password(path, mode, Some(password))?;
 
         let c_password = CString::new(password)
             .map_err(|_| ArchiveError::password("Password contains null byte"))?;
@@ -559,6 +569,10 @@ impl UnrarArchive {
     /// oversight: closing it would mean checking identity inside the
     /// volume-change callback against a snapshot that does not exist yet.
     fn fresh_handle(&self, op: &'static str) -> Result<Self> {
+        self.reopen_in_mode(op, RAR_OM_EXTRACT)
+    }
+
+    fn reopen_in_mode(&self, op: &'static str, mode: c_uint) -> Result<Self> {
         // Pre-open half. libarchive, ZIP and 7z all revalidate *before*
         // handing the pathname to their native opener; UnRAR used to be
         // the one backend that opened first and compared afterwards, and
@@ -580,9 +594,9 @@ impl UnrarArchive {
         }
 
         let mut fresh = if let Some(pw) = self.password.as_ref() {
-            Self::open_with_password(&self.path, pw.as_str())?
+            Self::open_in_mode_with_password(&self.path, mode, pw.as_str())?
         } else {
-            Self::open(&self.path)?
+            Self::open_with_mode(&self.path, mode)?
         };
         // A re-open of an in-place SFX handle is still an in-place handle.
         // The native side does not care — it re-derives the payload start
@@ -706,6 +720,47 @@ impl UnrarArchive {
         }
     }
 
+    /// Classify the header the caller just read for a positional listing
+    /// walk: `Some(index)` is the listing index it consumes, and `None`
+    /// means it was a continuation header that has already been skipped with
+    /// `RAR_SKIP`.
+    ///
+    /// 3b4d15: a continuation header is the same file resumed in the
+    /// next volume, not another entry. `walk_entries` folds these into
+    /// their predecessor, so the cached listing counts one entry where
+    /// UnRAR reports one header per volume — and every positional walk has to
+    /// fold them the same way or its index runs ahead of that listing.
+    ///
+    /// They only reach a walk when an entry is SKIPPED rather than
+    /// extracted: `ExtractCurrentFile` merges the volumes itself and
+    /// consumes every part, while `ProcessFile`'s `RAR_SKIP` branch on
+    /// a non-solid archive calls `MergeArchive(..,'L')` and returns
+    /// positioned on the next volume's header. Counting that header
+    /// would make the caller's drift guard report a rewrite that never
+    /// happened, for an archive `unrar t` calls healthy.
+    ///
+    /// `*next_index > 0` mirrors `walk_entries`' "nothing to fold into"
+    /// case: a continuation as the very first header means the caller
+    /// opened a middle volume directly, and there it stands alone.
+    ///
+    /// Any other header consumes `*next_index`, which is returned and then
+    /// advanced. Reading the header stays with the caller, so its
+    /// cancellation polls and progress checkpoints still run once per raw
+    /// header, continuation headers included.
+    fn skip_continuation_or_index(
+        &self,
+        flags: c_uint,
+        next_index: &mut usize,
+    ) -> Result<Option<usize>> {
+        if flags & RHDF_SPLITBEFORE != 0 && *next_index > 0 {
+            self.skip_entry()?;
+            return Ok(None);
+        }
+        let index = *next_index;
+        *next_index += 1;
+        Ok(Some(index))
+    }
+
     /// [`Self::unrar_error`] for the two walk calls — a header read and a
     /// `RAR_SKIP` — in which the SDK moves on to the next volume when the
     /// current one ends (ticgit f8a4c499).
@@ -767,7 +822,10 @@ impl UnrarArchive {
     ) -> Result<std::sync::Arc<Vec<ArchiveEntry>>> {
         self.listing
             .get_or_try_init(|| {
-                let walk = self.fresh_handle(crate::error::ops::LIST_FILES)?;
+                // Listing skips packed payloads even in solid archives, while
+                // including split headers for compressed-size accounting.
+                let walk =
+                    self.reopen_in_mode(crate::error::ops::LIST_FILES, RAR_OM_LIST_INCSPLIT)?;
                 let entries = walk.walk_entries(budget)?;
                 // ticgit f8a4c499: the volumes this walk crossed into, as the
                 // walk handle's callback heard UnRAR report them, spelled as
@@ -1074,9 +1132,9 @@ impl UnrarArchive {
     /// are materialized; RAR's sequential format means non-selected entries
     /// are still traversed but their payload is skipped.
     ///
-    /// `preserve_permissions` / `preserve_times == false` are honoured by
-    /// normalising the staged file after UnRAR writes it (R0080-0023), and
-    /// `max_file_size` / `max_total_size` bound the actual decoded bytes
+    /// Rust applies the selected metadata to staged files and defers directory
+    /// metadata until their children are installed. `max_file_size` /
+    /// `max_total_size` bound the actual decoded bytes
     /// per entry and archive-wide from inside the UnRAR data callback
     /// (R0080-0008 / R0080-0022).
     ///
@@ -1148,7 +1206,7 @@ impl UnrarArchive {
             max_total_size,
         );
         let mut entry_idx: usize = 0;
-        let mut historical_directories = Vec::new();
+        let mut pending_directories = Vec::new();
 
         while let Some(RarHeaderDetails {
             entry,
@@ -1159,34 +1217,9 @@ impl UnrarArchive {
             // Rate-limited cancellation check before extracting.
             ctx.poll_between_entries()?;
 
-            // 3b4d15: a continuation header is the same file resumed in the
-            // next volume, not another entry. `walk_entries` folds these into
-            // their predecessor, so the cached listing counts one entry where
-            // UnRAR reports one header per volume — and this walk has to fold
-            // them the same way or its index runs ahead of that listing.
-            //
-            // They only reach this walk when an entry is SKIPPED rather than
-            // extracted: `ExtractCurrentFile` merges the volumes itself and
-            // consumes every part, while `ProcessFile`'s `RAR_SKIP` branch on
-            // a non-solid archive calls `MergeArchive(..,'L')` and returns
-            // positioned on the next volume's header. Counting that header
-            // would make the drift guard below report a rewrite that never
-            // happened, for an archive `unrar t` calls healthy.
-            //
-            // `entry_idx > 0` mirrors `walk_entries`' "nothing to fold into"
-            // case: a continuation as the very first header means the caller
-            // opened a middle volume directly, and there it stands alone.
-            if flags & RHDF_SPLITBEFORE != 0 && entry_idx > 0 {
-                fresh.skip_entry()?;
+            let Some(current_idx) = fresh.skip_continuation_or_index(flags, &mut entry_idx)? else {
                 continue;
-            }
-
-            // Selection filter: skip entries whose positional index is not in
-            // the set (RAR requires sequential traversal; non-selected entries
-            // are skipped with RAR_SKIP rather than reopening the archive per
-            // entry).
-            let current_idx = entry_idx;
-            entry_idx += 1;
+            };
 
             // R0001-0019 drift guard: every consumed positional index
             // must still name the entry the cached listing (and
@@ -1195,20 +1228,12 @@ impl UnrarArchive {
             // is refused even for indices this call would otherwise
             // skip. Extends the OI-0076-002 single-entry guard to the
             // bulk walk.
-            match listing.get(current_idx) {
-                Some(expected) if expected.path == entry.path => {}
-                Some(expected) => {
-                    return Err(listing_drift_mismatch(
-                        current_idx,
-                        &expected.path,
-                        &entry.path,
-                    ));
-                }
-                // More live entries than the validated listing — the
-                // archive grew on disk after listing.
-                None => return Err(listing_drift_extra(current_idx, listing.len())),
-            }
+            check_listing_slot(&listing, current_idx, &entry.path)?;
 
+            // Selection filter: skip entries whose positional index is not in
+            // the set (RAR requires sequential traversal; non-selected entries
+            // are skipped with RAR_SKIP rather than reopening the archive per
+            // entry).
             if let Some(sel) = selection
                 && !sel.contains(&current_idx)
             {
@@ -1251,37 +1276,29 @@ impl UnrarArchive {
             if entry.is_file() {
                 ctx.begin_file(max_file_size);
                 unrar_extract_atomic(
-                    fresh.handle,
+                    &fresh,
                     &safe_path,
                     overwrite,
-                    &self.path,
                     crate::error::ops::EXTRACT_ALL,
                     preserve_permissions,
                     preserve_times,
+                    &entry,
                     historical_filetime,
-                    Some(&mut ctx),
-                    fresh.callback_context_ptr(),
+                    &mut ctx,
                 )?;
                 ctx.finish_file(entry.size.unwrap_or(0));
             } else {
-                // Directories — let UnRAR create them (via RAR_EXTRACT to the
-                // path). No payload, so no callback / cap accounting is needed.
-                // AD 0064 Option A: this is a real filesystem destination, so
-                // it must carry the destination's raw bytes (Unix) / UTF-16
-                // code units (Windows). `to_string_lossy` had UnRAR create a
-                // *different* directory than the file branch above extracts
-                // that directory's entries into.
-                let dest_name = UnrarDestName::new(&safe_path)?;
-                unsafe {
-                    let _guard = unrar_lock()?;
-                    let result = dest_name.process(fresh.handle, RAR_EXTRACT);
-                    if result != ERAR_SUCCESS {
-                        return Err(self.unrar_error(result));
-                    }
+                create_output_directory(&safe_path)?;
+                let mode = preserve_permissions.then_some(entry.permissions).flatten();
+                let modified =
+                    rar_destination_mtime(&entry, historical_filetime, preserve_times, &safe_path)?;
+                if mode.is_some() || modified.is_some() {
+                    pending_directories.push(
+                        DeferredDirectoryMetadata::capture(safe_path, mode, modified)?
+                            .with_exact_mtime(historical_filetime.is_some()),
+                    );
                 }
-                if preserve_times && let Some(ticks) = historical_filetime {
-                    historical_directories.push((safe_path, ticks));
-                }
+                fresh.skip_entry()?;
                 ctx.advance_declared(entry.size.unwrap_or(0));
             }
         }
@@ -1298,12 +1315,7 @@ impl UnrarArchive {
 
         // Installing a child changes its parent's mtime. Restore directories
         // after all payloads have been installed, not at their header position.
-        for (path, ticks) in historical_directories.into_iter().rev() {
-            ctx.poll_between_entries()?;
-            let directory = std::fs::File::open(&path)
-                .map_err(|e| ArchiveError::io("open_directory", path.clone(), e))?;
-            restore_historical_mtime(&directory, &path, ticks)?;
-        }
+        apply_deferred_directory_metadata(&mut pending_directories, || ctx.poll_between_entries())?;
 
         // R0070-0038: honor cancellation in the final callback the
         // same way the per-entry path does.
@@ -1346,6 +1358,7 @@ impl UnrarArchive {
         preserve_permissions: bool,
         preserve_times: bool,
     ) -> Result<std::path::PathBuf> {
+        let mut ctx = UnrarExtractContext::new(crate::error::ops::EXTRACT_FILE, None, 0, None);
         // R1: the declared size the core now reports is only of interest to
         // the staging-to-memory path; the disk path keeps its `PathBuf`
         // contract unchanged.
@@ -1356,7 +1369,7 @@ impl UnrarArchive {
             preserve_permissions,
             preserve_times,
             crate::error::ops::EXTRACT_FILE,
-            None,
+            &mut ctx,
         )
         .map(|(path, _declared)| path)
     }
@@ -1364,10 +1377,10 @@ impl UnrarArchive {
     /// Shared single-file extraction core behind
     /// [`Self::extract_file_with_options`] and
     /// [`Self::extract_to_memory_with_limit`]. `op` labels errors for the
-    /// calling operation (R0081-0068); `ctx`, when `Some`, carries a per-entry
-    /// byte cap (and/or cancellation) that can abort decoding mid-stream
-    /// (R0081-0065). The atomic extraction helper installs a callback context
-    /// even without a cap so missing-volume requests retain their typed error.
+    /// calling operation (R0081-0068); `ctx` is installed for the decode and
+    /// can carry a per-entry byte cap (and/or cancellation) that aborts
+    /// decoding mid-stream (R0081-0065). Callers pass one even without a cap,
+    /// so missing-volume requests retain their typed error.
     ///
     /// R1: returns the written path **and** the header's declared unpacked
     /// size (`None` when the header carries none), so the staging-to-memory
@@ -1382,7 +1395,7 @@ impl UnrarArchive {
         preserve_permissions: bool,
         preserve_times: bool,
         op: &'static str,
-        ctx: Option<&mut UnrarExtractContext<'_>>,
+        ctx: &mut UnrarExtractContext<'_>,
     ) -> Result<(std::path::PathBuf, Option<u64>)> {
         // OI-0076-002: resolve through the shared single-entry gate
         // first — existence, uniqueness, and link/directory policy live
@@ -1411,30 +1424,11 @@ impl UnrarArchive {
                     flags,
                     historical_filetime,
                 }) => {
-                    // 3b4d15: a continuation header is the same file resumed in the
-                    // next volume, not another entry. `walk_entries` folds these into
-                    // their predecessor, so the cached listing counts one entry where
-                    // UnRAR reports one header per volume — and this walk has to fold
-                    // them the same way or its index runs ahead of that listing.
-                    //
-                    // They only reach this walk when an entry is SKIPPED rather than
-                    // extracted: `ExtractCurrentFile` merges the volumes itself and
-                    // consumes every part, while `ProcessFile`'s `RAR_SKIP` branch on
-                    // a non-solid archive calls `MergeArchive(..,'L')` and returns
-                    // positioned on the next volume's header. Counting that header
-                    // would make the drift guard below report a rewrite that never
-                    // happened, for an archive `unrar t` calls healthy.
-                    //
-                    // `entry_idx > 0` mirrors `walk_entries`' "nothing to fold into"
-                    // case: a continuation as the very first header means the caller
-                    // opened a middle volume directly, and there it stands alone.
-                    if flags & RHDF_SPLITBEFORE != 0 && entry_idx > 0 {
-                        fresh.skip_entry()?;
+                    let Some(current_idx) =
+                        fresh.skip_continuation_or_index(flags, &mut entry_idx)?
+                    else {
                         continue;
-                    }
-
-                    let current_idx = entry_idx;
-                    entry_idx += 1;
+                    };
                     if current_idx != target_id {
                         // Skip this file
                         fresh.skip_entry()?;
@@ -1474,14 +1468,15 @@ impl UnrarArchive {
                     //
                     // The cap read here is `ctx.entry_cap`, i.e.
                     // `min(per-entry budget, remaining archive budget)` as
-                    // `begin_file` computed it. For the single-entry paths
-                    // that is exactly the caller's stream/memory budget; a
-                    // future caller that constructs a context carrying a
+                    // `begin_file` computed it. On the memory-staging path
+                    // (which also serves the stream route) that is exactly
+                    // the caller's stream/memory budget. The disk path's
+                    // context never calls `begin_file`, so its cap is `None`
+                    // and the disk path skips this check. A future caller that constructs a context carrying a
                     // `total_remaining` would have the pre-check judge
                     // against the combined budget, which is the correct
                     // conservative reading.
-                    if let Some(c) = ctx.as_deref()
-                        && let (Some(cap), Some(declared)) = (c.entry_cap, entry.size)
+                    if let (Some(cap), Some(declared)) = (ctx.entry_cap, entry.size)
                         && declared > cap
                     {
                         return Err(ArchiveError::OperationBlocked {
@@ -1509,16 +1504,15 @@ impl UnrarArchive {
                     }
 
                     unrar_extract_atomic(
-                        fresh.handle,
+                        &fresh,
                         &safe_path,
                         overwrite,
-                        &self.path,
                         op,
                         preserve_permissions,
                         preserve_times,
+                        &entry,
                         historical_filetime,
                         ctx,
-                        fresh.callback_context_ptr(),
                     )?;
                     // R1: hand the header's declaration back so the caller
                     // can hold the staged payload to it.
@@ -1609,15 +1603,12 @@ impl UnrarArchive {
         // budget aborts the decode mid-stream (via the `UCM_PROCESSDATA`
         // callback) instead of only rejecting the finished tempfile after it
         // has been fully written to disk. No progress callback and no
-        // archive-wide budget here — just the per-entry cap. `None` keeps the
-        // decode unbounded; the atomic helper still records volume errors.
+        // archive-wide budget here — just the per-entry cap. `None` leaves the
+        // decode unbounded.
         // R5 (ti-581bcda4): `op`, so a cap abort raised while serving
         // `extract_to_stream` is labelled with that operation.
-        let mut cap_ctx = max_bytes.map(|cap| {
-            let mut c = UnrarExtractContext::new(op, None, 0, None);
-            c.begin_file(Some(cap));
-            c
-        });
+        let mut ctx = UnrarExtractContext::new(op, None, 0, None);
+        ctx.begin_file(max_bytes);
 
         // Extract and trust the path the core returns — UnRAR may normalise
         // the entry path differently from the caller's spelling, so
@@ -1643,15 +1634,8 @@ impl UnrarArchive {
         // `finalize_staged_file` keeps the 0o600 staging default instead.
         // Disk extraction, which produces a file the user will actually see,
         // still preserves.
-        let (extracted_path, declared_from_listing) = self.extract_file_core(
-            file_path,
-            temp_dir.path(),
-            true,
-            false,
-            true,
-            op,
-            cap_ctx.as_mut(),
-        )?;
+        let (extracted_path, declared_from_listing) =
+            self.extract_file_core(file_path, temp_dir.path(), true, false, true, op, &mut ctx)?;
         let mut file = std::fs::File::open(&extracted_path)
             .map_err(|e| ArchiveError::io("open_extracted", extracted_path.clone(), e))?;
 
@@ -1763,14 +1747,9 @@ impl UnrarArchive {
                 // from, i.e. it changed on disk.
                 return Err(listing_drift_eof(entry_idx, target_id + 1));
             };
-            // Same continuation fold as every other walk (3b4d15): a
-            // continuation header is the file resumed, not another entry.
-            if flags & RHDF_SPLITBEFORE != 0 && entry_idx > 0 {
-                fresh.skip_entry()?;
+            let Some(current_idx) = fresh.skip_continuation_or_index(flags, &mut entry_idx)? else {
                 continue;
-            }
-            let current_idx = entry_idx;
-            entry_idx += 1;
+            };
             if current_idx != target_id {
                 fresh.skip_entry()?;
                 continue;
@@ -1789,24 +1768,8 @@ impl UnrarArchive {
             let mut ctx = UnrarExtractContext::new(op, None, 0, None).with_sink(sink);
             ctx.begin_file(None);
 
-            let result = unsafe {
-                let _guard = unrar_lock()?;
-                RARSetCallback(
-                    fresh.handle,
-                    Some(unrar_process_callback),
-                    &mut ctx as *mut UnrarExtractContext<'_> as isize,
-                );
-                // RAR_TEST decodes without writing; see the doc comment.
-                let r = RARProcessFile(fresh.handle, RAR_TEST, std::ptr::null(), std::ptr::null());
-                // The handle's own callback *with its context*, as
-                // `unrar_extract_atomic` restores it (ticgit e14287ce).
-                RARSetCallback(
-                    fresh.handle,
-                    Some(unrar_handle_callback),
-                    fresh.callback_context_ptr(),
-                );
-                r
-            };
+            // RAR_TEST decodes without writing; see the doc comment.
+            let result = unsafe { fresh.process_with_extract_context(&mut ctx) }?;
 
             if let Some(err) = ctx.sink_error.take() {
                 return Err(err);
@@ -1841,12 +1804,9 @@ impl UnrarArchive {
             let Some((entry, flags)) = fresh.read_header_with_flags()? else {
                 return Err(listing_drift_eof(index, pending[next].id + 1).into());
             };
-            if flags & RHDF_SPLITBEFORE != 0 && index > 0 {
-                fresh.skip_entry()?;
+            let Some(id) = fresh.skip_continuation_or_index(flags, &mut index)? else {
                 continue;
-            }
-            let id = index;
-            index += 1;
+            };
             if id != pending[next].id {
                 fresh.skip_entry()?;
                 continue;
@@ -1860,27 +1820,7 @@ impl UnrarArchive {
                 let mut chunks = |bytes: &[u8]| sink.chunk(target, bytes);
                 let mut ctx = UnrarExtractContext::new(OP, None, 0, None).with_sink(&mut chunks);
                 ctx.begin_file(None);
-                let result = unsafe {
-                    let _guard = unrar_lock()?;
-                    RARSetCallback(
-                        fresh.handle,
-                        Some(unrar_process_callback),
-                        &mut ctx as *mut UnrarExtractContext<'_> as isize,
-                    );
-                    let result =
-                        RARProcessFile(fresh.handle, RAR_TEST, std::ptr::null(), std::ptr::null());
-                    // Restore the handle's own callback *with its context*
-                    // (ticgit e14287ce): the header reads and skips that walk
-                    // to the next target answer volume requests through it,
-                    // and with no context a missing volume is aborted without
-                    // being recorded, so the error could not name it.
-                    RARSetCallback(
-                        fresh.handle,
-                        Some(unrar_handle_callback),
-                        fresh.callback_context_ptr(),
-                    );
-                    result
-                };
+                let result = unsafe { fresh.process_with_extract_context(&mut ctx) }?;
                 if let Some(error) = ctx.sink_error.take() {
                     return Err(ScanFailure::consumer(id, error));
                 }
@@ -1939,24 +1879,11 @@ impl UnrarArchive {
             // A recovery walk uses RAR_SKIP, which exposes continuation
             // headers that RAR_TEST normally consumes internally. Fold them
             // exactly as the listing and extraction walks do.
-            if flags & RHDF_SPLITBEFORE != 0 && entry_idx > 0 {
-                fresh.skip_entry()?;
+            let Some(current_idx) = fresh.skip_continuation_or_index(flags, &mut entry_idx)? else {
                 continue;
-            }
-            let current_idx = entry_idx;
-            entry_idx += 1;
+            };
             if let Some(listing) = &listing {
-                match listing.get(current_idx) {
-                    Some(expected) if expected.path == entry.path => {}
-                    Some(expected) => {
-                        return Err(listing_drift_mismatch(
-                            current_idx,
-                            &expected.path,
-                            &entry.path,
-                        ));
-                    }
-                    None => return Err(listing_drift_extra(current_idx, listing.len())),
-                }
+                check_listing_slot(listing, current_idx, &entry.path)?;
             }
 
             // R0070-0053: directories and link entries are not part of
@@ -2314,6 +2241,20 @@ fn listing_drift_extra(index: usize, listing_len: usize) -> ArchiveError {
             index, listing_len
         ),
     )
+}
+
+/// R0001-0019: the name a bulk walk found at a consumed positional index
+/// must match the slot of the gate-validated listing at that index
+/// ([`listing_drift_mismatch`] otherwise). A missing slot means the archive
+/// grew on disk after listing ([`listing_drift_extra`]).
+fn check_listing_slot(listing: &[ArchiveEntry], index: usize, found: &str) -> Result<()> {
+    match listing.get(index) {
+        Some(expected) if expected.path == found => Ok(()),
+        Some(expected) => Err(listing_drift_mismatch(index, &expected.path, found)),
+        // More live entries than the validated listing — the
+        // archive grew on disk after listing.
+        None => Err(listing_drift_extra(index, listing.len())),
+    }
 }
 
 /// R0001-0019: the fresh bulk walk ended before consuming every index
@@ -2894,6 +2835,7 @@ struct UnrarExtractContext<'a> {
     /// read it. With a sink there is nothing to invert and nothing to stage:
     /// the callback already has the bytes.
     sink: Option<&'a mut crate::backend::PayloadChunkSink<'a>>,
+    staged_output: Option<AtomicOutputFile>,
     /// Error returned by `sink`, stashed because the trampoline can only
     /// answer the C ABI with an int.
     sink_error: Option<ArchiveError>,
@@ -2920,6 +2862,7 @@ impl<'a> UnrarExtractContext<'a> {
             total_remaining: max_total_size,
             abort: None,
             sink: None,
+            staged_output: None,
             sink_error: None,
             missing_volume: None,
         }
@@ -3002,10 +2945,7 @@ impl<'a> UnrarExtractContext<'a> {
 
         // DEF-004: feed the sink before the progress poll, so a cancellation
         // cannot swallow bytes the caller has already been promised.
-        if let Some(sink) = self.sink.as_mut()
-            && !data.is_null()
-            && block > 0
-        {
+        if (self.sink.is_some() || self.staged_output.is_some()) && !data.is_null() && block > 0 {
             // SAFETY: the SDK passes a pointer to `block` bytes of decoded
             // output that stay valid for the duration of this callback, and
             // the slice never escapes it. A saturating cast is used rather
@@ -3013,7 +2953,12 @@ impl<'a> UnrarExtractContext<'a> {
             // callback.
             let len = usize::try_from(block).unwrap_or(usize::MAX);
             let chunk = unsafe { std::slice::from_raw_parts(data, len) };
-            if let Err(e) = sink(chunk) {
+            let result = match (&mut self.staged_output, &mut self.sink) {
+                (Some(output), _) => output.write_payload(chunk),
+                (None, Some(sink)) => sink(chunk),
+                (None, None) => Ok(()),
+            };
+            if let Err(e) = result {
                 self.sink_error = Some(e);
                 self.abort = Some(UnrarAbort::CallbackError);
                 return -1;
@@ -3257,344 +3202,149 @@ unsafe extern "C" fn unrar_process_callback(
     outcome.unwrap_or(-1)
 }
 
-/// Apply the `preserve_*` opt-outs (R0080-0023) to a staged RAR output and
-/// flush it durably before install (R0080-0024).
-///
-/// UnRAR always stamps the archive's mode and mtime onto the file it writes,
-/// so honouring `preserve_permissions == false` / `preserve_times == false`
-/// means *overriding* what UnRAR applied:
-///
-/// * permissions off → reset to the staging default the shared atomic writer
-///   produces when it preserves nothing (`NamedTempFile`'s `0o600`, matching
-///   `write_entry_atomically` with `unix_mode == None`).
-/// * times off → stamp the current time, since the payload is already on disk
-///   carrying the archive mtime UnRAR set.
-///
-/// On Unix the archive mode may be read-only, which would block the
-/// read/write reopen needed to set the mtime, so the mode is captured, forced
-/// reopen-friendly, then reapplied through the handle. Finally `sync_all`
-/// flushes the payload plus any metadata just changed.
-fn finalize_staged_file(
-    temp_path: &Path,
-    preserve_permissions: bool,
-    preserve_times: bool,
+/// Recover the pre-epoch mtime retained separately from the public listing.
+fn rar_destination_mtime(
+    entry: &ArchiveEntry,
     historical_filetime: Option<u64>,
-) -> Result<()> {
-    // Capture the mode UnRAR applied and force a mode we can definitely
-    // reopen read/write. We own this just-created O_EXCL temp, so a
-    // path-based chmod is both permitted (owner) and safe from symlink swaps
-    // (no other name resolves to this inode).
-    #[cfg(unix)]
-    let final_mode: u32 = {
-        use std::os::unix::fs::PermissionsExt;
-        let applied = std::fs::metadata(temp_path)
-            .map_err(|e| ArchiveError::io("stat_staged", temp_path.to_path_buf(), e))?
-            .permissions()
-            .mode()
-            & 0o7777;
-        std::fs::set_permissions(temp_path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| ArchiveError::io("set_permissions", temp_path.to_path_buf(), e))?;
-        // preserve → restore UnRAR's mode; opt-out → keep the NamedTempFile
-        // staging default (0o600), mirroring the shared atomic writer when it
-        // preserves no `unix_mode` (R0080-0023).
-        if preserve_permissions { applied } else { 0o600 }
+    preserve: bool,
+    path: &Path,
+) -> Result<Option<SystemTime>> {
+    if !preserve {
+        return Ok(None);
+    }
+    let Some(ticks) = historical_filetime else {
+        return Ok(entry.modified);
     };
-    #[cfg(not(unix))]
-    let _ = preserve_permissions;
-
-    let staged = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(temp_path)
-        .map_err(|e| ArchiveError::io("open_staged", temp_path.to_path_buf(), e))?;
-
-    // R0080-0023: opt out of time preservation by overriding UnRAR's archive
-    // mtime with the current time. A later `chmod` only touches ctime, so it
-    // does not disturb this mtime.
-    if !preserve_times {
-        staged
-            .set_modified(SystemTime::now())
-            .map_err(|e| ArchiveError::io("set_times", temp_path.to_path_buf(), e))?;
-    } else if let Some(ticks) = historical_filetime {
-        restore_historical_mtime(&staged, temp_path, ticks)?;
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        staged
-            .set_permissions(std::fs::Permissions::from_mode(final_mode))
-            .map_err(|e| ArchiveError::io("set_permissions", temp_path.to_path_buf(), e))?;
-    }
-
-    // R0080-0024: flush data and the metadata we may have just changed before
-    // the caller renames the sibling into place.
-    staged
-        .sync_all()
-        .map_err(|e| ArchiveError::io("fsync_staged", temp_path.to_path_buf(), e))?;
-    Ok(())
+    super::common::nt_time_to_system_time(ticks)
+        .map(Some)
+        .ok_or_else(|| {
+            ArchiveError::io(
+                "set_times",
+                path,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "RAR timestamp is outside this platform's time range",
+                ),
+            )
+        })
 }
 
-/// Repair the SDK's unsigned pre-epoch Unix conversion (ticgit b8767f9b).
-/// Check the filesystem's result too: some filesystems silently clamp dates.
-/// A staged file must not be installed with a timestamp we failed to preserve.
-fn restore_historical_mtime(file: &std::fs::File, path: &Path, ticks: u64) -> Result<()> {
-    let epoch = FILETIME_UNIX_EPOCH_DIFF_SECS * 10_000_000;
-    let offset = epoch.checked_sub(ticks).ok_or_else(|| {
-        ArchiveError::io(
-            "set_times",
-            path.to_path_buf(),
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "expected a pre-1970 RAR timestamp",
-            ),
-        )
-    })?;
-    let before_epoch =
-        std::time::Duration::new(offset / 10_000_000, (offset % 10_000_000) as u32 * 100);
-    let expected = UNIX_EPOCH.checked_sub(before_epoch).ok_or_else(|| {
-        ArchiveError::io(
-            "set_times",
-            path.to_path_buf(),
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "RAR timestamp is outside this platform's time range",
-            ),
-        )
-    })?;
-    file.set_modified(expected)
-        .map_err(|e| ArchiveError::io("set_times", path.to_path_buf(), e))?;
-    let actual = file
-        .metadata()
-        .and_then(|m| m.modified())
-        .map_err(|e| ArchiveError::io("verify_times", path.to_path_buf(), e))?;
-    if actual != expected {
-        return Err(ArchiveError::io(
-            "verify_times",
-            path.to_path_buf(),
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "filesystem cannot preserve the historical RAR timestamp exactly",
-            ),
-        ));
-    }
-    Ok(())
-}
-
-/// Destination path handed to the UnRAR SDK for a `RAR_EXTRACT`, held in
-/// the platform's own path encoding (AD 0064 Option A).
-///
-/// Unix keeps the raw `OsStr` bytes in a `CString` and drives the narrow
-/// `RARProcessFile`: `dll.cpp`'s `ProcessFile` runs `DestName` through
-/// `CharToWide`, which maps bytes it cannot decode into the private-use
-/// area, and `WideToCharMap` restores them verbatim when the file is
-/// created, so the bytes survive the round trip.
-///
-/// Windows keeps the UTF-16 code units — including the unpaired
-/// surrogates a Win32 path may legally carry — and drives
-/// `RARProcessFileW`. The narrow entry point is lossy on Windows even for
-/// paths Rust can render: the same `ProcessFile` pushes `DestName`
-/// through `OemToExt` and then `MultiByteToWideChar(CP_ACP, ...)`, so
-/// anything outside the active ANSI code page is destroyed before the SDK
-/// ever opens the file. The wide destination is stored verbatim into
-/// `Cmd.DllDestName`, so the two entry points are otherwise identical.
-struct UnrarDestName {
-    #[cfg(not(windows))]
-    narrow: CString,
-    #[cfg(windows)]
-    wide: Vec<RarWchar>,
-}
-
-impl UnrarDestName {
-    /// Encode `path` for the SDK, rejecting an interior NUL: the C side
-    /// stops at the first zero code unit, so it would silently operate on
-    /// a *prefix* of the path — a different file — rather than fail.
-    fn new(path: &Path) -> Result<Self> {
-        #[cfg(not(windows))]
-        {
-            Ok(Self {
-                narrow: crate::ffi::common::path_to_cstring_checked(path)?,
-            })
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-
-            let mut wide: Vec<RarWchar> = path.as_os_str().encode_wide().collect();
-            if wide.contains(&0) {
-                return Err(ArchiveError::invalid_path(
-                    path.display().to_string(),
-                    "Contains null byte",
-                ));
-            }
-            wide.push(0);
-            Ok(Self { wide })
-        }
-    }
-
-    /// Run `operation` on `handle`'s current entry with this destination.
+impl UnrarArchive {
+    /// Run `RAR_TEST` on this handle's current entry with `ctx`
+    /// installed as its data callback, then hand the callback slot back to the
+    /// handle.
+    ///
+    /// The one install / process / restore sequence the extract, payload-stream
+    /// and fingerprint-scan routes share, under the process-wide UnRAR lock for
+    /// the whole sequence. The SDK receives no destination. The caller
+    /// triages the returned UnRAR code against its own context.
     ///
     /// # Safety
     ///
-    /// `handle` must be a live UnRAR handle positioned on an entry header
-    /// and the caller must hold [`UNRAR_LOCK`] (see [`unrar_lock`]).
-    unsafe fn process(&self, handle: RARHandle, operation: c_int) -> c_int {
-        #[cfg(not(windows))]
-        {
-            unsafe { RARProcessFile(handle, operation, std::ptr::null(), self.narrow.as_ptr()) }
-        }
-        #[cfg(windows)]
-        {
-            unsafe { RARProcessFileW(handle, operation, std::ptr::null(), self.wide.as_ptr()) }
+    /// The handle must be positioned on an entry header.
+    unsafe fn process_with_extract_context(
+        &self,
+        ctx: &mut UnrarExtractContext<'_>,
+    ) -> Result<c_int> {
+        // These two locals keep the restore call below on one line with the
+        // exact text `the_handle_callback_is_restored_and_never_cleared_to_none`
+        // (`wrapper/tests.rs`) searches for; do not inline them.
+        let handle = self.handle;
+        let handle_context = self.callback_context_ptr();
+        let _guard = unrar_lock()?;
+        unsafe {
+            // Install the progress/cancellation callback for the duration of this
+            // single `RARProcessFile`. AD 0019: the trampoline runs on this same
+            // lock-holding thread, so the raw context pointer is never shared
+            // across threads.
+            RARSetCallback(
+                handle,
+                Some(unrar_process_callback),
+                ctx as *mut UnrarExtractContext<'_> as isize,
+            );
+            let result = RARProcessFile(handle, RAR_TEST, std::ptr::null(), std::ptr::null());
+            // Restore the handle-lifetime callback rather than clearing to
+            // `None`. Clearing used to be right when nothing else needed one;
+            // it is not now, because the walks *between* extractions have to
+            // keep answering volume requests (ticgit 03ddc6) — a later
+            // `RAR_SKIP` past a split entry would otherwise meet the SDK's
+            // no-callback branch again. The extract context's pointer is a
+            // local of the caller, so it must not stay registered past this
+            // point either way.
+            //
+            // Restore it *with its context* (ticgit e14287ce): the header reads
+            // and skips that walk to the next target answer volume requests
+            // through it, and with no context a missing volume is aborted without
+            // being recorded, so the error could not name it.
+            RARSetCallback(handle, Some(unrar_handle_callback), handle_context);
+            Ok(result)
         }
     }
 }
 
-/// Atomically extract a single RAR file entry to `safe_path`.
-///
-/// UnRAR writes the file directly via `RARProcessFile`, so we cannot share
-/// `AtomicOutputFile` (which owns the file handle). We mirror its semantics
-/// by giving UnRAR a sibling tempfile path; on success the staged file is
-/// finalised ([`finalize_staged_file`]) and renamed into place via
-/// `rename_with_overwrite` / `persist_noclobber`. On any failure the
-/// `TempPath` drops and removes the partial file, so the destination is
-/// never left half-extracted.
-///
-/// When `ctx` is `Some`, an UnRAR data callback is installed for the
-/// duration of the `RARProcessFile` call so caller cancellation and the
-/// decoded-byte caps can abort mid-entry (R0080-0022 / R0080-0008); it is
-/// cleared before the handle is used again. AD 0019: the callback fires on
-/// this same lock-holding thread, so the raw context pointer is never shared
-/// across threads.
-///
-/// Metadata: UnRAR stamps the entry's modification time (`SetCloseFileTime`)
-/// and attributes (`SetFileAttr` → `chmod` on Unix) onto the staged file.
-/// `preserve_permissions` / `preserve_times == false` are honoured by
-/// [`finalize_staged_file`], which overrides those stamps (R0080-0023). The
-/// staged file is then `fsync`ed and, after the rename, the parent directory
-/// is synced (R0080-0024).
+/// Create a RAR directory without replacing a different entry type.
+fn create_output_directory(path: &Path) -> Result<()> {
+    match std::fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let current = std::fs::symlink_metadata(path)
+                .map_err(|e| ArchiveError::io("output_directory_metadata", path, e))?;
+            if current.is_dir() {
+                Ok(())
+            } else {
+                Err(ArchiveError::operation_blocked(
+                    crate::error::ops::EXTRACT_ALL,
+                    format!(
+                        "Destination already exists and is not a directory: {}",
+                        path.display()
+                    ),
+                ))
+            }
+        }
+        Err(error) => Err(ArchiveError::io("create_dir", path, error)),
+    }
+}
+
+/// Decode into the open staging file via the data callback. The SDK receives
+/// no destination pathname, and Rust applies metadata and installs the file
+/// only after decoding succeeds.
 #[allow(clippy::too_many_arguments)]
 fn unrar_extract_atomic(
-    handle: RARHandle,
+    fresh: &UnrarArchive,
     safe_path: &Path,
     overwrite: bool,
-    archive_path: &Path,
     op: &'static str,
     preserve_permissions: bool,
     preserve_times: bool,
+    entry: &ArchiveEntry,
     historical_filetime: Option<u64>,
-    ctx: Option<&mut UnrarExtractContext<'_>>,
-    handle_context: isize,
+    ctx: &mut UnrarExtractContext<'_>,
 ) -> Result<()> {
-    if !overwrite && safe_path.exists() {
-        return Err(ArchiveError::OperationBlocked {
-            // R0081-0068: use the caller's operation label instead of a
-            // hard-coded "extract" so single-file vs. bulk callers keep
-            // their own context.
-            operation: op.to_string(),
-            reason: format!("Destination file already exists: {}", safe_path.display()),
-        });
+    ctx.staged_output = Some(AtomicOutputFile::create(safe_path, overwrite, op)?);
+    let result = unsafe { fresh.process_with_extract_context(ctx) };
+    let staged = ctx.staged_output.take();
+    let result = result?;
+    if let Some(error) = ctx.sink_error.take() {
+        return Err(error);
     }
-
-    let parent = safe_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-
-    let temp = NamedTempFile::new_in(parent)
-        .map_err(|e| ArchiveError::io("create_temp", parent.to_path_buf(), e))?;
-    let temp_path = temp.into_temp_path();
-
-    // AD 0064 Option A: hand the SDK the staging path in the platform's own
-    // encoding. `to_string_lossy` replaced every non-UTF-8 byte of the
-    // destination's parent directory with U+FFFD, so UnRAR was pointed at a
-    // path that is not this tempfile — usually `ERAR_ECREATE`, and where the
-    // mangled directory happens to exist, a silent zero-byte extraction
-    // (nothing between here and `persist`/`rename` checks the staged length).
-    let dest_name = UnrarDestName::new(&temp_path)?;
-
-    // e487def0: uncapped single-entry routes used the handle callback during
-    // decoding, but only inspected an extract context afterwards. Its missing
-    // volume record was therefore lost behind ERAR_EOPEN. Always use an
-    // extract context here, preserving the caller's caps/progress when present.
-    let mut fallback_ctx = UnrarExtractContext::new(op, None, 0, None);
-    let ctx = ctx.unwrap_or(&mut fallback_ctx);
-
-    let result = unsafe {
-        let _guard = unrar_lock()?;
-        // Install the progress/cancellation callback for the duration of this
-        // single `RARProcessFile`. AD 0019: the trampoline runs on this same
-        // lock-holding thread, so the raw context pointer is never shared
-        // across threads.
-        RARSetCallback(
-            handle,
-            Some(unrar_process_callback),
-            ctx as *mut UnrarExtractContext<'_> as isize,
-        );
-        let r = dest_name.process(handle, RAR_EXTRACT);
-        // Restore the handle-lifetime callback rather than clearing to
-        // `None`. Clearing used to be right when nothing else needed one;
-        // it is not now, because the walks *between* extractions have to
-        // keep answering volume requests (ticgit 03ddc6) — a later
-        // `RAR_SKIP` past a split entry would otherwise meet the SDK's
-        // no-callback branch again. The extract context's pointer is a
-        // local of this function, so it must not stay registered past this
-        // point either way.
-        RARSetCallback(handle, Some(unrar_handle_callback), handle_context);
-        r
-    };
-
     if result != ERAR_SUCCESS {
-        // If the callback aborted for a known reason, surface that
-        // (cancellation / cap violation / missing volume) instead of UnRAR's
-        // generic user-break or open-failure code.
-        if let Some(err) = ctx.take_abort_error(archive_path) {
-            return Err(err);
+        if let Some(error) = ctx.take_abort_error(&fresh.path) {
+            return Err(error);
         }
-        return Err(map_unrar_error(result, archive_path));
+        return Err(map_unrar_error(result, &fresh.path));
     }
-
-    // R0080-0023 / R0080-0024: apply the `preserve_*` opt-outs and flush the
-    // staged payload durably before install. The temp is a just-created
-    // O_EXCL sibling (`NamedTempFile`), so reopening it by path cannot follow
-    // a symlink an attacker planted — no other name resolves to this inode.
-    finalize_staged_file(
-        &temp_path,
-        preserve_permissions,
-        preserve_times,
-        historical_filetime,
-    )?;
-
-    if overwrite {
-        // R0070-0019: route the cross-platform replace through the
-        // shared `rename_with_overwrite` helper. Previously the
-        // Windows fork did `remove_file` + `persist`, which leaves
-        // the destination missing if `persist` fails. The shared
-        // helper uses `MoveFileExW` on Windows so the swap is
-        // atomic and the original survives a persist failure.
-        let temp_pathbuf_ref = temp_path.to_path_buf();
-        let owned = temp_path.keep().map_err(|e| {
-            ArchiveError::io(
-                "persist_temp",
-                temp_pathbuf_ref.clone(),
-                std::io::Error::other(e.to_string()),
-            )
-        })?;
-        if let Err(e) = crate::ffi::common::rename_with_overwrite(&owned, safe_path) {
-            let _ = std::fs::remove_file(&owned);
-            return Err(e);
-        }
-    } else {
-        temp_path
-            .persist_noclobber(safe_path)
-            .map_err(|e| ArchiveError::io("rename", safe_path.to_path_buf(), e.error))?;
+    let mut staged = staged.ok_or_else(|| {
+        ArchiveError::operation_blocked(op, "RAR decoding completed without a staging file")
+    })?;
+    let mode = preserve_permissions.then_some(entry.permissions).flatten();
+    let modified = rar_destination_mtime(entry, historical_filetime, preserve_times, safe_path)?;
+    apply_preserved_metadata(staged.file_mut(), mode, modified, safe_path)?;
+    if historical_filetime.is_some()
+        && let Some(mtime) = modified
+    {
+        verify_exact_mtime(staged.file_mut(), safe_path, mtime)?;
     }
-
-    // R0080-0024: fsync the parent directory so the freshly renamed entry is
-    // durably observable across crash recovery (both install branches).
-    crate::ffi::common::sync_parent_dir(safe_path)?;
-
-    Ok(())
+    staged.commit_with_required_parent_sync()
 }
 
 /// Map UnRAR error code to ArchiveError

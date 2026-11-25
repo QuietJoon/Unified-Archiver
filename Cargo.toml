@@ -27,8 +27,9 @@ fs4 = "1"  # Advisory file locking for Modify mode (MADR-0009, MADR-0016); maint
 # `libc::_close` on the Windows arm of the libarchive write constructor.
 # OI-0065-001 keeps the Windows libarchive build deferred, so this branch
 # is not reached by default CI, but the dependency must be declared so a
-# Windows-target compile probe doesn't fail with E0432.
-[target.'cfg(windows)'.dependencies]
+# Windows-target compile probe doesn't fail with E0432. Unix uses the
+# directory-open flags when restoring deferred extraction metadata.
+[target.'cfg(any(unix, windows))'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]

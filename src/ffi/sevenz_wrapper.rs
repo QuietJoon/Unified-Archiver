@@ -6,9 +6,10 @@
 use crate::entry::{ArchiveEntry, EntryType};
 use crate::error::{ArchiveError, ArchiveWarning, Result, UnsupportedEntryKind};
 use crate::ffi::common::{
-    EntryDecodeFailure, StagedEntryWrite, check_extraction_cancelled, entry_cancel_hook,
-    map_entry_read_error, normalize_path, read_entry_to_memory_capped, read_retrying,
-    unix_mode_is_symlink, write_entry_atomically,
+    DeferredDirectoryMetadata, EntryDecodeFailure, StagedEntryWrite,
+    apply_deferred_directory_metadata, check_extraction_cancelled, entry_cancel_hook,
+    map_entry_read_error, normalize_path, nt_time_to_system_time, read_entry_to_memory_capped,
+    read_retrying, unix_mode_is_symlink, write_entry_atomically,
 };
 use crate::format::ArchiveFormat;
 use crate::fs_identity::{FileIdentity, identity_drift};
@@ -727,7 +728,7 @@ impl SevenZArchive {
     fn entry_modified_time(entry: &sevenz_rust2::ArchiveEntry) -> Option<std::time::SystemTime> {
         entry
             .has_last_modified_date
-            .then(|| Self::nt_time_to_system_time(u64::from(entry.last_modified_date)))
+            .then(|| nt_time_to_system_time(u64::from(entry.last_modified_date)))
             .flatten()
     }
 
@@ -736,7 +737,7 @@ impl SevenZArchive {
     fn entry_created_time(entry: &sevenz_rust2::ArchiveEntry) -> Option<std::time::SystemTime> {
         entry
             .has_creation_date
-            .then(|| Self::nt_time_to_system_time(u64::from(entry.creation_date)))
+            .then(|| nt_time_to_system_time(u64::from(entry.creation_date)))
             .flatten()
     }
 
@@ -744,49 +745,8 @@ impl SevenZArchive {
     fn entry_accessed_time(entry: &sevenz_rust2::ArchiveEntry) -> Option<std::time::SystemTime> {
         entry
             .has_access_date
-            .then(|| Self::nt_time_to_system_time(u64::from(entry.access_date)))
+            .then(|| nt_time_to_system_time(u64::from(entry.access_date)))
             .flatten()
-    }
-
-    /// The shared NtTime → `SystemTime` conversion (R0002-0062 extracted it
-    /// from the modification-time accessor so creation and access times use
-    /// the same checked arithmetic rather than a second copy of it).
-    fn nt_time_to_system_time(nt_time: u64) -> Option<std::time::SystemTime> {
-        let unix_epoch_nt: u64 = 116_444_736_000_000_000; // NT time at Unix epoch
-        // R0001-0059: NT time starts at 1601-01-01, so every timestamp
-        // between 1601 and the Unix epoch is a *valid* instant that
-        // `checked_sub(unix_epoch_nt)` turned into `None`, silently
-        // dropping the archive's modification time. `SystemTime`
-        // represents pre-epoch instants fine — subtract the gap FROM
-        // `UNIX_EPOCH` instead. The R0075-0048 contract is unchanged:
-        // every step stays checked, so a hostile value still yields
-        // `None` rather than panicking in debug or wrapping in release.
-        let (delta_nt, is_after_epoch) = match nt_time.checked_sub(unix_epoch_nt) {
-            Some(delta_nt) => (delta_nt, true),
-            // `checked_sub` only returns `None` when `nt_time <
-            // unix_epoch_nt`, so this subtraction cannot underflow.
-            None => (unix_epoch_nt - nt_time, false),
-        };
-        // R0002-0063: split the interval into seconds and sub-second ticks
-        // instead of converting the whole thing to nanoseconds.
-        // `delta_nt.checked_mul(100)` required the entire span to fit in a
-        // `u64` of nanoseconds, which caps the representable range at about
-        // 584 years either side of 1970 — so a timestamp past roughly 2554 was
-        // dropped as unrepresentable even though `Duration` holds it easily
-        // (its seconds field is a `u64` on its own). NT time is 100-ns ticks,
-        // so ten million ticks make a second and the remainder scales to
-        // nanoseconds with no risk of overflow: the remainder is below 10^7,
-        // and 10^7 * 100 is below 10^9.
-        const TICKS_PER_SEC: u64 = 10_000_000;
-        let delta = std::time::Duration::new(
-            delta_nt / TICKS_PER_SEC,
-            ((delta_nt % TICKS_PER_SEC) * 100) as u32,
-        );
-        if is_after_epoch {
-            std::time::UNIX_EPOCH.checked_add(delta)
-        } else {
-            std::time::UNIX_EPOCH.checked_sub(delta)
-        }
     }
 
     /// Unix permission bits from the 7z attribute field's upper half
@@ -1406,8 +1366,7 @@ impl SevenZArchive {
         let mut callback_pos: usize = 0;
         // R0001-0060: directory metadata is applied in a post-walk pass —
         // `(output path, unix mode, mtime)` per extracted directory entry.
-        let mut pending_dir_metadata: Vec<(PathBuf, Option<u32>, Option<std::time::SystemTime>)> =
-            Vec::new();
+        let mut pending_dir_metadata = Vec::new();
         // Canonicalize the destination once — every entry's sanitize
         // pass compares against the same stable base.
         let canonical_dest = canonicalize_dest_base(dest_path)?;
@@ -1578,7 +1537,13 @@ impl SevenZArchive {
                     .then(|| Self::entry_modified_time(entry))
                     .flatten();
                 if dir_mode.is_some() || dir_modified.is_some() {
-                    pending_dir_metadata.push((entry_path.clone(), dir_mode, dir_modified));
+                    match DeferredDirectoryMetadata::capture(entry_path, dir_mode, dir_modified) {
+                        Ok(metadata) => pending_dir_metadata.push(metadata),
+                        Err(error) => {
+                            extraction_error = Some(error);
+                            return Ok(false);
+                        }
+                    }
                 }
             } else {
                 // Extract file through the shared staged-write pipeline
@@ -1661,11 +1626,7 @@ impl SevenZArchive {
         // so stamping a parent cannot be undone by a child install, and so
         // a read-only archived mode on a parent is applied only after its
         // children are already in place.
-        pending_dir_metadata
-            .sort_by_key(|(path, _, _)| std::cmp::Reverse(path.components().count()));
-        for (path, unix_mode, modified) in &pending_dir_metadata {
-            apply_directory_metadata(path, *unix_mode, *modified)?;
-        }
+        apply_deferred_directory_metadata(&mut pending_dir_metadata, || Ok(()))?;
 
         // R0070-0037: honor cancellation in the final callback the
         // same way the per-entry path does.
@@ -2553,64 +2514,6 @@ impl SevenZArchive {
         }
 
         Ok(failed_files)
-    }
-}
-
-/// Apply preserved directory metadata after extraction (R0001-0060).
-///
-/// The file path applies metadata to the *staged* handle before the
-/// atomic install (`common::apply_preserved_metadata`);
-/// directories have no staging step, so they are stamped in place once
-/// every child is written. `unix_mode` is masked to the permission bits
-/// (matching the `ArchiveEntry::permissions` contract) and is a no-op on
-/// non-Unix platforms, exactly as the file path does.
-///
-/// The timestamp is applied before the mode so a restrictive archived
-/// mode cannot block the handle the timestamp needs; `chmod` touches
-/// `ctime`, never `mtime`, so the order is otherwise immaterial.
-fn apply_directory_metadata(
-    path: &Path,
-    unix_mode: Option<u32>,
-    modified: Option<std::time::SystemTime>,
-) -> Result<()> {
-    if let Some(mtime) = modified {
-        let dir = open_directory_for_metadata(path)
-            .map_err(|e| ArchiveError::io("open_dir", path.to_path_buf(), e))?;
-        dir.set_modified(mtime)
-            .map_err(|e| ArchiveError::io("set_times", path.to_path_buf(), e))?;
-    }
-    #[cfg(unix)]
-    if let Some(mode) = unix_mode {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7777))
-            .map_err(|e| ArchiveError::io("set_permissions", path.to_path_buf(), e))?;
-    }
-    #[cfg(not(unix))]
-    let _ = unix_mode;
-    Ok(())
-}
-
-/// Open a directory handle that `SetFileTime` / `futimens` accept
-/// (R0001-0060).
-///
-/// Unix opens the directory read-only — `futimens` needs no write
-/// access. Windows refuses `File::open` on a directory outright: the
-/// handle must carry `FILE_FLAG_BACKUP_SEMANTICS`, and setting
-/// timestamps needs `FILE_WRITE_ATTRIBUTES` rather than `GENERIC_WRITE`.
-fn open_directory_for_metadata(path: &Path) -> std::io::Result<std::fs::File> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_WRITE_ATTRIBUTES: u32 = 0x0000_0100;
-        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-        std::fs::OpenOptions::new()
-            .access_mode(FILE_WRITE_ATTRIBUTES)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-            .open(path)
-    }
-    #[cfg(not(windows))]
-    {
-        std::fs::File::open(path)
     }
 }
 

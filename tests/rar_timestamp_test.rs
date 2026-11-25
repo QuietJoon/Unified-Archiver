@@ -1,31 +1,20 @@
 //! RAR timestamps must not wrap in listings or filesystem metadata.
 #![cfg(all(feature = "rar-support", feature = "v2-api"))]
 
+mod common;
+
+use common::{rar5_archive, rar5_block, rar5_vint};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use unified_archive::{ExtractionOptions, v2::ReadArchive};
 
 const FILETIME_EPOCH: u64 = 116_444_736_000_000_000;
 // 1969-06-15 03:30:45.500 UTC, independently encoded and checked with unrar t.
 const PRE_EPOCH: u64 = 116_272_062_455_000_000;
+// How far PRE_EPOCH lies before the Unix epoch: an independent oracle,
+// written out by hand rather than derived through the production conversion.
+#[cfg(unix)]
+const PRE_EPOCH_BEFORE_UNIX: Duration = Duration::new(17_267_354, 500_000_000);
 const PAYLOAD: &[u8] = b"time-test";
-
-fn vint(mut value: u64) -> Vec<u8> {
-    let mut out = Vec::new();
-    while value >= 128 {
-        out.push((value as u8 & 127) | 128);
-        value >>= 7;
-    }
-    out.push(value as u8);
-    out
-}
-
-fn block(body: &[u8]) -> Vec<u8> {
-    let mut data = vint(body.len() as u64);
-    data.extend_from_slice(body);
-    let mut out = crc32fast::hash(&data).to_le_bytes().to_vec();
-    out.extend(data);
-    out
-}
 
 // Minimal stored RAR5, per https://www.rarlab.com/technote.htm.
 // Both the header and payload CRCs are real. The optional time extra uses
@@ -35,14 +24,15 @@ fn rar5(mtime: Option<u64>) -> Vec<u8> {
 }
 
 fn rar5_entry(mtime: Option<u64>, directory: bool) -> Vec<u8> {
-    let mut archive = b"Rar!\x1a\x07\x01\x00".to_vec();
-    archive.extend(block(&[1, 0, 0])); // main header, no flags
-    archive.extend(rar5_member(mtime, directory, b"entry.txt"));
-    archive.extend(block(&[5, 0, 0])); // final end-of-archive header
-    archive
+    rar5_archive(&[rar5_member(mtime, directory, b"entry.txt")])
 }
 
 fn rar5_member(mtime: Option<u64>, directory: bool, name: &[u8]) -> Vec<u8> {
+    let mode = if directory { 0o040755 } else { 0o100644 };
+    rar5_member_with_mode(mtime, directory, name, mode)
+}
+
+fn rar5_member_with_mode(mtime: Option<u64>, directory: bool, name: &[u8], mode: u64) -> Vec<u8> {
     let payload = if directory { &[][..] } else { PAYLOAD };
     let mut extra = Vec::new();
     if let Some(ticks) = mtime {
@@ -51,20 +41,78 @@ fn rar5_member(mtime: Option<u64>, directory: bool, name: &[u8]) -> Vec<u8> {
     }
     let mut file = vec![2, if extra.is_empty() { 2 } else { 3 }];
     if !extra.is_empty() {
-        file.extend(vint(extra.len() as u64));
+        file.extend(rar5_vint(extra.len() as u64));
     }
-    file.extend(vint(payload.len() as u64)); // packed size
+    file.extend(rar5_vint(payload.len() as u64)); // packed size
     file.push(if directory { 5 } else { 4 }); // CRC present, optional directory
-    file.extend(vint(payload.len() as u64)); // unpacked size
-    file.extend(vint(if directory { 0o040755 } else { 0o100644 }));
+    file.extend(rar5_vint(payload.len() as u64)); // unpacked size
+    file.extend(rar5_vint(mode));
     file.extend(crc32fast::hash(payload).to_le_bytes());
     file.extend([0, 1]); // stored compression, Unix host
-    file.extend(vint(name.len() as u64));
+    file.extend(rar5_vint(name.len() as u64));
     file.extend(name);
     file.extend(extra);
-    let mut member = block(&file);
+    let mut member = rar5_block(&file);
     member.extend(payload);
     member
+}
+
+#[cfg(unix)]
+#[test]
+fn rar_directory_modes_and_times_are_applied_after_its_children() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("directories.rar");
+    let ticks = FILETIME_EPOCH + 1_000_000_000;
+    let data = rar5_archive(&[
+        rar5_member_with_mode(Some(ticks), true, b"parent", 0o040555),
+        rar5_member(Some(ticks), false, b"parent/child.txt"),
+    ]);
+    std::fs::write(&path, data).unwrap();
+    let archive = ReadArchive::open(&path).unwrap();
+    let expected_time = UNIX_EPOCH + Duration::from_secs(100);
+
+    let output = tmp.path().join("preserve:metadata");
+    archive
+        .extract_all(ExtractionOptions::new(&output))
+        .unwrap();
+    let parent = output.join("parent");
+    assert_eq!(std::fs::read(parent.join("child.txt")).unwrap(), PAYLOAD);
+    let metadata = std::fs::metadata(&parent).unwrap();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o555);
+    assert_eq!(metadata.modified().unwrap(), expected_time);
+
+    let output = tmp.path().join("default-metadata");
+    archive
+        .extract_all(
+            ExtractionOptions::new(&output)
+                .with_preserve_times(false)
+                .with_preserve_permissions(false),
+        )
+        .unwrap();
+    let metadata = std::fs::metadata(output.join("parent")).unwrap();
+    assert_ne!(metadata.permissions().mode() & 0o200, 0);
+    assert_ne!(metadata.modified().unwrap(), expected_time);
+}
+
+#[test]
+fn rar_directory_extraction_preserves_an_existing_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("directory.rar");
+    std::fs::write(&path, rar5_entry(None, true)).unwrap();
+    let output = tmp.path().join("entry.txt");
+    std::fs::write(&output, b"keep this file").unwrap();
+    let archive = ReadArchive::open(&path).unwrap();
+    let error = archive
+        .extract_all(ExtractionOptions::new(tmp.path()))
+        .expect_err("a directory cannot replace an occupied file");
+    assert!(matches!(
+        error,
+        unified_archive::ArchiveError::OperationBlocked { .. }
+    ));
+    assert_eq!(std::fs::read(output).unwrap(), b"keep this file");
 }
 
 #[cfg(unix)]
@@ -72,11 +120,10 @@ fn rar5_member(mtime: Option<u64>, directory: bool, name: &[u8]) -> Vec<u8> {
 fn historical_directory_time_survives_extracting_its_children() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("nested.rar");
-    let mut data = b"Rar!\x1a\x07\x01\x00".to_vec();
-    data.extend(block(&[1, 0, 0]));
-    data.extend(rar5_member(Some(PRE_EPOCH), true, b"parent"));
-    data.extend(rar5_member(Some(PRE_EPOCH), false, b"parent/child.txt"));
-    data.extend(block(&[5, 0, 0]));
+    let data = rar5_archive(&[
+        rar5_member(Some(PRE_EPOCH), true, b"parent"),
+        rar5_member(Some(PRE_EPOCH), false, b"parent/child.txt"),
+    ]);
     std::fs::write(&path, data).unwrap();
     let archive = ReadArchive::open(&path).unwrap();
     assert_eq!(archive.list_files().unwrap().len(), 2);
@@ -91,7 +138,7 @@ fn historical_directory_time_survives_extracting_its_children() {
             .unwrap()
             .modified()
             .unwrap(),
-        UNIX_EPOCH - Duration::new(17_267_354, 500_000_000),
+        UNIX_EPOCH - PRE_EPOCH_BEFORE_UNIX,
     );
 }
 
@@ -101,10 +148,7 @@ fn historical_rar_mtime_is_restored_for_bulk_single_and_directory_extraction() {
     // These are independent Unix-time oracles, not the production FILETIME
     // conversion. The 100 ns case checks the negative fractional boundary.
     for (ticks, expected) in [
-        (
-            PRE_EPOCH,
-            UNIX_EPOCH - Duration::new(17_267_354, 500_000_000),
-        ),
+        (PRE_EPOCH, UNIX_EPOCH - PRE_EPOCH_BEFORE_UNIX),
         (FILETIME_EPOCH - 1, UNIX_EPOCH - Duration::from_nanos(100)),
     ] {
         for route in ["bulk", "single", "directory"] {

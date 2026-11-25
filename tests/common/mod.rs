@@ -660,6 +660,42 @@ pub fn build_zip_with_extended_timestamp(
     writer.finish().unwrap();
 }
 
+/// RAR5 variable-length integer (7 bits per byte, high bit = continuation).
+#[allow(dead_code)] // Not every test binary that includes common/mod.rs uses this.
+pub fn rar5_vint(mut value: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    while value >= 128 {
+        out.push((value as u8 & 127) | 128);
+        value >>= 7;
+    }
+    out.push(value as u8);
+    out
+}
+
+/// One RAR5 header block: HEAD_CRC (CRC32 over the HeaderSize vint plus
+/// `body`), then the HeaderSize vint and `body`.
+#[allow(dead_code)] // Not every test binary that includes common/mod.rs uses this.
+pub fn rar5_block(body: &[u8]) -> Vec<u8> {
+    let mut data = rar5_vint(body.len() as u64);
+    data.extend_from_slice(body);
+    let mut out = crc32fast::hash(&data).to_le_bytes().to_vec();
+    out.extend(data);
+    out
+}
+
+/// A minimal RAR5 archive: signature, main header, `members` as given,
+/// end-of-archive header. Per https://www.rarlab.com/technote.htm.
+#[allow(dead_code)] // Not every test binary that includes common/mod.rs uses this.
+pub fn rar5_archive(members: &[Vec<u8>]) -> Vec<u8> {
+    let mut archive = b"Rar!\x1a\x07\x01\x00".to_vec();
+    archive.extend(rar5_block(&[1, 0, 0])); // main header, no flags
+    for member in members {
+        archive.extend_from_slice(member);
+    }
+    archive.extend(rar5_block(&[5, 0, 0])); // final end-of-archive header
+    archive
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -145,14 +145,11 @@ pub struct ExtractionOptions {
     ///   attribute field's upper half (the p7zip convention). Explicit
     ///   directory entries are covered the same way, once every entry is
     ///   written, deepest directory first (R0001-0060).
-    /// - **RAR / RAR5**: honoured as an opt-out (R0001-0046). The UnRAR
-    ///   library stamps the entry's mode on the file it writes, so
-    ///   `false` is applied *after* that write: the staged file keeps the
-    ///   extractor's own `0o600` staging mode instead of the archived
-    ///   one (R0080-0023 / R0081-0067). `true` restores the mode UnRAR
-    ///   applied. Unix only — on other platforms the flag makes no
-    ///   difference for this backend. Explicit directory entries are not
-    ///   covered: UnRAR creates each directory and sets its mode itself.
+    /// - **RAR / RAR5**: archived Unix mode bits are restored on files
+    ///   and explicit directory entries on Unix. Files keep the private
+    ///   staging mode when permission preservation is disabled or the
+    ///   archive carries no Unix mode. Directory modes are applied after
+    ///   all children have been written.
     /// - **Libarchive-backed (TAR family, ISO, raw compressed
     ///   streams)**: honoured via `ARCHIVE_EXTRACT_PERM`, for explicit
     ///   directory entries as for files.
@@ -175,16 +172,10 @@ pub struct ExtractionOptions {
     /// - **7z**: the NT-time modification timestamp is applied when the
     ///   archive carries one. Explicit directory entries are covered the
     ///   same way, stamped once every entry is written (R0001-0060).
-    /// - **RAR / RAR5**: honoured as an opt-out (R0001-0046). The UnRAR
-    ///   library stamps the archived modification time on the file it
-    ///   writes, so `false` overrides it with the current time after the
-    ///   staged write (R0080-0023 / R0081-0067); `true` keeps the
-    ///   archived timestamp. Explicit directory entries are not covered:
-    ///   UnRAR sets a directory's time itself when it reaches the entry,
-    ///   whatever the flag says, and a child installed after that changes
-    ///   it again. The exception is a time before 1970, which UnRAR cannot
-    ///   set: on Unix, with the flag on, it is applied once every entry is
-    ///   written.
+    /// - **RAR / RAR5**: applies archived modification times to files and
+    ///   explicit directory entries when enabled. Directory times are
+    ///   applied after the last child is written. Unix extraction also
+    ///   checks that a historical timestamp was set exactly.
     /// - **Libarchive-backed (TAR family, ISO, raw compressed
     ///   streams)**: honoured via `ARCHIVE_EXTRACT_TIME`, for explicit
     ///   directory entries as for files. libarchive stamps a directory
@@ -264,18 +255,17 @@ impl ExtractionOptions {
         self
     }
 
-    /// Preserve Unix mode bits on extracted files and, except on RAR,
-    /// explicit directory entries.
+    /// Preserve Unix mode bits on extracted files and explicit directory
+    /// entries, as supported by the backend.
     ///
-    /// See the `preserve_permissions` field for the per-backend
-    /// behaviour, which differs — for RAR this flag is an opt-*out*.
+    /// See the `preserve_permissions` field for the per-backend behaviour.
     pub fn with_preserve_permissions(mut self, preserve: bool) -> Self {
         self.preserve_permissions = preserve;
         self
     }
 
-    /// Preserve modification times on extracted files and, except on RAR,
-    /// explicit directory entries.
+    /// Preserve modification times on extracted files and explicit directory
+    /// entries, as supported by the backend.
     ///
     /// See the `preserve_times` field for the per-backend behaviour.
     pub fn with_preserve_times(mut self, preserve: bool) -> Self {

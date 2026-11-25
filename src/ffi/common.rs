@@ -194,12 +194,29 @@ impl AtomicOutputFile {
         self.inner.as_file_mut()
     }
 
+    #[cfg(feature = "rar-support")]
+    pub(crate) fn write_payload(&mut self, bytes: &[u8]) -> Result<()> {
+        self.inner
+            .as_file_mut()
+            .write_all(bytes)
+            .map_err(|e| ArchiveError::io("write_staged", &self.final_path, e))
+    }
+
     /// Flush and atomically install the tempfile at the destination path.
     ///
     /// Consumes `self` — the `NamedTempFile`'s Drop runs only on the
     /// success branch (where `mem::forget` neutralises the
     /// already-renamed temp path) or implicitly on the failure branches.
     pub fn commit(self) -> Result<()> {
+        self.commit_inner(false)
+    }
+
+    #[cfg(feature = "rar-support")]
+    pub(crate) fn commit_with_required_parent_sync(self) -> Result<()> {
+        self.commit_inner(true)
+    }
+
+    fn commit_inner(self, require_parent_sync: bool) -> Result<()> {
         let Self {
             inner,
             final_path,
@@ -251,6 +268,9 @@ impl AtomicOutputFile {
         // durability hint, not a correctness gate — but they surface as
         // a warning instead of being silently swallowed (R0076-0013).
         if let Err(e) = sync_parent_dir(&final_path) {
+            if require_parent_sync {
+                return Err(e);
+            }
             eprintln!(
                 "unified-archive: parent-directory fsync after installing `{}` failed: {e}. \
                  The file is in place but its directory entry may not be durable across a crash.",
@@ -294,6 +314,201 @@ pub(crate) fn apply_preserved_metadata(
     if let Some(mtime) = modified {
         file.set_modified(mtime)
             .map_err(|e| ArchiveError::io("set_times", error_path.to_path_buf(), e))?;
+    }
+    Ok(())
+}
+
+#[cfg_attr(
+    not(any(feature = "zip-read", feature = "sevenzip", feature = "rar-support")),
+    allow(dead_code)
+)]
+/// Apply preserved directory metadata after extraction (R0001-0060 for the
+/// 7z backend, R0003-0009 for the ZIP backend).
+///
+/// The file path applies metadata to the *staged* handle before the
+/// atomic install (`apply_preserved_metadata`);
+/// directories have no staging step, so they are stamped in place once
+/// every child is written. `unix_mode` is masked to the permission bits
+/// (matching the `ArchiveEntry::permissions` contract) and is a no-op on
+/// non-Unix platforms, exactly as the file path does.
+///
+/// The timestamp is applied before the mode so a restrictive archived
+/// mode cannot block the handle the timestamp needs; `chmod` touches
+/// `ctime`, never `mtime`, so the order is otherwise immaterial.
+pub(crate) struct DeferredDirectoryMetadata {
+    path: PathBuf,
+    unix_mode: Option<u32>,
+    modified: Option<std::time::SystemTime>,
+    exact_mtime: bool,
+    #[cfg(unix)]
+    inode: crate::fs_identity::InodeId,
+}
+
+#[cfg_attr(
+    not(any(feature = "zip-read", feature = "sevenzip", feature = "rar-support")),
+    allow(dead_code)
+)]
+impl DeferredDirectoryMetadata {
+    pub(crate) fn capture(
+        path: PathBuf,
+        unix_mode: Option<u32>,
+        modified: Option<std::time::SystemTime>,
+    ) -> Result<Self> {
+        #[cfg(unix)]
+        let inode = {
+            let metadata = std::fs::symlink_metadata(&path)
+                .map_err(|e| ArchiveError::io("directory_metadata", &path, e))?;
+            if !metadata.is_dir() {
+                return Err(ArchiveError::operation_blocked(
+                    "directory_metadata",
+                    format!("Output path is no longer a directory: '{}'", path.display()),
+                ));
+            }
+            crate::fs_identity::InodeId::from_metadata(&metadata)
+        };
+        Ok(Self {
+            path,
+            unix_mode,
+            modified,
+            exact_mtime: false,
+            #[cfg(unix)]
+            inode,
+        })
+    }
+
+    #[cfg(feature = "rar-support")]
+    pub(crate) fn with_exact_mtime(mut self, exact_mtime: bool) -> Self {
+        self.exact_mtime = exact_mtime;
+        self
+    }
+
+    fn apply(&self) -> Result<()> {
+        let Self {
+            path,
+            unix_mode,
+            modified,
+            ..
+        } = self;
+        #[cfg(not(unix))]
+        if modified.is_none() {
+            return Ok(());
+        }
+        let dir =
+            open_directory_for_metadata(path).map_err(|e| ArchiveError::io("open_dir", path, e))?;
+        #[cfg(unix)]
+        {
+            let found = dir
+                .metadata()
+                .map_err(|e| ArchiveError::io("opened_directory_metadata", path, e))?;
+            if crate::fs_identity::InodeId::from_metadata(&found) != self.inode {
+                return Err(ArchiveError::operation_blocked(
+                    "directory_metadata",
+                    format!(
+                        "Output directory changed before metadata was applied: '{}'",
+                        path.display()
+                    ),
+                ));
+            }
+        }
+        if let Some(mtime) = modified {
+            dir.set_modified(*mtime)
+                .map_err(|e| ArchiveError::io("set_times", path, e))?;
+            if self.exact_mtime {
+                verify_exact_mtime(&dir, path, *mtime)?;
+            }
+        }
+        #[cfg(unix)]
+        if let Some(mode) = unix_mode {
+            use std::os::unix::fs::PermissionsExt;
+            dir.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))
+                .map_err(|e| ArchiveError::io("set_permissions", path, e))?;
+        }
+        #[cfg(not(unix))]
+        let _ = unix_mode;
+        Ok(())
+    }
+}
+
+#[cfg_attr(
+    not(any(feature = "zip-read", feature = "sevenzip", feature = "rar-support")),
+    allow(dead_code)
+)]
+/// Open a directory handle that `SetFileTime` / `futimens` accept
+/// (R0001-0060, R0003-0009).
+///
+/// Unix opens the directory read-only — `futimens` needs no write
+/// access. Windows refuses `File::open` on a directory outright: the
+/// handle must carry `FILE_FLAG_BACKUP_SEMANTICS`, and setting
+/// timestamps needs `FILE_WRITE_ATTRIBUTES` rather than `GENERIC_WRITE`.
+fn open_directory_for_metadata(path: &Path) -> std::io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0000_0100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(path)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        File::open(path)
+    }
+}
+
+#[cfg_attr(
+    not(any(feature = "zip-read", feature = "sevenzip", feature = "rar-support")),
+    allow(dead_code)
+)]
+/// Apply the directory metadata an extraction deferred until every payload
+/// was installed (R0001-0060 for the 7z backend, R0003-0009 for the ZIP
+/// backend).
+///
+/// Deepest-first (descending component count), so stamping a parent cannot
+/// be undone by a child install, and so a parent's archived mode, which may
+/// withhold write or search permission, is applied only after everything
+/// below it is in place and stamped. The sort is stable, so directories at
+/// the same depth keep the order the walk recorded them in. The first
+/// failure stops the pass and is returned.
+pub(crate) fn apply_deferred_directory_metadata(
+    pending: &mut [DeferredDirectoryMetadata],
+    mut poll: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    pending.sort_by_cached_key(|metadata| std::cmp::Reverse(metadata.path.components().count()));
+    for metadata in pending {
+        poll()?;
+        metadata.apply()?;
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_exact_mtime(
+    file: &File,
+    path: &Path,
+    expected: std::time::SystemTime,
+) -> Result<()> {
+    let actual = file
+        .metadata()
+        .and_then(|m| m.modified())
+        .map_err(|e| ArchiveError::io("verify_times", path, e))?;
+    if actual != expected {
+        return Err(ArchiveError::io(
+            "verify_times",
+            path,
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "filesystem cannot preserve the historical timestamp exactly",
+            ),
+        ));
     }
     Ok(())
 }
@@ -577,6 +792,53 @@ pub(crate) fn unix_seconds_to_system_time(seconds: i64) -> Option<std::time::Sys
         return None;
     }
     Some(UNIX_EPOCH + Duration::from_secs(seconds as u64))
+}
+
+/// The shared NtTime → `SystemTime` conversion (R0002-0062 extracted it
+/// from the 7z modification-time accessor so creation and access times use
+/// the same checked arithmetic rather than a second copy of it). RAR's
+/// FILETIME is the same 100-ns tick count since 1601-01-01, so the RAR
+/// backend's pre-1970 modification-time repair uses it too.
+#[cfg_attr(
+    not(any(feature = "sevenzip", feature = "rar-support")),
+    allow(dead_code)
+)]
+pub(crate) fn nt_time_to_system_time(nt_time: u64) -> Option<std::time::SystemTime> {
+    let unix_epoch_nt: u64 = 116_444_736_000_000_000; // NT time at Unix epoch
+    // R0001-0059: NT time starts at 1601-01-01, so every timestamp
+    // between 1601 and the Unix epoch is a *valid* instant that
+    // `checked_sub(unix_epoch_nt)` turned into `None`, silently
+    // dropping the archive's modification time. `SystemTime`
+    // represents pre-epoch instants fine — subtract the gap FROM
+    // `UNIX_EPOCH` instead. The R0075-0048 contract is unchanged:
+    // every step stays checked, so a hostile value still yields
+    // `None` rather than panicking in debug or wrapping in release.
+    let (delta_nt, is_after_epoch) = match nt_time.checked_sub(unix_epoch_nt) {
+        Some(delta_nt) => (delta_nt, true),
+        // `checked_sub` only returns `None` when `nt_time <
+        // unix_epoch_nt`, so this subtraction cannot underflow.
+        None => (unix_epoch_nt - nt_time, false),
+    };
+    // R0002-0063: split the interval into seconds and sub-second ticks
+    // instead of converting the whole thing to nanoseconds.
+    // `delta_nt.checked_mul(100)` required the entire span to fit in a
+    // `u64` of nanoseconds, which caps the representable range at about
+    // 584 years either side of 1970 — so a timestamp past roughly 2554 was
+    // dropped as unrepresentable even though `Duration` holds it easily
+    // (its seconds field is a `u64` on its own). NT time is 100-ns ticks,
+    // so ten million ticks make a second and the remainder scales to
+    // nanoseconds with no risk of overflow: the remainder is below 10^7,
+    // and 10^7 * 100 is below 10^9.
+    const TICKS_PER_SEC: u64 = 10_000_000;
+    let delta = std::time::Duration::new(
+        delta_nt / TICKS_PER_SEC,
+        ((delta_nt % TICKS_PER_SEC) * 100) as u32,
+    );
+    if is_after_epoch {
+        std::time::UNIX_EPOCH.checked_add(delta)
+    } else {
+        std::time::UNIX_EPOCH.checked_sub(delta)
+    }
 }
 
 /// Convert SystemTime to zip::DateTime for ZIP archive entries.
@@ -1716,6 +1978,42 @@ pub(crate) fn create_new_file(path: &Path, private: bool) -> std::io::Result<Fil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_metadata_open_requires_a_directory_without_following_links() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("directory");
+        std::fs::create_dir(&directory).unwrap();
+        let alias = temp.path().join("alias");
+        symlink(&directory, &alias).unwrap();
+        assert!(open_directory_for_metadata(&directory).is_ok());
+        let error = open_directory_for_metadata(&alias).unwrap_err();
+        assert!(matches!(
+            error.raw_os_error(),
+            Some(libc::ELOOP | libc::ENOTDIR)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_metadata_requires_the_captured_inode() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("directory");
+        std::fs::create_dir(&path).unwrap();
+        let captured = DeferredDirectoryMetadata::capture(path.clone(), Some(0o700), None).unwrap();
+        std::fs::rename(&path, temp.path().join("original")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+
+        let error = captured.apply().unwrap_err();
+        assert!(matches!(
+            error,
+            ArchiveError::OperationBlocked { operation, reason }
+                if operation == "directory_metadata" && reason.contains("Output directory changed")
+        ));
+    }
 
     /// R0079-0016: the `overwrite = false` staging install must be
     /// atomic-noclobber — a destination that exists (including one that
