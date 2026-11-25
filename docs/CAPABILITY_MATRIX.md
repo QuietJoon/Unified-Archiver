@@ -202,24 +202,24 @@ decrypt. `Archive::open_encrypted` says exactly that rather than "not yet".
 
 ## Streaming — processing an entry without writing it to disk
 
-This is the library's own definition of streaming, and it is narrower than what each
-dependency calls streaming: **read and process an entry in memory, without a temp
-file** — the shape checksum and integrity work needs.
+Checksum and integrity code can process an entry incrementally in memory without a
+temporary file. ZIP, 7z, RAR, and libarchive all provide this through the internal
+`stream_payload_to_sink_by_listing_id` route. A consumer receives chunks as the
+decoder produces them. The Rust copy buffer and the decoder's own working memory
+are separate.
 
-- **All 14 libarchive-backed formats — ✅.** `archive_read_data` reads straight into
-  the caller's buffer. Nothing is materialised, no temp file, memory is O(buffer).
-- **ZIP, 7z — △ `upstream`.** They stream in name only: the whole entry is decoded
-  into a `Vec<u8>` and handed back as a cursor, so peak memory is the entry's
-  uncompressed size. Neither dependency hands out an owned per-entry reader — the
-  `zip` crate's `ZipFile<'_>` borrows from the archive, and `sevenz-rust2`'s entry
-  data is callback-scoped. No disk is touched, so the owner's definition is met on
-  the disk axis but not on the memory axis.
-- **RAR / RAR5 — ❌ `unbuilt`.** The worst failure mode of the three and the one that
-  fails the definition outright: the entry is written to a **real file on disk**
-  under the OS temp dir, then read back into memory. The in-code comment blaming the
-  UnRAR API is wrong — the vendored SDK fires `UCM_PROCESSDATA` with each decoded
-  block, which this crate already relies on elsewhere. The real obstacle is adapting
-  a push callback to a pull `Read`.
+The public `extract_to_stream` API returns a reader the caller pulls from. Its
+storage use depends on the backend.
+
+- **All 14 libarchive-backed formats — ✅.** `archive_read_data` reads into the
+  caller's buffer without collecting the entry or writing a temporary file.
+- **ZIP, 7z — △ `upstream`.** The public reader wraps a whole-entry buffer. A ZIP
+  entry borrows from the archive reader, and 7z exposes its entry data within a
+  callback. Both backends deliver chunks directly through the internal sink route.
+- **RAR / RAR5 — ❌ `unbuilt` for incremental public reads.** The public reader
+  uses the memory extraction path, which stages a temporary file before returning
+  a buffer. The internal sink route receives chunks through `UCM_PROCESSDATA`
+  without staging a copy.
 - **7z as a modification source.** AD 0071 routes retained-entry reads through
   libarchive. Known-size entries pass from that reader to the libarchive writer
   through the crate's 64 KiB copy buffer; they are not collected into a whole-entry
