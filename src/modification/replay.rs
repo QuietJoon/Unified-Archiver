@@ -129,10 +129,14 @@ impl RetainedSink<'_> {
             return Ok(());
         }
         namespace.record_dir(ops::COMMIT_CHANGES, &entry.path)?;
+        #[cfg(feature = "zip-write")]
+        let zip_mtime = self
+            .zip_entry(entry)
+            .map_or(entry.modified, |zip| zip.modified);
         match &mut self.new_archive.backend {
             #[cfg(feature = "zip-write")]
             ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
-                w.add_directory_entry_with_metadata(&entry.path, entry.modified, entry.permissions)?
+                w.add_directory_entry_with_metadata(&entry.path, zip_mtime, entry.permissions)?
             }
             #[cfg(feature = "libarchive")]
             ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
@@ -163,14 +167,19 @@ impl RetainedSink<'_> {
         // the `zip-write` writer below (R0002-0059).
         #[cfg(feature = "zip-read")]
         #[cfg_attr(not(feature = "zip-write"), allow(unused_variables))]
-        let compression_override = self
-            .zip_extras
-            .and_then(|extras| extras.per_index.get(entry.id).map(|v| v.compression));
+        let compression_override = self.zip_entry(entry).map(|zip| zip.compression);
         #[cfg(not(feature = "zip-read"))]
         #[allow(unused_variables)]
         let compression_override: Option<()> = None;
 
         let preserve = self.preserve;
+        #[cfg(feature = "zip-write")]
+        let zip_metadata = self.zip_entry(entry).filter(|_| preserve).map(|zip| {
+            let mut metadata = entry.clone();
+            // Libarchive interprets DOS-only timestamps in the local time zone.
+            metadata.modified = zip.modified;
+            metadata
+        });
         match &mut self.new_archive.backend {
             #[cfg(feature = "zip-write")]
             ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
@@ -180,7 +189,7 @@ impl RetainedSink<'_> {
                     w.add_file_from_reader_with_metadata(
                         &entry.path,
                         &mut reader,
-                        entry,
+                        zip_metadata.as_ref().unwrap_or(entry),
                         compression_override,
                     )?;
                 } else {
@@ -237,6 +246,12 @@ impl RetainedSink<'_> {
             }
         }
         Ok(())
+    }
+
+    #[cfg(any(feature = "zip-read", feature = "zip-write"))]
+    fn zip_entry(&self, entry: &ArchiveEntry) -> Option<&super::ZipSourceEntryView> {
+        self.zip_extras
+            .and_then(|extras| extras.per_index.get(entry.id))
     }
 }
 

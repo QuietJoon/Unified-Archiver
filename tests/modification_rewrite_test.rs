@@ -146,26 +146,10 @@ fn retained_and_queued_directory_is_written_once(format: ArchiveFormat, preserve
         expected,
         "the fixture must hold the directory before the rewrite"
     );
-    let (source_mode, _) = directory_metadata(&path, "tree/kept");
+    let (source_mode, source_mtime) = directory_metadata(&path, "tree/kept");
 
     let mut archive =
         Archive::modify_with_options(&path, modification_options(preserve)).expect("modify");
-    // The metadata the rewrite reads for the retained directory, which the
-    // one record must carry when preservation is on. Taken from the modify
-    // handle's own listing: the rewrite reads its source through libarchive
-    // (AD-0071), and for a timestamp stored only in DOS form that reader and
-    // the ZIP reader `directory_metadata` uses need not report the same
-    // instant.
-    let retained_mtime = archive
-        .list_files()
-        .expect("list the source")
-        .iter()
-        .find(|e| {
-            e.entry_type() == EntryType::Directory && e.path().trim_end_matches('/') == "tree/kept"
-        })
-        .expect("the retained directory")
-        .modified()
-        .expect("the retained directory carries an mtime");
     archive
         .add_directory_entry("tree/kept")
         .expect("queue the retained directory again");
@@ -197,16 +181,14 @@ fn retained_and_queued_directory_is_written_once(format: ArchiveFormat, preserve
         // Two seconds: the DOS timestamp a ZIP directory carries has that grain.
         assert_within(
             mtime,
-            retained_mtime,
+            source_mtime.expect("the retained directory carries an mtime"),
             Duration::from_secs(2),
             "the single record must carry the retained directory's mtime",
         );
-        // And that mtime is the source directory's, not a writer default:
-        // within a day of it covers any local UTC offset.
         assert_within(
             mtime,
             dir_mtime(),
-            Duration::from_secs(24 * 60 * 60),
+            Duration::from_secs(2),
             "the single record's mtime must be the source directory's",
         );
     }
@@ -222,6 +204,45 @@ fn zip_rewrite_writes_a_retained_and_re_added_directory_once_with_its_metadata()
 #[test]
 fn zip_rewrite_without_preservation_writes_a_retained_and_re_added_directory_once() {
     retained_and_queued_directory_is_written_once(ArchiveFormat::Zip, false);
+}
+
+#[cfg(all(unix, feature = "zip-read", feature = "zip-write"))]
+#[test]
+fn zip_rewrite_preserves_listed_mtimes_in_a_non_utc_timezone() {
+    const TEST: &str = "zip_rewrite_preserves_listed_mtimes_in_a_non_utc_timezone";
+    const CHILD: &str = "UNIFIED_ARCHIVE_TEST_ZIP_MTIME_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, "1")
+            .env("TZ", "PST8")
+            .status()
+            .expect("run the same test in a fresh timezone");
+        assert!(status.success());
+        return;
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = archive_with_retained_directory(temp.path(), ArchiveFormat::Zip);
+    let listed_mtimes = || {
+        Archive::open(&path)
+            .unwrap()
+            .list_files()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry.path().to_owned(), entry.modified()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = listed_mtimes();
+    let mut archive = Archive::modify_with_options(&path, modification_options(true)).unwrap();
+    archive.add_directory_entry("new-dir").unwrap();
+    archive.commit_changes().unwrap();
+    let after = listed_mtimes();
+    for (entry, before) in before {
+        let before = before.unwrap_or_else(|| panic!("source mtime missing for {entry}"));
+        let after = after[&entry].unwrap_or_else(|| panic!("output mtime missing for {entry}"));
+        assert_within(after, before, Duration::from_secs(2), &entry);
+    }
 }
 
 #[cfg(feature = "sevenzip")]

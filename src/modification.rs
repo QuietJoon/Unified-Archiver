@@ -1663,8 +1663,8 @@ struct CommitPlan {
 #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
 /// Side-car ZIP metadata read directly from the source file via the `zip`
 /// crate during `commit_changes`. Used to preserve archive-level comments and
-/// per-entry compression methods that the libarchive-backed source reader
-/// does not surface. The `per_index` Vec is ordered by ZIP central-directory
+/// per-entry compression methods and modification times as the ZIP reader
+/// sees them. The `per_index` Vec is ordered by ZIP central-directory
 /// index so duplicate-named entries retain their individual compression
 /// methods; [`cross_check_source_listing`] verifies the index alignment with
 /// the facade listing before the consumer trusts it (R0069-0064 / R0075-0034).
@@ -1676,8 +1676,8 @@ pub(crate) struct ZipSourceExtras {
 }
 
 #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
-/// Snapshot of one ZIP central-directory entry — name, CRC, size, and
-/// compression method. Used by [`cross_check_source_listing`] to verify
+/// Snapshot of one ZIP central-directory entry — name, CRC, size,
+/// compression method, and modification time. Used by [`cross_check_source_listing`] to verify
 /// the side-car `zip` crate's index alignment with the facade's
 /// libarchive-backed listing before [`commit_changes`] trusts the
 /// per-index compression-method lookup (R0069-0064 / R0075-0034).
@@ -1692,6 +1692,8 @@ struct ZipSourceEntryView {
     // consumer is the `zip-write` writer.
     #[cfg(feature = "zip-read")]
     compression: zip::CompressionMethod,
+    #[cfg_attr(not(feature = "zip-write"), allow(dead_code))]
+    modified: Option<std::time::SystemTime>,
 }
 
 #[cfg_attr(not(feature = "zip-read"), allow(dead_code))]
@@ -2069,6 +2071,7 @@ fn load_zip_source_extras(path: &Path) -> Result<ZipSourceExtras> {
             crc32: entry.crc32(),
             size: entry.size(),
             compression: entry.compression(),
+            modified: crate::ffi::zip_wrapper::zip_entry_modified(&entry),
         });
     }
 

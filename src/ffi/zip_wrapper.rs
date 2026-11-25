@@ -281,6 +281,10 @@ fn zip_entry_times(zip_file: &zip::read::ZipFile) -> ZipEntryTimes {
     times
 }
 
+#[cfg(feature = "modify")]
+pub(crate) fn zip_entry_modified(zip_file: &zip::read::ZipFile) -> Option<std::time::SystemTime> {
+    zip_entry_times(zip_file).modified
+}
 
 /// Native Rust ZIP archive wrapper
 ///
