@@ -81,7 +81,7 @@ Scenario identifiers link each bullet to the corresponding row in the
 | Integration | Reason for Deferral |
 |---|---|
 | External WinRAR CLI (`rar.exe`) | RAR creation. Windows-only, requires licensed WinRAR. Behind `external-rar-create` feature flag. |
-| ZIP-native modify pipeline | **Accepted as permanent, owner ruling 2026-09-02 (was: "Planned: use zip crate for ZIP modification").** Modify mode reads ZIP through libarchive and will keep doing so. The row described a plan nobody had committed to, which is worse than a documented split: a reader could not tell whether the current shape was a stopgap or the answer. It is the answer. The split is ugly rather than harmful — every other ZIP path in the crate goes through the `zip` crate — and migrating means rewriting the commit path for no user-visible gain on its own. What the ruling does NOT do is settle DEF-005's three caveats (ZIP64 above 4 GiB, encrypted-ZIP re-encryption, crash-recovery journaling); those stay a standing caveat list against the libarchive rewriter rather than questions awaiting a migration that is now not coming. |
+| ZIP-native modify pipeline | The [September 5 amendment to AD-0071](../records/AD-0071-libarchive-owns-zip-modification.md) keeps libarchive as the ZIP modify reader until a ZIP reader can feed retained entries to the rewrite without buffering a whole entry. The current ZIP pull API still buffers. The internal sink route that closed `DEF-004` delivers chunks to its consumer and is separate from the modify reader. The amendment lets the project reconsider migration once the reader prerequisite is met. The ZIP64, encrypted re-encryption, and journaling caveats in `DEF-005` apply independently of reader choice. |
 
 ## Allowed DEFERRED Placeholders
 
