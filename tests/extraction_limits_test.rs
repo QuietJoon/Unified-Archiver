@@ -177,6 +177,22 @@ fn every_entry_point_applies_the_entry_count_limit_on_a_fresh_handle() {
     assert_fresh_handles_refuse(&archive, temp.path());
 }
 
+#[cfg(feature = "zip-read")]
+#[test]
+fn extract_file_checks_the_entry_count_before_looking_up_a_missing_member() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let archive = two_entry_zip(temp.path());
+    let handle = ReadArchive::open(&archive).expect("open");
+    assert_eq!(handle.list_files().expect("list").len(), 2);
+
+    let dest = temp.path().join("output");
+    let error = handle
+        .extract_file("missing.txt", count_limited(&dest, 1))
+        .expect_err("entry count must be checked before the member lookup");
+    assert_eq!(blocked(error), listed_refusal());
+    assert!(!dest.exists(), "the destination was created before refusal");
+}
+
 /// The streaming-parse backend answers the same way as the ZIP backend.
 #[cfg(feature = "libarchive")]
 #[test]
