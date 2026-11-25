@@ -51,6 +51,11 @@ usage: scripts/release-gate.sh [options]
                          writes into it; a run that loses the claim stops.
   -h, --help             this text
 
+The script test lanes run test_measure_creation_memory.py,
+test_generate_rar_integrity_fixtures.py and test_release_gate_fingerprint.py
+with isolated Python. They use TMPDIR when set and the artifacts directory
+otherwise.
+
 exit status:
   0  every lane passed, the inputs held still, and all evidence was written
   1  a lane failed, the inputs changed or could not be re-read after the
@@ -201,7 +206,14 @@ fingerprint_inputs() {
         || { echo "fingerprint: git diff against ${commit} failed" >&2; return 1; }
     # Untracked, respecting .gitignore: content, not just names.
     git ls-files --others --exclude-standard -z \
-        | xargs -0 -r git hash-object -- \
+        | while IFS= read -r -d '' f; do
+            if [[ -L "${f}" ]]; then
+                printf 'fingerprint: untracked-symlink: %q; move it outside the checkout or replace it with a regular file\n' "${f}" >&2
+                return 1
+            fi
+            git hash-object -- "${f}" \
+                || { printf 'fingerprint: untracked-hash-failed: %q\n' "${f}" >&2; return 1; }
+        done \
         || { echo "fingerprint: hashing the untracked files failed" >&2; return 1; }
     # These decide what every lane compiles, tracked or not.
     for f in Cargo.toml Cargo.lock rust-toolchain rust-toolchain.toml .cargo/config.toml; do
@@ -418,6 +430,14 @@ run_lane() {
 # This is the only gate in the repository that runs automatically over docs — the
 # pre-commit hook is fmt and clippy only — so if it is not here it is nowhere.
 run_lane doc-hygiene ./scripts/doc-hygiene.sh
+
+# L0 script regressions use stubs and fixtures and do not compile the crate.
+run_lane script-creation-memory env TMPDIR="${TMPDIR:-${artifacts}}" \
+    python3 -I -B scripts/test_measure_creation_memory.py
+run_lane script-rar-fixtures env TMPDIR="${TMPDIR:-${artifacts}}" \
+    python3 -I -B scripts/test_generate_rar_integrity_fixtures.py
+run_lane script-release-fingerprint env TMPDIR="${TMPDIR:-${artifacts}}" \
+    python3 -I -B scripts/test_release_gate_fingerprint.py
 
 # L1-L2: cheap and fast, so they run first and fail early.
 run_lane fmt    cargo fmt --all -- --check
