@@ -1805,6 +1805,39 @@ fn assert_injected_io(result: crate::error::Result<Vec<u8>>, what: &str) {
     }
 }
 
+#[test]
+fn a_failed_archive_read_during_encoded_header_decode_stays_io() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_split_whole.7z");
+    let bytes = std::fs::read(&path).expect("read encoded-header fixture");
+    let archive = sevenz_rust2::Archive::open(&path).expect("the intact archive opens");
+    const SIGNATURE_LEN: u64 = 32;
+    const ENCODED_HEADER: u8 = 0x17;
+    let header_descriptor = SIGNATURE_LEN + u64::from_le_bytes(bytes[12..20].try_into().unwrap());
+    assert_eq!(bytes[header_descriptor as usize], ENCODED_HEADER);
+    let packed_header =
+        SIGNATURE_LEN + archive.pack_pos() + archive.pack_sizes().iter().sum::<u64>();
+    assert!(packed_header < header_descriptor);
+
+    let handle = SevenZArchive::open(&path).expect("store the archive path");
+    let input = FailingSource {
+        bytes: std::io::Cursor::new(bytes),
+        fail: packed_header..packed_header + 1,
+    };
+    let error = match handle.read_archive_header(input, Password::empty(), "open") {
+        Ok(_) => panic!("the encoded header read should fail"),
+        Err(error) => error,
+    };
+    match error {
+        ArchiveError::Io {
+            operation, source, ..
+        } => {
+            assert_eq!(operation, "open");
+            assert_eq!(source.raw_os_error(), Some(INJECTED_OS_ERROR));
+        }
+        other => panic!("expected an archive file I/O error, got {other:?}"),
+    }
+}
+
 /// LZMA (not LZMA2) is the hard case: lzma-rust2's range decoder answers a
 /// failed read of its input with a filler byte, so the decoder reports
 /// "dist overflow" or a CRC mismatch and the injected error never reaches the
@@ -1955,16 +1988,28 @@ fn the_drain_polls_after_each_chunk_and_stops_on_the_polls_error() {
     );
 }
 
-/// Without a poll the drain is what it was: it reads the entry to its end.
+/// The drain reports how many bytes it read: the declared size when the
+/// entry ends where it should, fewer when the reader ends early. The
+/// fingerprint scan's refusal of a member that ends early rests on that
+/// count.
 #[test]
-fn the_drain_without_a_poll_reads_to_the_end() {
-    let mut buf = [0u8; 8192];
-    let mut reader = ScriptedReader {
-        yield_bytes: 200_000,
-        ending: Ending::Eof,
-    };
-    assert!(drain_entry(&mut reader, &mut buf, 200_000, None).is_ok());
-    assert_eq!(reader.yield_bytes, 0);
+fn the_drain_reports_how_many_bytes_it_read() {
+    for (available, declared) in [(200_000usize, 200_000u64), (100, 20_000), (0, 0)] {
+        let mut buf = [0u8; 8192];
+        let mut reader = ScriptedReader {
+            yield_bytes: available,
+            ending: Ending::Eof,
+        };
+        assert_eq!(
+            drain_entry(&mut reader, &mut buf, declared, None).ok(),
+            Some(available as u64),
+            "{available} bytes available, {declared} declared"
+        );
+        assert_eq!(
+            reader.yield_bytes, 0,
+            "{available} bytes available, {declared} declared: the drain reads what the reader has"
+        );
+    }
 }
 
 /// An `Interrupted` read is retried by the drain rather than reported as a

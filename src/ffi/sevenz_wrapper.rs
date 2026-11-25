@@ -648,12 +648,42 @@ impl SevenZArchive {
         let total_len = chain.total_len();
         let window = PayloadWindow::from_sized(chain, self.payload_offset, total_len)
             .map_err(|e| ArchiveError::io("open payload window", self.path.clone(), e))?;
+        let (mut reader, source) = self.read_archive_header(window, password, op)?;
+
+        // R0002-0009: LZMA2's dictionary — the sliding history window the
+        // decoder must allocate up front — comes from the archive header, and
+        // upstream multiplies that reservation by its thread count (the LZMA2
+        // arm of `add_decoder` is the only place `threads` is consulted). A
+        // few-hundred-byte hostile .7z therefore reserves the declared window
+        // once per worker, which no output-size cap can prevent: those caps
+        // count bytes produced, and this allocation happens before the first
+        // byte comes out. Clamping to one worker removes the multiplication
+        // and the per-worker whole-block decode buffer. It does not bound the
+        // declared window itself — that ceiling is deliberately not built here.
+        reader.set_thread_count(1);
+        // Close the bracket: a replacement that landed between the stat
+        // above and the open just now is caught here, before the caller
+        // ever sees the reader.
+        self.bind_or_check_identity(FileIdentity::capture(&self.path), op)?;
+        Ok((reader, source))
+    }
+
+    fn read_archive_header<R: std::io::Read + std::io::Seek>(
+        &self,
+        input: R,
+        password: Password,
+        op: &'static str,
+    ) -> Result<(ArchiveReader<SourceTap<R>>, SourceFault)> {
         let source = SourceFault::default();
         let tapped = SourceTap {
-            inner: window,
+            inner: input,
             fault: source.clone(),
         };
-        let mut reader = ArchiveReader::new(tapped, password).map_err(|e| {
+        let reader = ArchiveReader::new(tapped, password);
+        if let Some(error) = source.take() {
+            return Err(ArchiveError::io(op, self.path.clone(), error));
+        }
+        let reader = reader.map_err(|e| {
             // 1d8e9e75: an encoded header in a method this build cannot
             // decode is a missing codec, not a damaged archive.
             if let Some(gap) = codec_gap(&e) {
@@ -675,22 +705,6 @@ impl SevenZArchive {
                 )
             }
         })?;
-
-        // R0002-0009: LZMA2's dictionary — the sliding history window the
-        // decoder must allocate up front — comes from the archive header, and
-        // upstream multiplies that reservation by its thread count (the LZMA2
-        // arm of `add_decoder` is the only place `threads` is consulted). A
-        // few-hundred-byte hostile .7z therefore reserves the declared window
-        // once per worker, which no output-size cap can prevent: those caps
-        // count bytes produced, and this allocation happens before the first
-        // byte comes out. Clamping to one worker removes the multiplication
-        // and the per-worker whole-block decode buffer. It does not bound the
-        // declared window itself — that ceiling is deliberately not built here.
-        reader.set_thread_count(1);
-        // Close the bracket: a replacement that landed between the stat
-        // above and the open just now is caught here, before the caller
-        // ever sees the reader.
-        self.bind_or_check_identity(FileIdentity::capture(&self.path), op)?;
         Ok((reader, source))
     }
 
@@ -2048,6 +2062,7 @@ impl SevenZArchive {
         let op = crate::error::ops::EXTRACT_TO_STREAM;
         let (mut reader, source) = self.open_payload_reader(op)?;
         let visit_order = self.visit_order(reader.archive())?;
+        let encrypted_files = self.encrypted_file_flags(reader.archive())?;
 
         let mut total: u64 = 0;
         let mut done = false;
@@ -2071,7 +2086,7 @@ impl SevenZArchive {
             if current_idx != target_id {
                 let skip = Skip {
                     placement: placements.get(current_idx).copied().unwrap_or_default(),
-                    encrypted: false,
+                    encrypted: encrypted_files.get(current_idx).copied().unwrap_or(false),
                     source: &source,
                     poll: None,
                 };
@@ -2110,7 +2125,9 @@ impl SevenZArchive {
                     // f748a5fc: the decoder failing is damage; reading the
                     // archive file failing keeps this route's `Io`.
                     Err(e) if EntryDecodeFailure::is_carried_by(&e) => {
-                        stashed = Some(map_entry_read_error(e, Path::new(validated_path)));
+                        let error = map_entry_read_error(e, Path::new(validated_path));
+                        let encrypted = encrypted_files.get(current_idx).copied().unwrap_or(false);
+                        stashed = Some(self.classify_decode_error(error, encrypted));
                         return Ok(false);
                     }
                     Err(e) => {
@@ -2149,11 +2166,13 @@ impl SevenZArchive {
         targets: &[crate::backend::PayloadTarget<'_>],
         sink: &mut dyn crate::member_fingerprints::FingerprintSink,
     ) -> crate::member_fingerprints::ScanResult {
-        use crate::member_fingerprints::{OP, ScanFailure, ScanResult, read_member};
+        use crate::member_fingerprints::{
+            OP, ScanFailure, ScanResult, fingerprint_read_error, read_member,
+        };
         if targets.is_empty() {
             return Ok(());
         }
-        let mut reader = self.open_reader(OP)?;
+        let (mut reader, source) = self.open_payload_reader(OP)?;
         let order = self.visit_order(reader.archive())?;
         let placements = block_placements(reader.archive());
         let targets: std::collections::BTreeMap<_, _> =
@@ -2161,7 +2180,7 @@ impl SevenZArchive {
         let mut remaining = targets.len();
         let mut position = 0;
         let mut stopped: Option<ScanResult> = None;
-        let walk = reader.for_each_entries(|entry, payload| {
+        let walk = reader.for_each_entries(|entry, entry_reader| {
             let step = (|| -> ScanResult {
                 sink.checkpoint()?;
                 let id = *order.get(position).ok_or_else(|| {
@@ -2171,6 +2190,10 @@ impl SevenZArchive {
                     )
                 })?;
                 position += 1;
+                let mut payload = PayloadReader {
+                    inner: entry_reader,
+                    source: &source,
+                };
                 if let Some(target) = targets.get(&id) {
                     if normalize_path(&entry.name) != target.validated_path {
                         return Err(ArchiveError::corruption(
@@ -2179,33 +2202,31 @@ impl SevenZArchive {
                         )
                         .into());
                     }
-                    read_member(target, payload, sink)?;
+                    read_member(target, &mut payload, sink)?;
                     remaining -= 1;
                 } else if placements[id].followed_in_block {
                     // A solid block shares a decoder. Consume skipped bytes once
                     // to align the next member, polling cancellation as we go.
-                    let mut read = 0u64;
-                    let mut buf = [0u8; 8192];
-                    loop {
-                        sink.checkpoint()?;
-                        let want = (entry.size.saturating_sub(read).saturating_add(1))
-                            .min(buf.len() as u64) as usize;
-                        let n = read_retrying(payload, &mut buf[..want])
-                            .map_err(|error| ArchiveError::io(OP, self.path.clone(), error))?;
-                        if n == 0 {
-                            break;
-                        }
-                        read = read.saturating_add(n as u64);
-                        if read > entry.size {
-                            break;
-                        }
-                    }
-                    if read != entry.size {
-                        return Err(ArchiveError::corruption(
+                    let misaligned = || {
+                        ArchiveError::corruption(
                             self.path.display().to_string(),
                             format!("Cannot align solid block after skipped entry {id}"),
                         )
-                        .into());
+                    };
+                    // The step's opening checkpoint is the poll before the first read.
+                    let mut poll = || sink.checkpoint();
+                    let drained = drain_entry_sized(&mut payload, entry.size, Some(&mut poll))
+                        .map_err(|stop| match stop {
+                            DrainStop::Read(error) => {
+                                let path = normalize_path(&entry.name);
+                                fingerprint_read_error(error, Path::new(&path), &self.path)
+                            }
+                            DrainStop::Overrun => misaligned(),
+                            DrainStop::Polled(error) => error,
+                        })?;
+                    // This route refuses a member that ends early; the drain itself does not.
+                    if drained != entry.size {
+                        return Err(misaligned().into());
                     }
                 }
                 Ok(())
@@ -2222,6 +2243,9 @@ impl SevenZArchive {
         });
         if let Some(result) = stopped {
             return result;
+        }
+        if let Some(error) = source.take() {
+            return Err(ArchiveError::io(OP, self.path.clone(), error).into());
         }
         walk.map_err(|error| ScanFailure::Pass(self.map_walk_error(error, OP)))?;
         Err(ArchiveError::corruption(
@@ -2547,12 +2571,14 @@ fn drain_to_realign(
     buf: &mut [u8],
     remaining: u64,
 ) -> std::result::Result<(), String> {
-    drain_entry(reader, buf, remaining, None).map_err(|stop| match stop {
-        DrainStop::Read(e) => format!("{CURSOR_LOST}: {e}"),
-        DrainStop::Overrun => OVERRUN.to_string(),
-        // No poll was passed, so nothing can ask the drain to stop.
-        DrainStop::Polled(e) => e.to_string(),
-    })
+    drain_entry(reader, buf, remaining, None)
+        .map(|_drained| ())
+        .map_err(|stop| match stop {
+            DrainStop::Read(e) => format!("{CURSOR_LOST}: {e}"),
+            DrainStop::Overrun => OVERRUN.to_string(),
+            // No poll was passed, so nothing can ask the drain to stop.
+            DrainStop::Polled(e) => e.to_string(),
+        })
 }
 
 const CURSOR_LOST: &str = "the solid-block cursor could not be re-aligned after a corrupt entry";
@@ -2577,28 +2603,30 @@ enum DrainStop {
 /// `poll`, when given, is called after every chunk and its error ends the
 /// drain: the extraction paths pass their progress callback here, so a
 /// skipped member is read under the same per-chunk cancellation check a
-/// written one is.
+/// written one is. It returns how many bytes it read, which is less than
+/// `remaining` when the reader ended early.
 fn drain_entry<R: std::io::Read + ?Sized>(
     reader: &mut R,
     buf: &mut [u8],
     mut remaining: u64,
     mut poll: Option<&mut dyn FnMut() -> Result<()>>,
-) -> std::result::Result<(), DrainStop> {
+) -> std::result::Result<u64, DrainStop> {
     debug_assert!(!buf.is_empty(), "drain needs somewhere to put the bytes");
+    let declared = remaining;
     loop {
         if remaining == 0 {
             // Budget spent. If the reader still has data the entry
             // over-produced, which is the same misalignment by a
             // different route.
             return match read_retrying(reader, &mut buf[..1]) {
-                Ok(0) => Ok(()),
+                Ok(0) => Ok(declared),
                 Ok(_) => Err(DrainStop::Overrun),
                 Err(e) => Err(DrainStop::Read(e)),
             };
         }
         let want = (buf.len() as u64).min(remaining) as usize;
         match read_retrying(reader, &mut buf[..want]) {
-            Ok(0) => return Ok(()),
+            Ok(0) => return Ok(declared - remaining),
             Ok(n) => remaining = remaining.saturating_sub(n as u64),
             Err(e) => return Err(DrainStop::Read(e)),
         }
@@ -2837,6 +2865,20 @@ fn block_placements(archive: &sevenz_rust2::Archive) -> Vec<BlockPlacement> {
         .collect()
 }
 
+/// Drain a skipped solid-block member through [`drain_entry`] with a scratch
+/// buffer sized to it, up to the 64 KiB chunk that sets the poll cadence (the
+/// cadence a written entry's copy uses). Zero-filling 64 KiB for a member of a
+/// few bytes costs more than reading it. At least one byte, for drain_entry's
+/// overrun probe. Each caller maps the [`DrainStop`] its own way.
+fn drain_entry_sized<R: std::io::Read + ?Sized>(
+    reader: &mut R,
+    size: u64,
+    poll: Option<&mut dyn FnMut() -> Result<()>>,
+) -> std::result::Result<u64, DrainStop> {
+    let mut buf = vec![0u8; size.clamp(1, 64 * 1024) as usize];
+    drain_entry(reader, &mut buf, size, poll)
+}
+
 /// Consume a skipped entry so the shared solid-block cursor stays aligned
 /// (R0002-0001).
 ///
@@ -2871,15 +2913,16 @@ fn drain_skipped_entry<R: std::io::Read + ?Sized>(
     entry: &sevenz_rust2::ArchiveEntry,
     poll: Option<&mut dyn FnMut() -> Result<()>>,
 ) -> Result<()> {
-    let mut buf = [0u8; 64 * 1024];
-    drain_entry(reader, &mut buf, entry.size, poll).map_err(|stop| match stop {
-        DrainStop::Read(e) => map_entry_read_error(e, Path::new(&normalize_path(&entry.name))),
-        DrainStop::Overrun => ArchiveError::format(
-            Some(ArchiveFormat::SevenZip),
-            format!("7z solid block: {OVERRUN}"),
-        ),
-        DrainStop::Polled(e) => e,
-    })
+    drain_entry_sized(reader, entry.size, poll)
+        .map(|_drained| ())
+        .map_err(|stop| match stop {
+            DrainStop::Read(e) => map_entry_read_error(e, Path::new(&normalize_path(&entry.name))),
+            DrainStop::Overrun => ArchiveError::format(
+                Some(ArchiveFormat::SevenZip),
+                format!("7z solid block: {OVERRUN}"),
+            ),
+            DrainStop::Polled(e) => e,
+        })
 }
 
 /// What a walk callback needs to skip the entry it is on, beyond the entry

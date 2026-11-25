@@ -153,12 +153,12 @@ and sevenz-rust2's `ChecksumVerificationFailed`. Its `details` begin `the entry 
 followed by the decoder's message, and `path` names the entry whose payload failed; on a solid
 archive that can be a member decoded only to reach the one you asked for. This holds on every
 extraction route (`extract_all`, `extract_by_ids` and the other selective calls,
-`extract_file`, `extract_to_memory`, `extract_to_stream`), and `validate_integrity` records a
+`extract_file`, `extract_to_memory`, `extract_to_stream`) and the v2 member-fingerprint scan.
+`validate_integrity` records a
 regular file that fails this way as a failed entry. A failed read of the archive file
 underneath the decoder is `Io` instead, even when the decoder has already turned it into an
 error of its own: the backend watches every read of the archive file, so it reports the file's
-error rather than what the decoder made of it. The v2 member-fingerprint scan does not follow
-this rule yet and can still report a decoder failure as `Io`.
+error rather than what the decoder made of it.
 
 CRC32 checking during extraction only happens when `ExtractionOptions::with_verify_crc32(true)`
 was set; `v2::ReadArchive::validate_integrity` always checks. See

@@ -973,6 +973,71 @@ mod tests {
         assert_eq!(r.format(), ArchiveFormat::Zip);
     }
 
+    #[cfg(all(feature = "sevenzip", feature = "integrity"))]
+    #[test]
+    fn sevenz_manifest_digest_preserves_payload_error_types() {
+        use crate::ArchiveError;
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderMethod, Password};
+
+        // Exercise the public digest's payload fallback even though these
+        // fixtures already carry stored CRCs. Keep the backend and listing
+        // IDs from the actual archive and only remove the cached checksums.
+        fn payload_digest_error(mut archive: ReadArchive) -> ArchiveError {
+            let mut listing = archive.list_files().unwrap().to_vec();
+            for entry in &mut listing {
+                entry.crc32 = None;
+            }
+            archive.state.entry_cache.take();
+            archive
+                .state
+                .entry_cache
+                .set(std::sync::Arc::new(listing))
+                .expect("replace the test listing");
+            archive
+                .calculate_manifest_digest()
+                .expect_err("the digest must report the payload error")
+        }
+
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let deflate = ReadArchive::open(fixtures.join("test_deflate_solid.7z")).unwrap();
+        assert!(matches!(
+            payload_digest_error(deflate),
+            ArchiveError::CodecUnavailable { codec, .. } if codec == "DEFLATE"
+        ));
+
+        let temp = tempfile::tempdir().unwrap();
+        let encrypted = temp.path().join("encrypted.7z");
+        let mut writer = ArchiveWriter::create(&encrypted).unwrap();
+        writer.set_encrypt_header(false);
+        writer.set_content_methods(vec![
+            sevenz_rust2::encoder_options::AesEncoderOptions::new(Password::from("correct")).into(),
+            EncoderMethod::LZMA2.into(),
+        ]);
+        writer
+            .push_archive_entry(ArchiveEntry::new_file("data.txt"), Some(&b"test data"[..]))
+            .unwrap();
+        writer.finish().unwrap();
+        let wrong = ReadArchive::open_encrypted(&encrypted, "wrong").unwrap();
+        assert!(matches!(
+            payload_digest_error(wrong),
+            ArchiveError::Password { .. }
+        ));
+
+        let source = fixtures.join("test_split_whole.7z");
+        let parsed = sevenz_rust2::Archive::open(&source).unwrap();
+        assert!(parsed.pack_sizes()[0] > 200);
+        let mut bytes = std::fs::read(source).unwrap();
+        const SIGNATURE_LEN: u64 = 32;
+        bytes[(SIGNATURE_LEN + parsed.pack_pos() + 200) as usize] ^= 0x55;
+        let damaged = temp.path().join("damaged.7z");
+        std::fs::write(&damaged, bytes).unwrap();
+        let corrupt = ReadArchive::open(&damaged).unwrap();
+        assert!(matches!(
+            payload_digest_error(corrupt),
+            ArchiveError::Corruption { .. }
+        ));
+    }
+
     #[cfg(not(feature = "zip-write"))]
     #[test]
     fn disabled_zip_writer_refuses_creation_without_touching_output() {

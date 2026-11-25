@@ -131,8 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entry's decoder raises while a member's payload is read (lzma-rust2's `dist overflow` or
   `end reached but not decoder finished`, sevenz-rust2's checksum failure) is now `Corruption`
   naming the entry, on `extract_all`, the selective calls, `extract_file`, `extract_to_memory`,
-  `extract_to_stream` and `validate_integrity`. A failed read of the archive file underneath the
-  decoder stays `Io`. The v2 member-fingerprint scan does not follow this rule yet.
+  `extract_to_stream`, `validate_integrity`, the manifest digest's payload reads, and the v2
+  member-fingerprint scan. A failed read of the archive file underneath the decoder stays `Io`.
 
 ### Added
 

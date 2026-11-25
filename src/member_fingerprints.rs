@@ -1,6 +1,7 @@
 //! Bounded, one-traversal member fingerprints (AD 0079).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::archive::ArchiveState;
 use crate::backend::{PayloadTarget, read_backend_view};
@@ -169,10 +170,9 @@ pub(crate) fn read_member(
         // R0003-0023: an `Interrupted` read is retried, not reported as the
         // member's failure, so the sink sees real data only.
         let n = crate::ffi::common::read_retrying(reader, &mut buf).map_err(|error| {
-            ScanFailure::member(
-                target.id,
-                ArchiveError::io(OP, target.validated_path, error),
-            )
+            let path = Path::new(target.validated_path);
+            let error = fingerprint_read_error(error, path, path);
+            ScanFailure::member(target.id, error)
         })?;
         if n == 0 {
             break;
@@ -182,6 +182,18 @@ pub(crate) fn read_member(
     }
     sink.finish(target)
         .map_err(|error| ScanFailure::consumer(target.id, error))
+}
+
+pub(crate) fn fingerprint_read_error(
+    error: std::io::Error,
+    member_path: &Path,
+    io_path: &Path,
+) -> ArchiveError {
+    use crate::ffi::common::{EntryDecodeFailure, map_entry_read_error};
+    if EntryDecodeFailure::is_carried_by(&error) {
+        return map_entry_read_error(error, member_path);
+    }
+    ArchiveError::io(OP, io_path, error)
 }
 
 struct Collector<'a> {

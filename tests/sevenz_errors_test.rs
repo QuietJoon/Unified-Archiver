@@ -34,7 +34,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 use unified_archive::v2::{ReadArchive, WriteArchive};
 use unified_archive::{
-    ArchiveError, ArchiveFormat, CompressionOptions, ExtractionOptions, StreamBound,
+    ArchiveError, ArchiveFormat, CompressionOptions, ExtractionOptions, MemberFingerprintOptions,
+    StreamBound,
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -247,16 +248,56 @@ fn routes(archive: PathBuf, dest: PathBuf) -> Vec<(&'static str, Route)> {
     ]
 }
 
+/// The three payload decoder failures ticket f748a5fc lists.
+const DECODER_FAILURES: [&str; 3] = [
+    "dist overflow",
+    "end reached but not decoder finished",
+    "ChecksumVerificationFailed",
+];
+
 /// Which decoder failure a `Corruption`'s details name, if one of the three
 /// the ticket lists.
 fn decoder_failure(details: &str) -> Option<&'static str> {
-    [
-        "dist overflow",
-        "end reached but not decoder finished",
-        "ChecksumVerificationFailed",
-    ]
-    .into_iter()
-    .find(|marker| details.contains(marker))
+    DECODER_FAILURES
+        .into_iter()
+        .find(|marker| details.contains(marker))
+}
+
+#[test]
+fn member_fingerprints_classify_damage_in_selected_and_skipped_members() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let intact = ua_solid_7z(dir.path());
+    let stream = content_stream(&intact);
+    let mut damaged = std::fs::read(&intact).expect("read archive");
+    damaged[stream.start + 200] ^= 0x55;
+    let path = dir.path().join("damaged.7z");
+    std::fs::write(&path, damaged).expect("write damaged copy");
+
+    let archive = ReadArchive::open(&path).expect("open archive");
+    let entries = archive.list_files().expect("list archive");
+    let first = entries.iter().find(|e| e.path() == MEMBERS[0].0).unwrap();
+    let last = entries.iter().find(|e| e.path() == TARGET).unwrap();
+    let selected = archive
+        .resolve_member_fingerprints(MemberFingerprintOptions::default().entry_ids([first.id()]))
+        .expect("report for the selected member");
+    assert!(
+        matches!(
+            selected.entries().get(&first.id()),
+            Some(Err(ArchiveError::Corruption { path, .. })) if path == first.path()
+        ),
+        "{selected:?}"
+    );
+    let skipped = archive
+        .resolve_member_fingerprints(MemberFingerprintOptions::default().entry_ids([last.id()]))
+        .expect("report for the later member");
+    assert!(
+        matches!(
+            skipped.pass_error(),
+            Some(ArchiveError::Corruption { path, .. }) if path == first.path()
+        ),
+        "{skipped:?}"
+    );
+    assert_eq!(skipped.unvisited_ids(), &[last.id()]);
 }
 
 #[test]
@@ -302,11 +343,7 @@ fn a_payload_that_no_longer_decodes_is_corruption_on_every_extraction_route() {
         }
     }
 
-    for expected in [
-        "dist overflow",
-        "end reached but not decoder finished",
-        "ChecksumVerificationFailed",
-    ] {
+    for expected in DECODER_FAILURES {
         assert!(
             seen.contains(expected),
             "the scan must reach the '{expected}' decoder failure to show it is classified; \
