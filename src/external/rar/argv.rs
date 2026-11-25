@@ -328,7 +328,8 @@ fn is_known_compression_flag(flag: &str) -> bool {
 ///    where it also matches at an earlier position, as a password that
 ///    repeats the switch letters in front of it does. A run also takes in
 ///    the rest of its line in two cases, both judged on the text as given.
-///    When it ends inside the `-hp` of an echoed switch, or right after it,
+///    When it starts or ends inside the `-hp` of an echoed switch, or ends
+///    right after it,
 ///    the switch letters are gone before pass 2 looks for them, and what
 ///    follows them on the line is that switch's payload, in whatever form
 ///    it was echoed. When the run covers the start of an echoed switch and
@@ -365,8 +366,7 @@ pub fn redact_password_text(text: &str, password: Option<&str>) -> String {
     while let Some(start) = find_echoed_switch(rest) {
         out.push_str(&rest[..start]);
         out.push_str(REDACTED_PASSWORD_ARG);
-        let switch = &rest[start..];
-        rest = &switch[switch.find(['\r', '\n']).unwrap_or(switch.len())..];
+        rest = &rest[line_end(rest, start)..];
     }
     out.push_str(rest);
     out
@@ -376,8 +376,8 @@ pub fn redact_password_text(text: &str, password: Option<&str>) -> String {
 /// replaced, overlapping occurrences included: one
 /// [`REDACTED_PASSWORD_VALUE`] per run of occurrences that overlap one
 /// another, so adjacent occurrences keep a marker each, as with
-/// [`str::replace`]. A run that ends inside the letters of an echoed switch
-/// or right after them, or that covers the start of an echoed switch and is
+/// [`str::replace`]. A run that starts or ends inside the letters of an
+/// echoed switch, ends right after them, or covers the start of a switch and is
 /// followed by another on its line, reaches on to the end of that line (see
 /// [`redact_password_text`]). `password` must not be empty.
 fn replace_every_occurrence(text: &str, password: &str) -> String {
@@ -411,23 +411,29 @@ fn replace_every_occurrence(text: &str, password: &str) -> String {
 
 /// Where a run of password occurrences over the byte range `start..end` of
 /// `text` ends once the switch rules are applied: at the end of its line
-/// when `end` falls inside the letters of an echoed switch or right after
-/// them, or when the run covers the start of an echoed switch and another
+/// when `start` or `end` falls inside the letters of an echoed switch,
+/// `end` falls right after them, or the run covers the start of one switch and another
 /// one follows the run on its line; otherwise at `end`.
 fn run_end_through_switch(text: &str, start: usize, end: usize) -> usize {
-    let line_end = || {
-        text[end..]
-            .find(['\r', '\n'])
-            .map_or(text.len(), |at| end + at)
-    };
     let has_switch = |from: usize, to: usize| (from..to).any(|at| is_echoed_switch_at(text, at));
-    if has_switch(end.saturating_sub(3), end)
-        || (has_switch(start, end) && has_switch(end, line_end()))
+    if has_switch(start.saturating_sub(2), start)
+        || has_switch(end.saturating_sub(3), end)
+        || (has_switch(start, end) && has_switch(end, line_end(text, end)))
     {
-        line_end()
+        line_end(text, end)
     } else {
         end
     }
+}
+
+/// Byte offset in `text` of the first CR or LF at or after `from`, or
+/// `text.len()` when the line runs to the end of the text. Both redaction
+/// passes end an echoed switch's payload here; [`build`] refuses CR and LF
+/// in a password, so a payload cannot reach past it.
+fn line_end(text: &str, from: usize) -> usize {
+    text[from..]
+        .find(['\r', '\n'])
+        .map_or(text.len(), |at| from + at)
 }
 
 /// Byte offset of the first `-hp` in `text` that no letter or digit
@@ -605,10 +611,10 @@ mod redaction_tests {
     #[test]
     fn child_output_loses_a_password_made_of_the_switch_letters() {
         for (password, expected) in [
-            ("pp", "rar a -m3 -h<redacted> -r -- out.rar a.txt"),
-            ("ppp", "rar a -m3 -h<redacted> -r -- out.rar a.txt"),
-            ("hph", "rar a -m3 -<redacted> -r -- out.rar a.txt"),
-            ("hphp", "rar a -m3 -<redacted> -r -- out.rar a.txt"),
+            ("pp", "rar a -m3 -h<redacted>"),
+            ("ppp", "rar a -m3 -h<redacted>"),
+            ("hph", "rar a -m3 -<redacted>"),
+            ("hphp", "rar a -m3 -<redacted>"),
             ("-hp-", "rar a -m3 <redacted> -r -- out.rar a.txt"),
             (" -hp -", "rar a -m3<redacted> -r -- out.rar a.txt"),
         ] {
