@@ -53,6 +53,12 @@ fn memory_case(args: &[std::ffi::OsString]) -> Result<()> {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    enum Shape {
+        Single,
+        Many,
+        Empty,
+    }
+
     let invalid = |message: &str| {
         ArchiveError::io(
             "measure_creation_memory",
@@ -76,10 +82,12 @@ fn memory_case(args: &[std::ffi::OsString]) -> Result<()> {
         Some("tar") => WritableFormat::TAR,
         _ => return Err(invalid("format must be zip or tar")),
     };
-    let shape = args[1].to_str().ok_or_else(|| invalid("invalid shape"))?;
-    if !matches!(shape, "single" | "many" | "empty") {
-        return Err(invalid("shape must be single, many or empty"));
-    }
+    let shape = match args[1].to_str() {
+        Some("single") => Shape::Single,
+        Some("many") => Shape::Many,
+        Some("empty") => Shape::Empty,
+        _ => return Err(invalid("shape must be single, many or empty")),
+    };
     let processed = Arc::new(AtomicU64::new(0));
     let calls = Arc::new(AtomicU64::new(0));
     let (progress_bytes, progress_calls) = (Arc::clone(&processed), Arc::clone(&calls));
@@ -93,10 +101,9 @@ fn memory_case(args: &[std::ffi::OsString]) -> Result<()> {
     );
     let mut archive = Archive::create(Path::new(&args[3]), options)?;
     match shape {
-        "single" => archive.add_file_from_path(Path::new(&args[2]))?,
-        "many" => archive.add_directory_recursive(Path::new(&args[2]))?,
-        "empty" => {}
-        _ => unreachable!(),
+        Shape::Single => archive.add_file_from_path(Path::new(&args[2]))?,
+        Shape::Many => archive.add_directory_recursive(Path::new(&args[2]))?,
+        Shape::Empty => {}
     }
     archive.finish()?;
     println!(

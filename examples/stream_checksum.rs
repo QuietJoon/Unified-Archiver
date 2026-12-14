@@ -19,46 +19,10 @@
 //!   cargo run --example stream_checksum -- file.xz
 
 use std::env;
-use unified_archive::ArchiveError;
-use unified_archive::stream_crc::{
-    CheckType, StreamChecksum, extract_bzip2_stream_crc, extract_gzip_stream_crc,
-    extract_stream_checksum, extract_xz_stream_check,
-};
-
-/// A container `extract_stream_checksum` parses.
-#[derive(Debug, Clone, Copy)]
-enum Container {
-    Gzip,
-    Bzip2,
-    Xz,
-}
-
-/// Name the container the library parsed, for the format notes (R0003-0068).
-///
-/// `StreamChecksum` has no accessor that names its container, and the file
-/// name must not decide it, since `extract_stream_checksum` never reads it.
-/// The library's per-format entry points do expose the answer: each accepts
-/// only its own magic bytes, and those are disjoint, so the one that accepts
-/// the stream is the one `extract_stream_checksum` dispatched to. A `Format`
-/// error from an entry point means "not this container"; any other error is
-/// returned. `None` means no entry point accepted the stream, a container
-/// this example has no notes for.
-fn detected_container(path: &str) -> unified_archive::Result<Option<Container>> {
-    type EntryPoint = fn(&str) -> unified_archive::Result<StreamChecksum>;
-    let entry_points: [(Container, EntryPoint); 3] = [
-        (Container::Gzip, |path| extract_gzip_stream_crc(path)),
-        (Container::Bzip2, |path| extract_bzip2_stream_crc(path)),
-        (Container::Xz, |path| extract_xz_stream_check(path)),
-    ];
-    for (container, extract) in entry_points {
-        match extract(path) {
-            Ok(_) => return Ok(Some(container)),
-            Err(ArchiveError::Format { .. }) => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Ok(None)
-}
+use std::fs::File;
+use std::io::Read;
+use unified_archive::ArchiveFormat;
+use unified_archive::stream_crc::{CheckType, extract_stream_checksum};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -119,33 +83,34 @@ fn main() {
 
             // Additional format-specific information, for the container the
             // library detected from the stream's magic bytes (never the file
-            // name).
-            let container = match detected_container(file_path) {
-                Ok(container) => container,
-                Err(e) => {
-                    eprintln!(
-                        "❌ Error naming the stream's container for its notes: {:?}",
-                        e
-                    );
-                    std::process::exit(1);
-                }
-            };
-            match container {
-                Some(Container::Gzip) => {
+            // name). R0003-0068: `ArchiveFormat::detect_from_bytes` is the crate's
+            // magic-byte classifier, and its gzip (1F 8B, CM=8, reserved FLG bits
+            // clear), bzip2 (BZh + '1'..='9') and xz (FD 37 7A 58 5A 00) gates are
+            // the ones the stream_crc codecs enforce.
+            let mut head = Vec::with_capacity(16);
+            if let Err(e) = File::open(file_path).and_then(|f| f.take(16).read_to_end(&mut head)) {
+                eprintln!(
+                    "❌ Error reading the stream's magic bytes for its notes: {:?}",
+                    e
+                );
+                std::process::exit(1);
+            }
+            match ArchiveFormat::detect_from_bytes(&head) {
+                Ok(ArchiveFormat::Gzip) => {
                     println!("\n--- GZIP Format Notes ---");
                     println!("The CRC32 is stored in the 8-byte trailer:");
                     println!("  - Bytes 0-3: CRC32 (little-endian)");
                     println!("  - Bytes 4-7: Uncompressed size mod 2^32");
                     println!("Reference: RFC 1952");
                 }
-                Some(Container::Bzip2) => {
+                Ok(ArchiveFormat::Bzip2) => {
                     println!("\n--- BZIP2 Format Notes ---");
                     println!("The stream CRC32 is in the end-of-stream marker:");
                     println!("  - Magic: 0x177245385090 (BCD of sqrt(pi))");
                     println!("  - Stream CRC32: Combined from all block CRCs");
                     println!("Computed as: (crc << 1) | (crc >> 31); crc ^= block_crc");
                 }
-                Some(Container::Xz) => {
+                Ok(ArchiveFormat::Xz) => {
                     println!("\n--- XZ Format Notes ---");
                     println!("XZ supports multiple check types:");
                     println!("  - None (0x00)");
@@ -155,7 +120,10 @@ fn main() {
                     println!("The check type is specified in Stream Flags byte 7.");
                     println!("Reference: XZ file format specification 1.2.1");
                 }
-                None => {
+                // Any other classification, or none. `ArchiveFormat` is
+                // #[non_exhaustive], and `detect_from_bytes` is pure (no I/O), so its
+                // Err only means "not a format it recognises".
+                _ => {
                     println!("\n--- Format Notes ---");
                     println!("This example has no notes for the detected container;");
                     println!("the check type above is what the library parsed.");
