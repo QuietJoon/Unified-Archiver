@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::archive::ArchiveState;
 use crate::backend::{PayloadTarget, read_backend_view};
-use crate::{ArchiveError, ExtractionLimits, ProgressCallback, Result};
+use crate::{ArchiveEntry, ArchiveError, ExtractionLimits, ProgressCallback, Result};
 
 pub(crate) const OP: &str = crate::Operation::ResolveMemberFingerprints.as_str();
 
@@ -199,7 +199,7 @@ pub(crate) fn fingerprint_read_error(
 struct Collector<'a> {
     options: &'a mut MemberFingerprintOptions,
     entries: BTreeMap<usize, Result<MemberFingerprint>>,
-    compressed_sizes: BTreeMap<usize, Option<u64>>,
+    listing: &'a [ArchiveEntry],
     archive_size: u64,
     declared_total: Option<u64>,
     total: u64,
@@ -241,7 +241,7 @@ impl FingerprintSink for Collector<'_> {
                 "Decoded payload exceeds its declared size",
             ));
         }
-        if let Some(compressed) = self.compressed_sizes[&target.id] {
+        if let Some(compressed) = self.listing[target.id].compressed_size {
             limits.check_ratio(size, compressed, target.validated_path, OP)?;
         }
         limits.check_ratio(total, self.archive_size, "Selected payload", OP)?;
@@ -304,9 +304,7 @@ pub(crate) fn resolve(
 ) -> Result<MemberFingerprintReport> {
     notify(&mut options.progress, 0, None)?;
     let listing = archive
-        .list_files_for_limits_budgeted(Some(options.limits.max_entry_count().as_usize()))
-        .map_err(restate_policy)?;
-    crate::security::check_archive_entry_count(listing.len(), &options.limits)
+        .list_files_within_entry_limit(&options.limits)
         .map_err(restate_policy)?;
     // A collapsed ZIP listing cannot establish that the default CRC-less
     // selection is empty: an omitted record may be the one needing a decode.
@@ -320,14 +318,14 @@ pub(crate) fn resolve(
     }
     let mut selected = Vec::new();
     if let Some(ids) = &options.ids {
-        let by_id: BTreeMap<_, _> = listing.iter().map(|entry| (entry.id, entry)).collect();
         for &id in ids {
-            let entry = *by_id.get(&id).ok_or_else(|| {
+            let entry = listing.get(id).ok_or_else(|| {
                 ArchiveError::operation_blocked(
                     OP,
                     crate::error::invalid_id_reason(id, listing.len()),
                 )
             })?;
+            debug_assert_eq!(entry.id, id, "listing ids are positions");
             if !entry.is_file() {
                 return Err(ArchiveError::operation_blocked(
                     OP,
@@ -343,12 +341,15 @@ pub(crate) fn resolve(
                 .filter(|entry| entry.is_file() && entry.crc32.is_none()),
         );
     }
+    if selected.is_empty() {
+        return Ok(MemberFingerprintReport {
+            entries: BTreeMap::new(),
+            unvisited: Vec::new(),
+            pass_error: None,
+        });
+    }
     crate::security::check_extraction_safe(&selected, &options.limits).map_err(restate_policy)?;
-    let archive_size = if selected.is_empty() {
-        0
-    } else {
-        archive.payload_size_for_ratio(OP)?
-    };
+    let archive_size = archive.payload_size_for_ratio(OP)?;
     crate::security::check_archive_ratio(&selected, archive_size, &options.limits, OP)?;
     let targets: Vec<_> = selected
         .iter()
@@ -361,27 +362,19 @@ pub(crate) fn resolve(
     let declared_total = selected
         .iter()
         .try_fold(0u64, |sum, entry| sum.checked_add(entry.size?));
-    let compressed_sizes = selected
-        .iter()
-        .map(|entry| (entry.id, entry.compressed_size))
-        .collect();
     let mut collector = Collector {
         options: &mut options,
         entries: BTreeMap::new(),
-        compressed_sizes,
+        listing: listing.as_slice(),
         archive_size,
         declared_total,
         total: 0,
         size: 0,
         hasher: crc32fast::Hasher::new(),
     };
-    let result = if targets.is_empty() {
-        Ok(())
-    } else {
-        read_backend_view(&archive.backend)
-            .ok_or_else(|| ArchiveError::write_mode_only(OP))?
-            .scan_member_fingerprints(&targets, &mut collector)
-    };
+    let result = read_backend_view(&archive.backend)
+        .ok_or_else(|| ArchiveError::write_mode_only(OP))?
+        .scan_member_fingerprints(&targets, &mut collector);
     let pass_error = match result {
         Ok(()) => None,
         Err(ScanFailure::Member { id, error }) => {

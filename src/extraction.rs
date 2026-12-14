@@ -603,15 +603,13 @@ impl ArchiveState {
         let archive = extraction_archive.as_ref().unwrap_or(self);
 
         // Use metadata-only listing to avoid decompressing data before limit checks
-        let entries = archive
-            .list_files_for_limits_budgeted(Some(options.limits.max_entry_count().as_usize()))?;
         // The entry-count limit governs the whole archive on every call,
         // whether this listing was parsed now or served from the handle's
         // cache, exactly as `extract_selected` applies it for the
         // multi-entry paths. It runs before the member lookup and before the
         // destination exists, so the answer does not depend on which member
         // was asked for and a refusal leaves nothing on disk.
-        check_archive_entry_count(entries.len(), &options.limits)?;
+        let entries = archive.list_files_within_entry_limit(&options.limits)?;
         // R0073-0003: count matches so duplicate-path archives surface a
         // clear `OperationBlocked` instead of silently extracting whichever
         // entry appears first. Mirrors the policy `extract_files` already
@@ -782,32 +780,52 @@ impl ArchiveState {
         Ok(())
     }
 
+    /// Read-side preflight shared by the single-entry routes
+    /// (`extract_to_memory`, `extract_to_memory_with_options` and
+    /// `extract_to_stream_impl`): the budgeted listing and archive-wide
+    /// count gate, then the identity-guarded payload stat that supplies the
+    /// ratio denominator (`payload_size_for_ratio`, which can itself fail),
+    /// then the single-entry safety check for `file_path`, in that order.
+    ///
+    /// R0070-0001 precedent: gate on the handle's *mode*, not on a
+    /// specific writer backend variant — a Write-mode libarchive
+    /// handle must skip the read-side preflight the same way (this returns
+    /// `Ok(None)`) and be rejected by the dispatch-layer mode gate the
+    /// caller reaches next.
+    ///
+    /// R0001-0004: the preflight listing is budgeted by the same
+    /// `max_entry_count` the limits declare, and the archive-wide count
+    /// gate runs on a listing served from the handle's cache too (both via
+    /// `list_files_within_entry_limit`). The unbudgeted `list_files()`
+    /// allocated the whole table of contents before the count limit was
+    /// ever evaluated (OI-0080-003).
+    ///
+    /// Returns the listing so `extract_to_stream_impl` can read the
+    /// entry's declared size from it.
+    fn single_entry_preflight(
+        &self,
+        file_path: &str,
+        limits: &ExtractionLimits,
+        op: &'static str,
+    ) -> Result<Option<std::sync::Arc<Vec<ArchiveEntry>>>> {
+        if self.mode == crate::archive::ArchiveMode::Write {
+            return Ok(None);
+        }
+        let entries = self.list_files_within_entry_limit(limits)?;
+        check_single_entry_safe_with_archive(
+            &entries,
+            file_path,
+            self.payload_size_for_ratio(op)?,
+            limits,
+            op,
+        )?;
+        Ok(Some(entries))
+    }
+
     #[cfg_attr(not(feature = "read"), allow(dead_code))]
     pub(crate) fn extract_to_memory(&self, file_path: &str) -> Result<Vec<u8>> {
         let limits = ExtractionLimits::default();
-        // R0070-0001 precedent: gate on the handle's *mode*, not on a
-        // specific writer backend variant — a Write-mode libarchive
-        // handle must skip the read-side preflight the same way and be
-        // rejected by the dispatch-layer mode gate below.
-        if self.mode != crate::archive::ArchiveMode::Write {
-            // R0001-0004: budget the preflight listing by the same
-            // `max_entry_count` the limits declare, exactly as
-            // `extract_to_memory_with_options` does. The unbudgeted
-            // `list_files()` allocated the whole table of contents before
-            // the count limit was ever evaluated (OI-0080-003).
-            let entries =
-                self.list_files_for_limits_budgeted(Some(limits.max_entry_count().as_usize()))?;
-            // Archive-wide entry-count gate on every call, cached listing
-            // or not — see `extract_file`.
-            check_archive_entry_count(entries.len(), &limits)?;
-            check_single_entry_safe_with_archive(
-                &entries,
-                file_path,
-                self.payload_size_for_ratio(ops::EXTRACT_TO_MEMORY)?,
-                &limits,
-                ops::EXTRACT_TO_MEMORY,
-            )?;
-        }
+        self.single_entry_preflight(file_path, &limits, ops::EXTRACT_TO_MEMORY)?;
         // R0001-0005: the metadata gate above is an early rejection only —
         // it trusts the declared size. Carry the effective byte ceiling into
         // the backend as well so a decoder that over-produces past its
@@ -827,21 +845,7 @@ impl ArchiveState {
         let extraction_archive = reopen_with_password_if_set(self, &options.password)?;
         let archive = extraction_archive.as_ref().unwrap_or(self);
 
-        if archive.mode != crate::archive::ArchiveMode::Write {
-            let entries = archive.list_files_for_limits_budgeted(Some(
-                options.limits.max_entry_count().as_usize(),
-            ))?;
-            // Archive-wide entry-count gate on every call, cached listing
-            // or not — see `extract_file`.
-            check_archive_entry_count(entries.len(), &options.limits)?;
-            check_single_entry_safe_with_archive(
-                &entries,
-                file_path,
-                archive.payload_size_for_ratio(ops::EXTRACT_TO_MEMORY)?,
-                &options.limits,
-                ops::EXTRACT_TO_MEMORY,
-            )?;
-        }
+        archive.single_entry_preflight(file_path, &options.limits, ops::EXTRACT_TO_MEMORY)?;
         // R0072-0006: pass the per-entry byte cap so RAR's temp-staged
         // payload is rejected pre-allocation when the decoded size
         // exceeds `max_file_size`. Other backends enforce the byte cap
@@ -916,27 +920,14 @@ impl ArchiveState {
         // oversized payload. `check_single_entry_safe_with_archive` has
         // already rejected a missing or duplicated path here, so the
         // `find` below is unambiguous.
-        let declared_size = if archive.mode != crate::archive::ArchiveMode::Write {
-            let entries = archive.list_files_for_limits_budgeted(Some(
-                options.limits.max_entry_count().as_usize(),
-            ))?;
-            // Archive-wide entry-count gate on every call, cached listing
-            // or not — see `extract_file`.
-            check_archive_entry_count(entries.len(), &options.limits)?;
-            check_single_entry_safe_with_archive(
-                &entries,
-                file_path,
-                archive.payload_size_for_ratio(ops::EXTRACT_TO_STREAM)?,
-                &options.limits,
-                ops::EXTRACT_TO_STREAM,
-            )?;
-            entries
-                .iter()
-                .find(|e| e.path == file_path)
-                .and_then(|e| e.size)
-        } else {
-            None
-        };
+        let declared_size = archive
+            .single_entry_preflight(file_path, &options.limits, ops::EXTRACT_TO_STREAM)?
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|e| e.path == file_path)
+                    .and_then(|e| e.size)
+            });
 
         // R0001-0007: thread the caller's per-entry ceiling into the
         // backend materialization step. The `bound` output cap below only

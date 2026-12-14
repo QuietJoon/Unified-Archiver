@@ -751,6 +751,20 @@ impl ArchiveState {
     ) -> Result<std::sync::Arc<Vec<ArchiveEntry>>> {
         self.list_files_shared_budgeted(budget)
     }
+
+    /// Budgeted listing followed by the archive-wide entry-count gate, for the
+    /// single-entry routes that carry [`ExtractionLimits`]. The budget only
+    /// bounds a first parse; a listing served from the handle's cache skips
+    /// it, so the gate runs on every call and the two stay paired here.
+    pub(crate) fn list_files_within_entry_limit(
+        &self,
+        limits: &ExtractionLimits,
+    ) -> Result<std::sync::Arc<Vec<ArchiveEntry>>> {
+        let entries =
+            self.list_files_for_limits_budgeted(Some(limits.max_entry_count().as_usize()))?;
+        crate::security::check_archive_entry_count(entries.len(), limits)?;
+        Ok(entries)
+    }
     /// Forward a logical source name to the libarchive backend for raw
     /// pseudo-entry naming (R0002-0034).
     ///
@@ -2291,8 +2305,8 @@ impl ArchiveState {
         if let Some(expected) = self.bound_file_identity()
             && found != expected
         {
-            // The caller's own op, threaded from the six ratio-gate
-            // call sites. A fixed label was tried first and was
+            // The caller's own op, threaded from every ratio-gate
+            // call site. A fixed label was tried first and was
             // wrong: this gate runs *before* the backend re-opens,
             // so its label wins the race, and a fixed one silently
             // downgraded refusals that used to name `extract_file`
