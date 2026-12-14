@@ -2972,6 +2972,102 @@ impl LibarchiveArchive {
         Ok(total)
     }
 
+    /// The one forward listing-id walk behind both
+    /// [`Self::visit_payloads_by_listing_id`] and `scan_member_fingerprints`.
+    ///
+    /// The positional index, the R0079-0022 skip rule and the OI-0076-002
+    /// drift guard live here, so a listing id means the same thing on both
+    /// paths. `op` labels the identity revalidation and every advisory;
+    /// `before_header` runs before every header read, skipped headers
+    /// included; `visit` receives each target with a reader borrowed from
+    /// the walk's handle. `ctx` is handed to both hooks in turn.
+    fn walk_listing_targets<C: ?Sized, E: From<ArchiveError>>(
+        &self,
+        targets: &[crate::backend::PayloadTarget<'_>],
+        op: &'static str,
+        ctx: &mut C,
+        mut before_header: impl FnMut(&mut C) -> std::result::Result<(), E>,
+        mut visit: impl FnMut(
+            &mut C,
+            &crate::backend::PayloadTarget<'_>,
+            &mut dyn std::io::Read,
+        ) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        if targets.is_empty() {
+            return Ok(());
+        }
+        // Ascending id order is what makes one forward walk sufficient.
+        // The caller passes listing order, which for this backend already
+        // is id order; sorting keeps the contract independent of that.
+        let mut pending: Vec<&crate::backend::PayloadTarget<'_>> = targets.iter().collect();
+        pending.sort_by_key(|t| t.id);
+
+        let c_path = path_to_cstring_checked(&self.path)?;
+
+        unsafe {
+            // OI-0001-002: identity-bound re-open. The digest walk resolves
+            // every target from the listing in one forward traversal.
+            let archive = Self::bound_read_handle(&self.path, self.identity, &c_path, op)?;
+            // Free-on-every-exit guard (R0070-0017) — including the early
+            // returns below and any error `visit` propagates.
+            let _archive_guard = ReadHandleGuard(archive);
+
+            let mut entry: *mut LibarchiveEntry = std::ptr::null_mut();
+            let mut entry_idx: usize = 0;
+            let mut next = 0usize;
+
+            while next < pending.len() {
+                before_header(&mut *ctx)?;
+                match next_header_status(archive, &self.path, &mut entry)? {
+                    // A target the listing promised never arrived: the
+                    // archive changed under the cached listing.
+                    HeaderStatus::Eof => return Err(listing_drift_eof(pending[next].id).into()),
+                    HeaderStatus::Ok => {}
+                    HeaderStatus::Warned(message) => {
+                        self.record_backend_warning(libarchive_advisory(op, message));
+                    }
+                }
+
+                // R0079-0022: skip without consuming a positional index,
+                // exactly as the listing walk and the single-entry seek do.
+                if entry.is_null() || archive_entry_pathname(entry).is_null() {
+                    checked_data_skip(archive)?;
+                    continue;
+                }
+
+                let current_idx = entry_idx;
+                entry_idx += 1;
+                if current_idx != pending[next].id {
+                    checked_data_skip(archive)?;
+                    continue;
+                }
+
+                let target = pending[next];
+
+                // OI-0076-002 drift guard — refuse a header whose name
+                // disagrees with the listing name resolved for this id.
+                let name_raw = CStr::from_ptr(archive_entry_pathname(entry)).to_string_lossy();
+                let name = raw_format_name(&name_raw, self.naming_path(), self.raw_format_bid);
+                if name.as_ref() != target.validated_path {
+                    return Err(
+                        listing_drift_mismatch(current_idx, target.validated_path, &name).into(),
+                    );
+                }
+
+                {
+                    let mut reader = BorrowedEntryReader::new(archive);
+                    visit(&mut *ctx, target, &mut reader)?;
+                }
+                // Drain whatever the visitor left unread so the cursor
+                // lands on this entry's end before the next header.
+                checked_data_skip(archive)?;
+                next += 1;
+            }
+        }
+
+        Ok(())
+    }
+
     /// Resolve every target's payload in ONE traversal of the archive
     /// (OI-0001-009 / ticgit `82bf8fd4`).
     ///
@@ -3007,88 +3103,13 @@ impl LibarchiveArchive {
         targets: &[crate::backend::PayloadTarget<'_>],
         visit: &mut crate::backend::PayloadVisitor<'_>,
     ) -> Result<()> {
-        if targets.is_empty() {
-            return Ok(());
-        }
-        // Ascending id order is what makes one forward walk sufficient.
-        // The caller passes listing order, which for this backend already
-        // is id order; sorting keeps the contract independent of that.
-        let mut pending: Vec<&crate::backend::PayloadTarget<'_>> = targets.iter().collect();
-        pending.sort_by_key(|t| t.id);
-
-        let c_path = path_to_cstring_checked(&self.path)?;
-
-        unsafe {
-            // OI-0001-002: identity-bound re-open. The digest walk resolves
-            // every target from the listing in one forward traversal.
-            let archive = Self::bound_read_handle(
-                &self.path,
-                self.identity,
-                &c_path,
-                crate::error::ops::EXTRACT_BY_IDS,
-            )?;
-            // Free-on-every-exit guard (R0070-0017) — including the early
-            // returns below and any error `visit` propagates.
-            let _archive_guard = ReadHandleGuard(archive);
-
-            let mut entry: *mut LibarchiveEntry = std::ptr::null_mut();
-            let mut entry_idx: usize = 0;
-            let mut next = 0usize;
-
-            while next < pending.len() {
-                match next_header_status(archive, &self.path, &mut entry)? {
-                    // A target the listing promised never arrived: the
-                    // archive changed under the cached listing.
-                    HeaderStatus::Eof => return Err(listing_drift_eof(pending[next].id)),
-                    HeaderStatus::Ok => {}
-                    HeaderStatus::Warned(message) => {
-                        self.record_backend_warning(libarchive_advisory(
-                            crate::error::ops::EXTRACT_BY_IDS,
-                            message,
-                        ));
-                    }
-                }
-
-                // R0079-0022: skip without consuming a positional index,
-                // exactly as the listing walk and the single-entry seek do.
-                if entry.is_null() || archive_entry_pathname(entry).is_null() {
-                    checked_data_skip(archive)?;
-                    continue;
-                }
-
-                let current_idx = entry_idx;
-                entry_idx += 1;
-                if current_idx != pending[next].id {
-                    checked_data_skip(archive)?;
-                    continue;
-                }
-
-                let target = pending[next];
-
-                // OI-0076-002 drift guard — refuse a header whose name
-                // disagrees with the listing name resolved for this id.
-                let name_raw = CStr::from_ptr(archive_entry_pathname(entry)).to_string_lossy();
-                let name = raw_format_name(&name_raw, self.naming_path(), self.raw_format_bid);
-                if name.as_ref() != target.validated_path {
-                    return Err(listing_drift_mismatch(
-                        current_idx,
-                        target.validated_path,
-                        &name,
-                    ));
-                }
-
-                {
-                    let mut reader = BorrowedEntryReader::new(archive);
-                    visit(target, &mut reader)?;
-                }
-                // Drain whatever the visitor left unread so the cursor
-                // lands on this entry's end before the next header.
-                checked_data_skip(archive)?;
-                next += 1;
-            }
-        }
-
-        Ok(())
+        self.walk_listing_targets(
+            targets,
+            crate::error::ops::EXTRACT_BY_IDS,
+            visit,
+            |_| Ok(()),
+            |visit, target, reader| visit(target, reader),
+        )
     }
 
     /// Push selected payloads from one bound handle, preserving failure scope.
@@ -3099,49 +3120,13 @@ impl LibarchiveArchive {
         sink: &mut dyn crate::member_fingerprints::FingerprintSink,
     ) -> crate::member_fingerprints::ScanResult {
         use crate::member_fingerprints::{OP, read_member};
-        let mut pending: Vec<_> = targets.iter().collect();
-        pending.sort_by_key(|target| target.id);
-        if pending.is_empty() {
-            return Ok(());
-        }
-        let c_path = path_to_cstring_checked(&self.path)?;
-        unsafe {
-            let archive = Self::bound_read_handle(&self.path, self.identity, &c_path, OP)?;
-            let _guard = ReadHandleGuard(archive);
-            let mut entry = std::ptr::null_mut();
-            let mut entry_idx = 0;
-            let mut next = 0;
-            while next < pending.len() {
-                sink.checkpoint()?;
-                match next_header_status(archive, &self.path, &mut entry)? {
-                    HeaderStatus::Eof => return Err(listing_drift_eof(pending[next].id).into()),
-                    HeaderStatus::Ok => {}
-                    HeaderStatus::Warned(message) => {
-                        self.record_backend_warning(libarchive_advisory(OP, message));
-                    }
-                }
-                if entry.is_null() || archive_entry_pathname(entry).is_null() {
-                    checked_data_skip(archive)?;
-                    continue;
-                }
-                let id = entry_idx;
-                entry_idx += 1;
-                if id != pending[next].id {
-                    checked_data_skip(archive)?;
-                    continue;
-                }
-                let target = pending[next];
-                let raw = CStr::from_ptr(archive_entry_pathname(entry)).to_string_lossy();
-                let name = raw_format_name(&raw, self.naming_path(), self.raw_format_bid);
-                if name.as_ref() != target.validated_path {
-                    return Err(listing_drift_mismatch(id, target.validated_path, &name).into());
-                }
-                read_member(target, &mut BorrowedEntryReader::new(archive), sink)?;
-                checked_data_skip(archive)?;
-                next += 1;
-            }
-        }
-        Ok(())
+        self.walk_listing_targets(
+            targets,
+            OP,
+            sink,
+            |sink| Ok(sink.checkpoint()?),
+            |sink, target, reader| read_member(target, reader, sink),
+        )
     }
 
     /// Test archive integrity by verifying checksums for all files
@@ -3373,6 +3358,25 @@ impl EntryReadState {
             Ok(n as usize)
         }
     }
+
+    /// [`Self::read`] against a live libarchive handle: the
+    /// `archive_read_data` call and the error-text fetch that both entry
+    /// readers make.
+    ///
+    /// # Safety
+    /// `archive` must be a live read handle positioned on the entry being
+    /// read, and must stay live for the duration of the call.
+    unsafe fn read_archive(
+        &mut self,
+        archive: *mut Archive,
+        buf: &mut [u8],
+    ) -> std::io::Result<usize> {
+        self.read(
+            buf,
+            |buf| unsafe { archive_read_data(archive, buf.as_mut_ptr() as *mut c_void, buf.len()) },
+            || unsafe { get_archive_error(archive) },
+        )
+    }
 }
 
 /// The entry readers' one read-error producer, so the first report of a
@@ -3415,12 +3419,9 @@ impl BorrowedEntryReader<'_> {
 
 impl std::io::Read for BorrowedEntryReader<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let archive = self.archive;
-        self.state.read(
-            buf,
-            |buf| unsafe { archive_read_data(archive, buf.as_mut_ptr() as *mut c_void, buf.len()) },
-            || unsafe { get_archive_error(archive) },
-        )
+        // SAFETY: `new`'s contract — the handle is live, positioned on this
+        // entry, and outlives the reader.
+        unsafe { self.state.read_archive(self.archive, buf) }
     }
 }
 
@@ -3557,12 +3558,9 @@ impl LibarchiveStreamReader {
 
 impl std::io::Read for LibarchiveStreamReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let archive = self.archive;
-        self.state.read(
-            buf,
-            |buf| unsafe { archive_read_data(archive, buf.as_mut_ptr() as *mut c_void, buf.len()) },
-            || unsafe { get_archive_error(archive) },
-        )
+        // SAFETY: the reader owns the handle, `open` left it positioned on
+        // the target entry, and only `Drop` frees it.
+        unsafe { self.state.read_archive(self.archive, buf) }
     }
 }
 
