@@ -23,14 +23,13 @@
 //! once, with the retained entry's metadata (the first emission wins).
 
 use super::{ZipSourceExtras, dropped_entry_kind, stage_unknown_size_entry};
-use crate::archive::{ArchiveBackend, ArchiveState, WriteArchiveBackend};
+use crate::archive::ArchiveState;
 use crate::backend::PayloadTarget;
+use crate::creation::WriteBackend;
 use crate::entry::{ArchiveEntry, EntryType};
 use crate::error::{ArchiveError, ArchiveWarning, Result, ops};
-use crate::write_namespace::NamespaceTracker;
 use std::collections::HashSet;
 use std::io::Read;
-use std::path::Path;
 
 /// The staging side of the replay: where retained entries are written, and
 /// what decides how.
@@ -48,8 +47,6 @@ pub(super) struct RetainedSink<'a> {
     pub(super) zip_extras: Option<&'a ZipSourceExtras>,
     /// FR-022 drop warnings, one per retained link or special entry.
     pub(super) warnings: &'a mut Vec<ArchiveWarning>,
-    /// The source archive's path, for the errors that name it.
-    pub(super) source_path: &'a Path,
 }
 
 impl RetainedSink<'_> {
@@ -109,58 +106,40 @@ impl RetainedSink<'_> {
     ///
     /// R0002-0028: a retained directory carries mtime and mode like a retained
     /// file does, and `preserve_metadata` governs both. `add_directory` writes
-    /// neither, so with preservation on the directory goes to the backend's
-    /// metadata-carrying writer, selected by the same backend match the file
-    /// arm uses so the two cannot drift.
+    /// neither, so with preservation on the directory's mtime and mode are
+    /// handed to the metadata-carrying `add_directory_with_metadata`; with it
+    /// off, the writer's defaults apply.
     ///
-    /// R0003-0010: that writer bypasses `add_directory`, so the replay keeps
-    /// the staging namespace itself — skip a header already written, reserve
-    /// the path, write, then mark the header emitted — exactly as
-    /// `add_directory` does. A queued `add_directory_entry` for the same path
-    /// then finds the header already out and writes nothing, so the retained
-    /// record, metadata and all, is the only one.
+    /// R0003-0010: the directory goes through `add_directory_with_metadata`,
+    /// which consults and feeds the staging namespace itself — skip a header
+    /// already written, reserve the path and mark the header emitted, then
+    /// write (both undone if the write fails). A queued `add_directory_entry`
+    /// for the same path then finds the header already out and writes
+    /// nothing, so the retained record, metadata and all, is the only one.
     fn emit_directory(&mut self, entry: &ArchiveEntry) -> Result<()> {
-        if !self.preserve {
-            // `add_directory` consults and feeds the staging namespace itself.
-            return self.new_archive.add_directory(&entry.path);
-        }
-        let namespace = staging_namespace(&mut self.new_archive.write_namespace)?;
-        if namespace.dir_already_emitted(&entry.path) {
-            return Ok(());
-        }
-        namespace.record_dir(ops::COMMIT_CHANGES, &entry.path)?;
-        #[cfg(feature = "zip-write")]
-        let zip_mtime = self
-            .zip_entry(entry)
-            .map_or(entry.modified, |zip| zip.modified);
-        match &mut self.new_archive.backend {
-            #[cfg(feature = "zip-write")]
-            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
-                w.add_directory_entry_with_metadata(&entry.path, zip_mtime, entry.permissions)?
-            }
-            #[cfg(feature = "libarchive")]
-            ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
-                b.add_directory_entry_with_metadata(&entry.path, entry.modified, entry.permissions)?
-            }
-            #[allow(unreachable_patterns)]
-            _ => self.new_archive.add_directory(&entry.path)?,
-        }
-        staging_namespace(&mut self.new_archive.write_namespace)?.mark_dir_emitted(&entry.path);
-        Ok(())
+        let (mtime, mode) = if self.preserve {
+            (
+                self.zip_entry(entry)
+                    .map_or(entry.modified, |zip| zip.modified),
+                entry.permissions,
+            )
+        } else {
+            (None, None)
+        };
+        self.new_archive
+            .add_directory_with_metadata(&entry.path, mtime, mode)
     }
 
     /// Write a retained file whose payload `reader` yields.
     ///
     /// One match on the backend routing; `preserve` only selects the writer
     /// method at each call site, so the streaming/staging decisions cannot
-    /// drift between the metadata-preserving and plain variants. The path is
-    /// recorded in the staging namespace before a backend writer that bypasses
-    /// it runs (R0003-0010), so the queued adds that follow are checked
-    /// against every path the rewrite has already written.
+    /// drift between the metadata-preserving and plain variants. The write
+    /// runs inside the staging archive's namespace transaction
+    /// (`staged_file_add`), which reserves the path first (R0003-0010), so the
+    /// queued adds that follow are checked against every path the rewrite has
+    /// already written.
     fn emit_file(&mut self, entry: &ArchiveEntry, mut reader: &mut dyn Read) -> Result<()> {
-        let streamable_size = entry.size;
-        #[cfg(not(feature = "libarchive"))]
-        let _ = streamable_size;
         // Only the ZIP writer consumes this; without `zip-write` the
         // side-car lookup has no destination.
         // The field only exists under `zip-read`, and its only consumer is
@@ -176,97 +155,66 @@ impl RetainedSink<'_> {
         #[cfg(feature = "zip-write")]
         let zip_metadata = self.zip_entry(entry).filter(|_| preserve).map(|zip| {
             let mut metadata = entry.clone();
-            // Libarchive interprets DOS-only timestamps in the local time zone.
+            // Keep the ZIP listing's interpretation of the Timestamps.
+            // Libarchive interprets DOS-only values in the local time zone.
             metadata.modified = zip.modified;
             metadata
         });
-        match &mut self.new_archive.backend {
-            #[cfg(feature = "zip-write")]
-            ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
-                staging_namespace(&mut self.new_archive.write_namespace)?
-                    .record_file(ops::COMMIT_CHANGES, &entry.path)?;
-                if preserve {
-                    w.add_file_from_reader_with_metadata(
-                        &entry.path,
-                        &mut reader,
-                        zip_metadata.as_ref().unwrap_or(entry),
-                        compression_override,
-                    )?;
-                } else {
-                    w.add_file_from_reader(&entry.path, &mut reader)?;
-                }
-            }
-            #[cfg(feature = "libarchive")]
-            ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
-                staging_namespace(&mut self.new_archive.write_namespace)?
-                    .record_file(ops::COMMIT_CHANGES, &entry.path)?;
-                match streamable_size {
-                    Some(size) => {
+        self.new_archive
+            .staged_file_add(ops::COMMIT_CHANGES, &entry.path, |backend| {
+                match backend {
+                    #[cfg(feature = "zip-write")]
+                    WriteBackend::Zip(w) => {
                         if preserve {
-                            b.add_file_from_reader_with_metadata(
+                            w.add_file_from_reader_with_metadata(
                                 &entry.path,
                                 &mut reader,
-                                size,
-                                entry,
+                                zip_metadata.as_ref().unwrap_or(entry),
+                                compression_override,
                             )?;
                         } else {
-                            b.add_file_from_reader(&entry.path, &mut reader, size)?;
+                            w.add_file_from_reader(&entry.path, &mut reader)?;
                         }
                     }
-                    None => {
-                        // R0069-0065: libarchive needs a known entry size in
-                        // the header, but the source format reports `None`
-                        // (streaming-only formats whose uncompressed size
-                        // isn't known until the decoder finishes). Stage to a
-                        // tempfile so RAM is bounded by the streaming chunk,
-                        // learn the size, then hand the staged file to the
-                        // writer.
-                        let (mut staged, size) = stage_unknown_size_entry(reader, &entry.path)?;
+                    #[cfg(feature = "libarchive")]
+                    WriteBackend::Libarchive(b) => {
+                        let mut staged: std::fs::File;
+                        let (mut payload, size): (&mut dyn Read, u64) = match entry.size {
+                            Some(size) => (&mut reader, size),
+                            None => {
+                                // R0069-0065: libarchive needs a known entry size in
+                                // the header, but the source format reports `None`
+                                // (streaming-only formats whose uncompressed size
+                                // isn't known until the decoder finishes). Stage to a
+                                // tempfile so RAM is bounded by the streaming chunk,
+                                // learn the size, then hand the staged file to the
+                                // writer.
+                                let (file, size) =
+                                    stage_unknown_size_entry(&mut *reader, &entry.path)?;
+                                staged = file;
+                                (&mut staged, size)
+                            }
+                        };
                         if preserve {
                             b.add_file_from_reader_with_metadata(
                                 &entry.path,
-                                &mut staged,
+                                &mut payload,
                                 size,
                                 entry,
                             )?;
                         } else {
-                            b.add_file_from_reader(&entry.path, &mut staged, size)?;
+                            b.add_file_from_reader(&entry.path, &mut payload, size)?;
                         }
                     }
                 }
-            }
-            // `add_file_from_data` records the path in the staging namespace
-            // itself.
-            _ => {
-                let mut data = Vec::new();
-                reader
-                    .read_to_end(&mut data)
-                    .map_err(|e| ArchiveError::io(ops::COMMIT_CHANGES, self.source_path, e))?;
-                self.new_archive.add_file_from_data(&entry.path, &data)?;
-            }
-        }
-        Ok(())
+                Ok(())
+            })
     }
 
-    #[cfg(any(feature = "zip-read", feature = "zip-write"))]
     fn zip_entry(&self, entry: &ArchiveEntry) -> Option<&super::ZipSourceEntryView> {
         self.zip_extras
             .and_then(|extras| extras.per_index.get(entry.id))
     }
-}
-
-/// The staging archive's namespace tracker.
-///
-/// `create_private` always gives the staging archive one, so its absence is a
-/// broken invariant; the replay refuses rather than write entries no ledger
-/// has seen.
-fn staging_namespace(slot: &mut Option<NamespaceTracker>) -> Result<&mut NamespaceTracker> {
-    slot.as_mut().ok_or_else(|| {
-        ArchiveError::operation_blocked(
-            ops::COMMIT_CHANGES,
-            "the staging archive has no namespace tracker to record retained entries in",
-        )
-    })
 }
 
 /// The walk passed a retained file without delivering its payload.

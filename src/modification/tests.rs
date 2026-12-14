@@ -1386,7 +1386,6 @@ fn replay_with(
             preserve: true,
             zip_extras: None,
             warnings: &mut warnings,
-            source_path: &source.path,
         };
         match route {
             ReplayRoute::Commit => source.replay_retained_entries(&mut sink)?,

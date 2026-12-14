@@ -4,9 +4,10 @@
 //! or replacing entries using a copy-on-write strategy.
 
 // cover the facade itself, so they keep calling it deliberately (ticgit `9448d8`).
-use crate::archive::{
-    ArchiveBackend, ArchiveMode, ArchiveState, ReadArchiveBackend, WriteArchiveBackend,
-};
+#[cfg(feature = "zip-write")]
+use crate::archive::WriteArchiveBackend;
+use crate::archive::{ArchiveBackend, ArchiveMode, ArchiveState, ReadArchiveBackend};
+use crate::creation::WriteBackend;
 use crate::entry::ArchiveEntry;
 use crate::error::ops;
 use crate::error::{
@@ -1209,7 +1210,6 @@ impl ArchiveState {
             preserve,
             zip_extras: zip_extras.as_ref(),
             warnings,
-            source_path: &self.path,
         };
         self.replay_retained_entries(&mut sink)?;
 
@@ -1258,59 +1258,43 @@ impl ArchiveState {
                 EntrySource::Reader {
                     mut reader,
                     size: Some(size),
-                } => match &mut new_archive.backend {
-                    #[cfg(feature = "zip-write")]
-                    ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
-                        // R0075-0032: route through the size-aware
-                        // ZipWriter helper so a reader that under-
-                        // or over-produces against the declared
-                        // size is rejected loudly rather than
-                        // silently committed under the wrong size.
-                        w.add_file_from_reader_with_size(&path, &mut reader, size)?;
-                    }
-                    #[cfg(feature = "libarchive")]
-                    ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
-                        b.add_file_from_reader(&path, &mut reader, size)?;
-                    }
-                    _ => buffered_ingest_reader(
-                        &mut new_archive,
-                        &path,
-                        &mut reader,
-                        size,
-                        "reader-source declared",
-                        "commit_add_reader",
-                    )?,
-                },
+                } => {
+                    new_archive.staged_file_add(ops::COMMIT_CHANGES, &path, |backend| {
+                        match backend {
+                            #[cfg(feature = "zip-write")]
+                            WriteBackend::Zip(w) => {
+                                // R0075-0032: route through the size-aware
+                                // ZipWriter helper so a reader that under-
+                                // or over-produces against the declared
+                                // size is rejected loudly rather than
+                                // silently committed under the wrong size.
+                                w.add_file_from_reader_with_size(&path, &mut reader, size)
+                            }
+                            #[cfg(feature = "libarchive")]
+                            WriteBackend::Libarchive(b) => {
+                                b.add_file_from_reader(&path, &mut reader, size)
+                            }
+                        }
+                    })?;
+                }
                 EntrySource::Reader { reader, size: None } => {
                     // R0081-0037: an unknown-size reader source is
                     // attacker-influenced input, so bound the drain
                     // — an infinite/hostile reader must not fill the
                     // disk or block the commit forever.
-                    let (mut staged, learned_size) = drain_into_tempfile(
-                        reader,
+                    let (mut staged, learned_size) = stage_unknown_size_entry(reader, &path)?;
+                    new_archive.staged_file_add(
+                        ops::COMMIT_CHANGES,
                         &path,
-                        crate::security::ExtractionLimits::default()
-                            .max_file_size()
-                            .get(),
+                        |backend| match backend {
+                            #[cfg(feature = "zip-write")]
+                            WriteBackend::Zip(w) => w.add_file_from_reader(&path, &mut staged),
+                            #[cfg(feature = "libarchive")]
+                            WriteBackend::Libarchive(b) => {
+                                b.add_file_from_reader(&path, &mut staged, learned_size)
+                            }
+                        },
                     )?;
-                    match &mut new_archive.backend {
-                        #[cfg(feature = "zip-write")]
-                        ArchiveBackend::Write(WriteArchiveBackend::ZipWriter(w)) => {
-                            w.add_file_from_reader(&path, &mut staged)?;
-                        }
-                        #[cfg(feature = "libarchive")]
-                        ArchiveBackend::Write(WriteArchiveBackend::Libarchive(b)) => {
-                            b.add_file_from_reader(&path, &mut staged, learned_size)?;
-                        }
-                        _ => buffered_ingest_reader(
-                            &mut new_archive,
-                            &path,
-                            &mut staged,
-                            learned_size,
-                            "staged reader-source",
-                            "commit_add_reader_staged",
-                        )?,
-                    }
                 }
             }
         }
@@ -1783,15 +1767,15 @@ fn cross_check_source_listing(
 /// (R0069-0065). The retained entry's payload — read by stable id, like
 /// every other retained-entry read (R0002-0029) — is drained
 /// chunk-by-chunk into the staging file; the file is rewound and
-/// returned alongside the observed size.
-#[cfg_attr(not(feature = "libarchive"), allow(dead_code))]
-fn stage_unknown_size_entry(
-    payload: &mut dyn Read,
-    entry_path: &str,
-) -> Result<(std::fs::File, u64)> {
-    // R0081-0037: bound the staging of an unknown-size retained entry
-    // at the standard unknown-size fallback ceiling so a
-    // streaming-only source cannot fill the disk during the rewrite.
+/// returned alongside the observed size. A queued `Reader { size: None }`
+/// add is staged through it too; the payload is taken by value, so that
+/// add's reader is dropped, releasing its source, when staging returns and
+/// before the staged copy is written.
+fn stage_unknown_size_entry(payload: impl Read, entry_path: &str) -> Result<(std::fs::File, u64)> {
+    // R0081-0037: bound the staging of an unknown-size retained entry, or
+    // of a queued unknown-size reader add, at the standard unknown-size
+    // fallback ceiling so a streaming-only source cannot fill the disk
+    // during the rewrite.
     drain_into_tempfile(
         payload,
         entry_path,
@@ -1799,49 +1783,6 @@ fn stage_unknown_size_entry(
             .max_file_size()
             .get(),
     )
-}
-
-/// Buffered fallback for writer backends that don't yet implement
-/// `add_file_from_reader`. Reads `size` bytes from `reader` into a
-/// `Vec` and emits the entry via `add_file_from_data`. Checked
-/// `usize::try_from` so a declared size that overflows the platform's
-/// `usize` (32-bit targets) surfaces as `OperationBlocked` instead of
-/// silently truncating into an undersized capacity.
-///
-/// R0075-0033: refuse a reader whose actual byte count differs from
-/// the declared `size` so a contract violation is caught here rather
-/// than silently committed. The `take(size + 1)` cap upper-bounds the
-/// read so an over-producing reader is detected; the post-read length
-/// check catches short reads. The mismatch is reported through
-/// [`ArchiveError::declared_length_mismatch`] — the same `Corruption`
-/// classification the streaming routes use (DCR-011) — so this
-/// fallback is not a third spelling of the same violation.
-fn buffered_ingest_reader<R: Read>(
-    new_archive: &mut ArchiveState,
-    path: &str,
-    reader: R,
-    size: u64,
-    size_label: &str,
-    io_op: &'static str,
-) -> Result<()> {
-    let cap = usize::try_from(size).map_err(|_| ArchiveError::OperationBlocked {
-        operation: ops::COMMIT_CHANGES.to_string(),
-        reason: format!("{size_label} size {size} exceeds usize on this platform"),
-    })?;
-    let mut buf = Vec::with_capacity(cap);
-    let probe_cap = size.saturating_add(1);
-    let mut bounded = reader.take(probe_cap);
-    bounded
-        .read_to_end(&mut buf)
-        .map_err(|e| ArchiveError::io(io_op, path, e))?;
-    if buf.len() as u64 != size {
-        return Err(ArchiveError::declared_length_mismatch(
-            path,
-            size,
-            buf.len() as u64,
-        ));
-    }
-    new_archive.add_file_from_data(path, &buf)
 }
 
 /// Drain a `Read` source into a fresh tempfile chunk-by-chunk,
@@ -2112,16 +2053,15 @@ mod tests;
 /// FR-022 drop warnings, the shared `Corruption` classification of a
 /// declared-vs-actual length mismatch, and the DEF-005 staging-file
 /// cleanup guarantee. Inline module (not `modification/tests.rs`) so
-/// the cases live next to `dropped_entry_kind`,
-/// `buffered_ingest_reader`, and the `commit_changes` cleanup arm they
-/// pin down.
+/// the cases live next to `dropped_entry_kind` and the
+/// `commit_changes` cleanup arm they pin down.
 #[cfg(test)]
 mod commit_warning_and_cleanup_tests {
-    use super::{ArchiveError, ArchiveState, buffered_ingest_reader};
+    #[cfg(feature = "zip-write")]
+    use super::{ArchiveError, ArchiveState};
     #[cfg(feature = "zip-write")]
     use crate::error::EntrySkipReason;
     use crate::error::{ArchiveWarning, UnsupportedEntryKind};
-    use crate::options::WritableFormat;
     #[cfg(feature = "zip-write")]
     use std::io::Write;
 
@@ -2289,58 +2229,10 @@ mod commit_warning_and_cleanup_tests {
         );
     }
 
-    /// The buffered fallback route classifies a declared-vs-actual
-    /// length mismatch exactly like the streaming routes: `Corruption`
-    /// via the shared constructor (DCR-011), not a third spelling.
-    #[test]
-    fn buffered_fallback_length_mismatch_is_corruption() {
-        let temp = tempfile::tempdir().unwrap();
-        let out = temp.path().join("buffered.tar");
-        let mut archive = ArchiveState::create(
-            &out,
-            crate::options::CompressionOptions::for_writable(WritableFormat::TAR),
-        )
-        .unwrap();
-
-        let under = buffered_ingest_reader(
-            &mut archive,
-            "short.txt",
-            &b"abc"[..],
-            5,
-            "reader-source declared",
-            "commit_add_reader",
-        )
-        .unwrap_err();
-        match &under {
-            ArchiveError::Corruption { path, details } => {
-                assert_eq!(path, "short.txt");
-                assert!(details.contains("under-produced"), "{details}");
-            }
-            other => panic!("expected Corruption, got: {other:?}"),
-        }
-
-        let over = buffered_ingest_reader(
-            &mut archive,
-            "long.txt",
-            &b"abcde"[..],
-            2,
-            "reader-source declared",
-            "commit_add_reader",
-        )
-        .unwrap_err();
-        match &over {
-            ArchiveError::Corruption { path, details } => {
-                assert_eq!(path, "long.txt");
-                assert!(details.contains("over-produced"), "{details}");
-            }
-            other => panic!("expected Corruption, got: {other:?}"),
-        }
-    }
-
-    /// The ZIP commit route (`add_file_from_reader_with_size`) reports
-    /// the same `Corruption`, so `add_entry_from_reader`'s rustdoc
-    /// promise holds for a real modify commit and not just for the
-    /// helper.
+    /// The ZIP commit route (`add_file_from_reader_with_size`) reports a
+    /// declared-vs-actual length mismatch as `Corruption` through the
+    /// shared constructor (DCR-011), so `add_entry_from_reader`'s rustdoc
+    /// promise holds for a real modify commit.
     #[cfg(feature = "libarchive")]
     #[cfg(feature = "zip-write")]
     #[test]

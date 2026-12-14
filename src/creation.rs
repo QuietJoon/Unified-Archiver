@@ -359,6 +359,17 @@ impl ArchiveState {
     }
 
     pub(crate) fn add_directory(&mut self, path: &str) -> Result<()> {
+        self.add_directory_with_metadata(path, None, None)
+    }
+
+    /// [`Self::add_directory`] carrying an optional mtime and unix mode;
+    /// `None` means the writer's defaults.
+    pub(crate) fn add_directory_with_metadata(
+        &mut self,
+        path: &str,
+        mtime: Option<std::time::SystemTime>,
+        mode: Option<u32>,
+    ) -> Result<()> {
         const OP: &str = crate::error::ops::ADD_DIRECTORY;
         self.require_write_mode(OP)?;
         crate::security::validate_archive_internal_path(path)?;
@@ -389,9 +400,11 @@ impl ArchiveState {
             },
             |backend| match backend {
                 #[cfg(feature = "zip-write")]
-                WriteBackend::Zip(w) => w.add_directory_entry(path),
+                WriteBackend::Zip(w) => w.add_directory_entry_with_metadata(path, mtime, mode),
                 #[cfg(feature = "libarchive")]
-                WriteBackend::Libarchive(b) => b.add_directory_entry(path),
+                WriteBackend::Libarchive(b) => {
+                    b.add_directory_entry_with_metadata(path, mtime, mode)
+                }
             },
         )
     }
@@ -458,8 +471,9 @@ impl ArchiveState {
     /// same-path retry surfaces the backend poison error rather than a
     /// phantom duplicate for an entry that was never emitted. In
     /// read/modify mode `write_namespace` is `None` and the reservation
-    /// step is skipped — those modes are already rejected by
-    /// `require_write_mode` before reaching here.
+    /// step is skipped — the facade adds reject those modes with
+    /// `require_write_mode` before reaching here, and `staged_file_add`,
+    /// which has no such gate, is refused by `as_write`.
     ///
     /// R0001-0042: the reservations land in the live tracker behind an
     /// undo journal instead of on a full clone of both path sets, so an
@@ -473,6 +487,23 @@ impl ArchiveState {
         write: impl FnOnce(WriteBackend<'_>) -> Result<()>,
     ) -> Result<()> {
         self.staged_add_planned(op, record, |backend, ()| write(backend))
+    }
+
+    /// A file add whose backend write the caller supplies, run as the same
+    /// namespace transaction as the facade adds: reserve `path` as a file,
+    /// write, and undo the reservation if either step fails. It applies no
+    /// mode gate beyond `as_write` and no path validation, so it is for the
+    /// modification commit, whose paths are validated before it runs: the
+    /// retained-file replay's by `validate_pending_commit`, and the queued
+    /// reader adds' by `add_entry_from_reader` when they were queued.
+    #[cfg(feature = "modify")]
+    pub(crate) fn staged_file_add(
+        &mut self,
+        op: &'static str,
+        path: &str,
+        write: impl FnOnce(WriteBackend<'_>) -> Result<()>,
+    ) -> Result<()> {
+        self.staged_add(op, |ns| ns.record_file(op, path), write)
     }
 
     /// [`Self::staged_add`] for an add whose reservation step also
@@ -512,9 +543,10 @@ impl ArchiveState {
                 }
             }
             None => {
-                // Unreachable through the public surface: every caller
-                // passes `require_write_mode` first, and a Write-mode
-                // handle always carries a tracker. Plan against a
+                // Unreachable through the public surface: every facade add passes
+                // `require_write_mode` first, `staged_file_add` is called only on the
+                // modification commit's `create_private` staging archive, and a
+                // Write-mode handle always carries a tracker. Plan against a
                 // throwaway tracker so the step still runs — and still
                 // rejects — rather than skipping validation.
                 let mut txn =
@@ -1590,32 +1622,44 @@ mod tests {
         );
     }
 
+    /// Create a ZIP writer at `output`, then give the output file a second
+    /// name, `alias`, by hard link. Asserts the two preconditions the
+    /// hard-link self-ingestion tests rest on: both names are one file
+    /// (equal device/inode), and their canonical paths differ, so only an
+    /// identity comparison can recognise the alias as the output.
+    #[cfg(unix)]
+    #[cfg(feature = "zip-write")]
+    fn zip_writer_with_output_hard_link(output: &Path, alias: &Path) -> ArchiveState {
+        use std::os::unix::fs::MetadataExt;
+
+        let archive = ArchiveState::create(
+            output,
+            CompressionOptions::for_writable(WritableFormat::ZIP),
+        )
+        .unwrap();
+        std::fs::hard_link(output, alias).unwrap();
+        let out_meta = std::fs::metadata(output).unwrap();
+        let alias_meta = std::fs::metadata(alias).unwrap();
+        assert_eq!(
+            (out_meta.dev(), out_meta.ino()),
+            (alias_meta.dev(), alias_meta.ino())
+        );
+        assert_ne!(
+            output.canonicalize().unwrap(),
+            alias.canonicalize().unwrap()
+        );
+        archive
+    }
+
     #[cfg(unix)]
     #[cfg(feature = "zip-write")]
     #[test]
     fn test_add_file_from_path_rejects_output_hard_link_self_ingestion() {
-        use std::os::unix::fs::MetadataExt;
-
         for explicit_name in [false, true] {
             let temp = tempfile::tempdir().unwrap();
             let output = temp.path().join("output.zip");
             let alias = temp.path().join("different-name.bin");
-            let mut archive = ArchiveState::create(
-                &output,
-                CompressionOptions::for_writable(WritableFormat::ZIP),
-            )
-            .unwrap();
-            std::fs::hard_link(&output, &alias).unwrap();
-            let out_meta = std::fs::metadata(&output).unwrap();
-            let alias_meta = std::fs::metadata(&alias).unwrap();
-            assert_eq!(
-                (out_meta.dev(), out_meta.ino()),
-                (alias_meta.dev(), alias_meta.ino())
-            );
-            assert_ne!(
-                output.canonicalize().unwrap(),
-                alias.canonicalize().unwrap()
-            );
+            let mut archive = zip_writer_with_output_hard_link(&output, &alias);
 
             let result = if explicit_name {
                 archive.add_file_from_path_as(&alias, "renamed.bin")
@@ -1634,8 +1678,6 @@ mod tests {
     #[cfg(feature = "zip-write")]
     #[test]
     fn test_recursive_create_rejects_output_hard_link_in_source_tree() {
-        use std::os::unix::fs::MetadataExt;
-
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("tree");
         std::fs::create_dir(&source).unwrap();
@@ -1644,22 +1686,7 @@ mod tests {
         // cannot identify it as the output, unlike comparing device/inode.
         let output = temp.path().join("outside.zip");
         let alias = source.join("alias.bin");
-        let mut archive = ArchiveState::create(
-            &output,
-            CompressionOptions::for_writable(WritableFormat::ZIP),
-        )
-        .unwrap();
-        std::fs::hard_link(&output, &alias).unwrap();
-        let out_meta = std::fs::metadata(&output).unwrap();
-        let alias_meta = std::fs::metadata(&alias).unwrap();
-        assert_eq!(
-            (out_meta.dev(), out_meta.ino()),
-            (alias_meta.dev(), alias_meta.ino())
-        );
-        assert_ne!(
-            output.canonicalize().unwrap(),
-            alias.canonicalize().unwrap()
-        );
+        let mut archive = zip_writer_with_output_hard_link(&output, &alias);
         let error = archive.add_directory_recursive(&source).unwrap_err();
         let message = error.to_string();
         assert!(
