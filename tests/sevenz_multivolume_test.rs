@@ -50,16 +50,6 @@ const PARTS: [&str; 4] = [
 /// The same content written as a single archive, for differential comparison.
 const WHOLE: &str = "test_split_whole.7z";
 
-/// Copy the named fixtures into a fresh directory; return it and the first.
-fn stage(names: &[&str]) -> (PathBuf, PathBuf) {
-    let dir = common::temp_test_dir();
-    for name in names {
-        fs::copy(common::fixture(name), dir.join(name))
-            .unwrap_or_else(|e| panic!("staging {name}: {e}"));
-    }
-    (dir.clone(), dir.join(names[0]))
-}
-
 fn subdir(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
     fs::create_dir_all(&path).expect("create destination");
@@ -87,7 +77,7 @@ fn sevenz_multipart_read_is_full() {
 /// split set must be indistinguishable from the same content unsplit.
 #[test]
 fn split_set_lists_exactly_like_the_unsplit_archive() {
-    let (_dir, first) = stage(&PARTS);
+    let (_dir, first) = common::stage_fixtures(&PARTS);
     let split = Archive::open(&first).expect("open volume 1 of a complete set");
     let whole = Archive::open(common::fixture(WHOLE)).expect("open the unsplit archive");
 
@@ -121,7 +111,7 @@ fn split_set_lists_exactly_like_the_unsplit_archive() {
 /// reassembly that dropped or duplicated a boundary byte fails here.
 #[test]
 fn split_set_extracts_the_same_bytes_as_the_unsplit_archive() {
-    let (dir, first) = stage(&PARTS);
+    let (dir, first) = common::stage_fixtures(&PARTS);
     let split = Archive::open(&first).expect("open volume 1");
     let whole = Archive::open(common::fixture(WHOLE)).expect("open unsplit");
 
@@ -167,7 +157,7 @@ fn split_set_extracts_the_same_bytes_as_the_unsplit_archive() {
 /// Integrity validation sees one archive, not four files.
 #[test]
 fn split_set_validates_as_one_archive() {
-    let (dir, first) = stage(&PARTS);
+    let (dir, first) = common::stage_fixtures(&PARTS);
     let archive = Archive::open(&first).expect("open volume 1");
     let report = archive
         .validate_integrity()
@@ -196,7 +186,7 @@ fn split_set_validates_as_one_archive() {
 fn an_incomplete_set_is_refused_by_name_not_as_corruption() {
     // Stage volumes 1, 2 and 4 — a hole at 3, which is the case that would
     // otherwise decode as corruption rather than as an absence.
-    let (dir, first) = stage(&[PARTS[0], PARTS[1], PARTS[3]]);
+    let (dir, first) = common::stage_fixtures(&[PARTS[0], PARTS[1], PARTS[3]]);
 
     let opened = Archive::open(&first).expect("opening volume 1 still succeeds; it is a real 7z");
     let err = opened
@@ -267,7 +257,7 @@ fn an_ordinary_archive_still_reads() {
 /// A complete set is `Complete`, numbered 1..=n, in volume order.
 #[test]
 fn a_complete_split_set_reports_complete_through_the_inspection_path() {
-    let (dir, first) = stage(&PARTS);
+    let (dir, first) = common::stage_fixtures(&PARTS);
     let archive = Archive::open(&first).expect("open volume 1");
 
     let report = archive.volume_set_report().expect("volume_set_report");
@@ -315,7 +305,7 @@ fn a_complete_split_set_reports_complete_through_the_inspection_path() {
 #[test]
 fn an_incomplete_split_set_names_its_missing_volume_through_the_inspection_path() {
     // Volumes 1, 2 and 4 — a hole at 3.
-    let (dir, first) = stage(&[PARTS[0], PARTS[1], PARTS[3]]);
+    let (dir, first) = common::stage_fixtures(&[PARTS[0], PARTS[1], PARTS[3]]);
     let archive = Archive::open(&first).expect("open volume 1");
 
     let report = archive.volume_set_report().expect("volume_set_report");
@@ -359,7 +349,7 @@ fn an_incomplete_split_set_names_its_missing_volume_through_the_inspection_path(
 /// The same content unsplit is not a set, so the gate's other side still works.
 #[test]
 fn the_unsplit_archive_reports_unvolumed_through_the_inspection_path() {
-    let (dir, whole) = stage(&[WHOLE]);
+    let (dir, whole) = common::stage_fixtures(&[WHOLE]);
     let archive = Archive::open(&whole).expect("open the unsplit archive");
 
     let report = archive.volume_set_report().expect("volume_set_report");

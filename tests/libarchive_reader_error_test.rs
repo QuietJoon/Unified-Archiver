@@ -6,9 +6,10 @@
 //! clean end of the entry, and a damaged payload passes as a short, complete
 //! one.
 //!
-//! Every fixture is written here byte for byte. The gzip streams are built
-//! from stored (uncompressed) deflate blocks, which puts the decoder failure
-//! exactly where a test wants it without needing a compressor.
+//! Every fixture is built byte for byte: the TAR layer by `common::tar_bytes`,
+//! and the gzip streams here from stored (uncompressed) deflate blocks, which
+//! puts the decoder failure exactly where a test wants it without needing a
+//! compressor.
 
 #![cfg(all(feature = "v2-api", feature = "libarchive"))]
 
@@ -57,35 +58,6 @@ fn gzip_stored(data: &[u8]) -> Vec<u8> {
             .expect("fixture fits")
             .to_le_bytes(),
     );
-    out
-}
-
-/// A ustar archive holding one regular file of `len` bytes of `A`.
-fn tar_with_one_entry(name: &str, len: usize) -> Vec<u8> {
-    fn octal(field: &mut [u8], value: usize) {
-        let text = format!("{value:0width$o}\0", width = field.len() - 1);
-        field.copy_from_slice(text.as_bytes());
-    }
-
-    let mut header = [0u8; 512];
-    header[..name.len()].copy_from_slice(name.as_bytes());
-    octal(&mut header[100..108], 0o644);
-    octal(&mut header[108..116], 0);
-    octal(&mut header[116..124], 0);
-    octal(&mut header[124..136], len);
-    octal(&mut header[136..148], 0);
-    header[148..156].fill(b' ');
-    header[156] = b'0';
-    header[257..263].copy_from_slice(b"ustar\0");
-    header[263..265].copy_from_slice(b"00");
-    let checksum: usize = header.iter().map(|&b| usize::from(b)).sum();
-    octal(&mut header[148..155], checksum);
-
-    let mut out = header.to_vec();
-    out.resize(out.len() + len, b'A');
-    out.resize(out.len().next_multiple_of(512), 0);
-    // Two zero blocks mark the end of the archive.
-    out.resize(out.len() + 1024, 0);
     out
 }
 
@@ -182,7 +154,11 @@ fn declared_size_retry_reports_the_decoder_failure_not_a_truncation() {
     let target = temp.join("payload.tar.gz");
     let damaged = temp.join("damaged.tar.gz");
 
-    let healthy = gzip_stored(&tar_with_one_entry("payload.bin", PAYLOAD));
+    let payload = vec![b'A'; PAYLOAD];
+    let healthy = gzip_stored(&common::tar_bytes(&[common::TarMember::file(
+        "payload.bin",
+        &payload,
+    )]));
     let mut broken = healthy.clone();
     // Halfway into the payload, give one stored block a length check that
     // does not match its length: the decoder rejects the block.

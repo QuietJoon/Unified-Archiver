@@ -129,7 +129,7 @@ fn test_progress_callback_cancellation() {
         processed_at_vote < total,
         "the Break vote must arrive while work remains ({processed_at_vote} of {total} bytes)"
     );
-    let written = regular_files_under(&dest);
+    let written = common::regular_files_under(&dest);
     let written_bytes: u64 = written.iter().map(|(_, len)| len).sum();
     assert!(
         written_bytes <= processed_at_vote,
@@ -138,27 +138,6 @@ fn test_progress_callback_cancellation() {
     );
 
     let _ = std::fs::remove_dir_all(&dest);
-}
-
-/// Every regular file under `dir`, with its length, for checking what an
-/// extraction left behind.
-#[cfg(feature = "rar-support")]
-fn regular_files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64)> {
-    let mut found = Vec::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(current) = pending.pop() {
-        for entry in std::fs::read_dir(&current).expect("read extraction destination") {
-            let entry = entry.expect("destination entry");
-            let file_type = entry.file_type().expect("destination entry type");
-            if file_type.is_dir() {
-                pending.push(entry.path());
-            } else if file_type.is_file() {
-                let len = entry.metadata().expect("destination entry metadata").len();
-                found.push((entry.path(), len));
-            }
-        }
-    }
-    found
 }
 
 #[test]

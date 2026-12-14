@@ -1,6 +1,9 @@
 //! Header-only listing coverage diagnostic (ticgit 2a88cd7f).
 #![cfg(feature = "v2-api")]
 
+#[path = "common/mod.rs"]
+mod common;
+
 use unified_archive::v2::ReadArchive;
 
 #[cfg(feature = "zip-read")]
@@ -32,18 +35,6 @@ mod zip_cases {
         writer.finish().unwrap();
     }
 
-    fn rename(bytes: &mut [u8], from: &[u8], to: &[u8]) {
-        assert_eq!(from.len(), to.len());
-        let mut patched = 0;
-        for i in 0..=bytes.len() - from.len() {
-            if &bytes[i..i + from.len()] == from {
-                bytes[i..i + from.len()].copy_from_slice(to);
-                patched += 1;
-            }
-        }
-        assert_eq!(patched, 2, "one local and one central header");
-    }
-
     fn assert_sorted_collapsed_names_without_a_password(encrypted: bool) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("duplicates.zip");
@@ -53,8 +44,8 @@ mod zip_cases {
             encrypted,
         );
         let mut bytes = std::fs::read(&path).unwrap();
-        rename(&mut bytes, b"y.txt", b"z.txt");
-        rename(&mut bytes, b"b.txt", b"a.txt");
+        crate::common::rename_zip_member(&mut bytes, b"y.txt", b"z.txt");
+        crate::common::rename_zip_member(&mut bytes, b"b.txt", b"a.txt");
         std::fs::write(&path, bytes).unwrap();
 
         // No password is supplied, even for the real AES-encrypted fixture.
@@ -109,7 +100,7 @@ mod zip_cases {
         let path = dir.path().join("unattributed.zip");
         write_zip(&path, &["a.txt", "dup0.txt", "dup1.txt", "z.txt"], false);
         let mut bytes = std::fs::read(&path).unwrap();
-        rename(&mut bytes, b"dup1.txt", b"dup0.txt");
+        crate::common::rename_zip_member(&mut bytes, b"dup1.txt", b"dup0.txt");
         let eocd = bytes.windows(4).rposition(|w| w == b"PK\x05\x06").unwrap();
         bytes[eocd + 8..eocd + 10].copy_from_slice(&3u16.to_le_bytes());
         bytes[eocd + 10..eocd + 12].copy_from_slice(&3u16.to_le_bytes());
@@ -141,19 +132,11 @@ mod zip_cases {
 
 #[test]
 fn other_backends_report_no_collapsed_names() {
-    let fixtures: &[&str] = &[
-        #[cfg(feature = "libarchive")]
-        "test.tar.gz",
-        #[cfg(feature = "sevenzip")]
-        "test.7z",
-        #[cfg(feature = "rar-support")]
-        "test.rar",
-    ];
-    for fixture in fixtures {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(fixture);
-        let archive = ReadArchive::open(path).unwrap();
+    for fixture in ["test.tar.gz", "test.7z", "test.rar"]
+        .into_iter()
+        .filter(|f| common::backend_available(f))
+    {
+        let archive = ReadArchive::open(common::fixture(fixture)).unwrap();
         assert!(archive.collapsed_names().unwrap().is_empty(), "{fixture}");
     }
 }

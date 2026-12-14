@@ -6,6 +6,8 @@
     feature = "rar-support"
 ))]
 
+mod common;
+
 use std::{
     io::Write,
     ops::ControlFlow,
@@ -22,33 +24,13 @@ const DATA: [&[u8]; 3] = [b"123456789", b"abc", b"hello"];
 const CRC: [u32; 3] = [0xcbf43926, 0x352441c2, 0x3610a686];
 const NAMES: [&str; 3] = ["a/b.txt", "a/b.txt", "last.txt"];
 
-fn octal(field: &mut [u8], value: usize) {
-    let text = format!("{value:0width$o}\0", width = field.len() - 1);
-    field.copy_from_slice(text.as_bytes());
-}
-
 fn tar_bytes() -> Vec<u8> {
-    let mut out = Vec::new();
-    for (name, data) in NAMES.iter().zip(DATA) {
-        let mut header = [0u8; 512];
-        header[..name.len()].copy_from_slice(name.as_bytes());
-        octal(&mut header[100..108], 0o644);
-        octal(&mut header[108..116], 0);
-        octal(&mut header[116..124], 0);
-        octal(&mut header[124..136], data.len());
-        octal(&mut header[136..148], 0);
-        header[148..156].fill(b' ');
-        header[156] = b'0';
-        header[257..263].copy_from_slice(b"ustar\0");
-        header[263..265].copy_from_slice(b"00");
-        let checksum: usize = header.iter().map(|&b| b as usize).sum();
-        octal(&mut header[148..156], checksum);
-        out.extend(header);
-        out.extend(data);
-        out.resize(out.len().next_multiple_of(512), 0);
-    }
-    out.resize(out.len() + 1024, 0);
-    out
+    let members: Vec<_> = NAMES
+        .iter()
+        .zip(DATA)
+        .map(|(name, data)| common::TarMember::file(name, data))
+        .collect();
+    common::tar_bytes(&members)
 }
 
 fn gzip(data: &[u8]) -> Vec<u8> {
@@ -62,37 +44,30 @@ fn gzip(data: &[u8]) -> Vec<u8> {
     out
 }
 
-fn rar_block(body: &[u8]) -> Vec<u8> {
-    assert!(body.len() < 128);
-    let mut header = vec![body.len() as u8];
-    header.extend(body);
-    let mut out = crc32fast::hash(&header).to_le_bytes().to_vec();
-    out.extend(header);
-    out
-}
-
 fn rar_bytes() -> Vec<u8> {
-    let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
-    out.extend(rar_block(&[1, 0, 0]));
-    for (name, data) in NAMES.iter().zip(DATA) {
-        // RAR5 stored regular file, no payload hash, Unix host. All vints <128.
-        let mut body = vec![
-            2,
-            2,
-            data.len() as u8,
-            0,
-            data.len() as u8,
-            0,
-            0,
-            1,
-            name.len() as u8,
-        ];
-        body.extend(name.as_bytes());
-        out.extend(rar_block(&body));
-        out.extend(data);
-    }
-    out.extend(rar_block(&[5, 0, 0]));
-    out
+    let members: Vec<Vec<u8>> = NAMES
+        .iter()
+        .zip(DATA)
+        .map(|(name, data)| {
+            // RAR5 stored regular file, no payload hash, Unix host. All vints <128.
+            let mut body = vec![
+                2,
+                2,
+                data.len() as u8,
+                0,
+                data.len() as u8,
+                0,
+                0,
+                1,
+                name.len() as u8,
+            ];
+            body.extend(name.as_bytes());
+            let mut member = common::rar5_block(&body);
+            member.extend(data);
+            member
+        })
+        .collect();
+    common::rar5_archive(&members)
 }
 
 fn sevenz_bytes() -> Vec<u8> {
@@ -388,12 +363,14 @@ fn empty_gzip_has_no_member_to_fingerprint_in_the_backend_listing() {
 fn non_file_ids_and_unsafe_paths_are_rejected_before_reading_payloads() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("unsafe.zip");
-    let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-    let options = zip::write::SimpleFileOptions::default();
-    writer.add_directory("dir/", options).unwrap();
-    writer.start_file("../outside", options).unwrap();
-    writer.write_all(DATA[0]).unwrap();
-    writer.finish().unwrap();
+    common::build_zip(
+        &path,
+        &[
+            common::ZipMember::Dir("dir/"),
+            common::ZipMember::File("../outside", DATA[0]),
+        ],
+        false,
+    );
     let archive = ReadArchive::open(&path).unwrap();
     let entries = archive.list_files().unwrap();
     assert!(entries[0].is_directory());
@@ -517,17 +494,7 @@ fn collapsed_zip_cannot_claim_default_coverage_even_with_no_visible_crcless_memb
     let path = temp.path().join("collapsed.zip");
     zip_file(&path, false, &DATA);
     let mut bytes = std::fs::read(&path).unwrap();
-    let mut patched = 0;
-    for i in 0..=bytes.len() - 7 {
-        if &bytes[i..i + 7] == br"a\b.txt" {
-            bytes[i + 1] = b'/';
-            patched += 1;
-        }
-    }
-    assert_eq!(
-        patched, 2,
-        "local and central directory names must both change"
-    );
+    common::rename_zip_member(&mut bytes, br"a\b.txt", b"a/b.txt");
     std::fs::write(&path, bytes).unwrap();
     let archive = ReadArchive::open(&path).unwrap();
     assert_eq!(archive.list_files().unwrap().len(), 2);
@@ -557,12 +524,9 @@ fn a_broken_container_header_is_a_pass_error_with_unvisited_ids() {
     let archive = fixture(&path, "tar");
     let mut bytes = std::fs::read(&path).unwrap();
     bytes[1024] ^= 1; // invalidate the second header checksum, keeping length/inode
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .write_all(&bytes)
-        .unwrap();
+    let damaged = temp.path().join("bad-damaged.tar");
+    std::fs::write(&damaged, &bytes).unwrap();
+    common::rewrite_in_place_preserving_identity(&path, &damaged);
     let report = archive
         .resolve_member_fingerprints(MemberFingerprintOptions::default())
         .unwrap();

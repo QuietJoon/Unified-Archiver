@@ -184,6 +184,34 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Copy the named fixtures into a fresh `temp_test_dir()` and return that
+/// directory plus the path of the first name, which is where a multi-volume
+/// reader must start.
+#[allow(dead_code)] // Not every test binary that includes common/mod.rs uses this.
+pub fn stage_fixtures(names: &[&str]) -> (PathBuf, PathBuf) {
+    let dir = temp_test_dir();
+    for name in names {
+        fs::copy(fixture(name), dir.join(name)).unwrap_or_else(|e| panic!("staging {name}: {e}"));
+    }
+    let first = dir.join(names[0]);
+    (dir, first)
+}
+
+/// Every regular file under `dir`, with its length, for checking what an
+/// extraction left behind.
+#[allow(dead_code)] // Not every test binary that includes common/mod.rs uses this.
+pub fn regular_files_under(dir: &Path) -> Vec<(PathBuf, u64)> {
+    walkdir::WalkDir::new(dir)
+        .into_iter()
+        .map(|entry| entry.expect("read extraction destination"))
+        .filter(|entry| entry.file_type().is_file())
+        .map(|entry| {
+            let len = entry.metadata().expect("destination entry metadata").len();
+            (entry.into_path(), len)
+        })
+        .collect()
+}
+
 /// Whether the backend that reads `fixture` is compiled into this build
 /// (AD 0058 format features).
 ///
@@ -412,6 +440,12 @@ impl<'a> TarMember<'a> {
 /// can neither skip nor drift between hosts.
 #[allow(dead_code)]
 pub fn write_tar(path: &Path, members: &[TarMember<'_>]) {
+    fs::write(path, tar_bytes(members)).expect("write tar fixture");
+}
+
+/// The bytes `write_tar` would write, for callers that wrap them, e.g. in gzip.
+#[allow(dead_code)]
+pub fn tar_bytes(members: &[TarMember<'_>]) -> Vec<u8> {
     fn octal(buf: &mut [u8], value: u64) {
         // POSIX wants `width - 1` octal digits followed by NUL.
         let digits = buf.len() - 1;
@@ -463,7 +497,7 @@ pub fn write_tar(path: &Path, members: &[TarMember<'_>]) {
     }
     // Two zero blocks close the archive.
     out.extend(std::iter::repeat_n(0u8, 1024));
-    fs::write(path, &out).expect("write tar fixture");
+    out
 }
 
 /// TAR carrying `regular.txt` plus a `link.txt -> regular.txt` symlink
@@ -559,8 +593,10 @@ pub const SFX_MZ_STUB: &[u8] = b"MZ\x90\x00\x03\x00\x00\x00 sfx stub; payload fo
 pub fn build_zip(path: &Path, members: &[ZipMember<'_>], stored: bool) {
     use std::io::Write as _;
 
-    let file = fs::File::create(path).expect("create zip fixture");
-    let mut writer = zip::ZipWriter::new(file);
+    // Built in memory and written once: an unbuffered file would cost a few
+    // write and seek syscalls per member, which adds up for large fixtures
+    // such as extraction_limits_test's 100,001-member ZIP.
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(if stored {
         zip::CompressionMethod::Stored
     } else {
@@ -583,7 +619,8 @@ pub fn build_zip(path: &Path, members: &[ZipMember<'_>], stored: bool) {
             }
         }
     }
-    writer.finish().expect("finish zip fixture");
+    let bytes = writer.finish().expect("finish zip fixture").into_inner();
+    fs::write(path, bytes).expect("write zip fixture");
 }
 
 /// ZIP carrying `regular.txt` plus a `link.txt -> regular.txt` symlink
@@ -658,6 +695,23 @@ pub fn build_zip_with_extended_timestamp(
     writer.start_file("ts.txt", opts).unwrap();
     writer.write_all(b"hello world").unwrap();
     writer.finish().unwrap();
+}
+
+/// Overwrite ZIP member name `from` with `to` in an archive's bytes, in place.
+/// A ZIP stores each name twice (local file header and central-directory
+/// record), so exactly two matches are asserted; `from` and `to` must be the
+/// same length so no offset moves.
+#[allow(dead_code)] // Not every test binary that includes common/mod.rs uses this.
+pub fn rename_zip_member(bytes: &mut [u8], from: &[u8], to: &[u8]) {
+    assert_eq!(from.len(), to.len());
+    let mut patched = 0;
+    for i in 0..=bytes.len() - from.len() {
+        if &bytes[i..i + from.len()] == from {
+            bytes[i..i + from.len()].copy_from_slice(to);
+            patched += 1;
+        }
+    }
+    assert_eq!(patched, 2, "one local and one central header");
 }
 
 /// RAR5 variable-length integer (7 bits per byte, high bit = continuation).

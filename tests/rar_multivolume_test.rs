@@ -64,17 +64,6 @@ const TAIL_PARTS: [&str; 3] = [
 /// `scripts/generate-rar-fixtures.sh`.
 const TAIL_CONTENT: &[u8] = b"tail marker after the split file\n";
 
-/// Copy the named volumes into a fresh directory and return its path plus the
-/// path of the first volume, which is where a reader must start.
-fn stage_volumes(names: &[&str]) -> (PathBuf, PathBuf) {
-    let dir = common::temp_test_dir();
-    for name in names {
-        fs::copy(common::fixture(name), dir.join(name))
-            .unwrap_or_else(|e| panic!("staging {name}: {e}"));
-    }
-    (dir.clone(), dir.join(names[0]))
-}
-
 fn subdir(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
     fs::create_dir_all(&path).expect("create destination");
@@ -87,7 +76,7 @@ fn subdir(dir: &Path, name: &str) -> PathBuf {
 fn check_single_entry_missing_volume(
     extract: impl Fn(&UnrarArchive, &Path) -> unified_archive::Result<()>,
 ) {
-    let (dir, first) = stage_volumes(&PARTS);
+    let (dir, first) = common::stage_fixtures(&PARTS);
     let archive = UnrarArchive::open(&first).expect("open complete set");
     let entries = archive.list_files().expect("cache the complete listing");
     assert_eq!(entries.len(), 1);
@@ -169,7 +158,7 @@ fn stream_without_limit_missing_volume_after_listing() {
 #[test]
 #[serial_test::file_serial(rar)]
 fn facade_single_file_missing_volume_after_listing() {
-    let (dir, first) = stage_volumes(&PARTS);
+    let (dir, first) = common::stage_fixtures(&PARTS);
     let archive = Archive::open(&first).expect("open complete set");
     archive.list_files().expect("cache complete listing");
     let missing = dir.join(PARTS[1]);
@@ -204,7 +193,7 @@ fn facade_single_file_missing_volume_after_listing() {
 #[test]
 #[serial_test::file_serial(rar)]
 fn complete_volume_set_lists_one_logical_entry() {
-    let (dir, first) = stage_volumes(&PARTS);
+    let (dir, first) = common::stage_fixtures(&PARTS);
 
     let archive = Archive::open(&first).expect("open the first volume of a complete set");
     let entries = archive.list_files().expect("list a complete volume set");
@@ -250,7 +239,7 @@ fn complete_volume_set_lists_one_logical_entry() {
 #[test]
 #[serial_test::file_serial(rar)]
 fn complete_volume_set_extracts_through_every_public_route() {
-    let (dir, first) = stage_volumes(&PARTS);
+    let (dir, first) = common::stage_fixtures(&PARTS);
     let archive = Archive::open(&first).expect("open the first volume of a complete set");
     let entry_path = "volume_payload.bin";
     let size = archive.list_files().expect("list")[0]
@@ -331,7 +320,7 @@ fn complete_volume_set_extracts_through_every_public_route() {
 #[test]
 #[serial_test::file_serial(rar)]
 fn split_entry_followed_by_another_extracts_by_id_and_name() {
-    let (dir, first) = stage_volumes(&TAIL_PARTS);
+    let (dir, first) = common::stage_fixtures(&TAIL_PARTS);
     let archive = Archive::open(&first).expect("open the first volume");
 
     let entries = archive.list_files().expect("list");
@@ -459,7 +448,7 @@ fn rar_multipart_read_is_full() {
 #[test]
 #[serial_test::file_serial(rar)]
 fn volume_set_missing_its_middle_volume_fails_bounded() {
-    let (dir, first) = stage_volumes(&[PARTS[0], PARTS[2]]);
+    let (dir, first) = common::stage_fixtures(&[PARTS[0], PARTS[2]]);
 
     let archive = Archive::open(&first).expect("the first volume alone still opens");
 

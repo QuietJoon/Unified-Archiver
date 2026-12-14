@@ -83,12 +83,7 @@ fn build_parity_zip(path: &Path) {
     writer.finish().unwrap();
 
     let mut bytes = fs::read(path).unwrap();
-    let needle = b"dup1.txt";
-    for i in 0..bytes.len().saturating_sub(needle.len() - 1) {
-        if &bytes[i..i + needle.len()] == needle {
-            bytes[i..i + needle.len()].copy_from_slice(b"dup0.txt");
-        }
-    }
+    common::rename_zip_member(&mut bytes, b"dup1.txt", b"dup0.txt");
     fs::write(path, &bytes).unwrap();
 }
 

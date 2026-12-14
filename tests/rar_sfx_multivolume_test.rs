@@ -81,11 +81,8 @@ fn stage_chain(outer: &str, sibling2: &str, sibling3: &str) -> (PathBuf, PathBuf
 /// result is compared against this crate's own ordinary answer rather
 /// than against a number written down once.
 fn baseline_payload() -> Vec<u8> {
-    let dir = common::temp_test_dir();
-    for name in PARTS {
-        fs::copy(common::fixture(name), dir.join(name)).expect("stage plain set");
-    }
-    let archive = Archive::open(dir.join(PARTS[0])).expect("open the plain set");
+    let (_dir, first) = common::stage_fixtures(&PARTS);
+    let archive = Archive::open(first).expect("open the plain set");
     archive
         .extract_to_memory(ENTRY)
         .expect("extract the plain set")

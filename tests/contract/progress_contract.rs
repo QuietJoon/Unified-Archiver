@@ -16,13 +16,10 @@ mod common;
 
 use common::fixture;
 use std::sync::Arc;
-// `AtomicU64`, `Mutex` and `ArchiveError` are used only by RAR-gated lanes;
-// gated so the `--no-default-features` release lane compiles warning-free
-// (AD-0070).
+// `Mutex` and `ArchiveError` are used only by RAR-gated lanes; gated so
+// the `--no-default-features` release lane compiles warning-free (AD-0070).
 #[cfg(feature = "rar-support")]
 use std::sync::Mutex;
-#[cfg(feature = "rar-support")]
-use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(feature = "rar-support")]
 use unified_archive::ArchiveError;
@@ -31,6 +28,26 @@ use unified_archive::{Archive, ExtractionOptions};
 /// Every `(processed, total)` pair a progress callback was handed, in order.
 #[cfg(feature = "rar-support")]
 type ProgressSamples = Arc<Mutex<Vec<(u64, Option<u64>)>>>;
+
+/// progress.md's monotonicity guarantees over recorded samples: `processed`
+/// never decreases, and never exceeds `total` when `total` is known.
+#[cfg(feature = "rar-support")]
+fn assert_progress_monotonic(samples: &[(u64, Option<u64>)]) {
+    for pair in samples.windows(2) {
+        assert!(
+            pair[1].0 >= pair[0].0,
+            "processed must not decrease: {samples:?}"
+        );
+    }
+    for &(processed, total) in samples {
+        if let Some(total) = total {
+            assert!(
+                processed <= total,
+                "processed must not exceed total: {samples:?}"
+            );
+        }
+    }
+}
 
 // ── Contract 1: Progress callback is called ──
 
@@ -99,35 +116,18 @@ fn contract_progress_monotonic_for_rar() {
     let archive = Archive::open(fixture("test.rar")).unwrap();
     let temp = tempfile::tempdir().unwrap();
 
-    let last_current = Arc::new(AtomicU64::new(0));
-    let lc = last_current.clone();
-    let monotonic_violation = Arc::new(AtomicUsize::new(0));
-    let mv = monotonic_violation.clone();
-
+    let samples: ProgressSamples = Arc::default();
+    let seen = samples.clone();
     let options = ExtractionOptions::new(temp.path()).with_progress(
         move |current: u64, total: Option<u64>| {
-            let prev = lc.swap(current, Ordering::SeqCst);
-            if current < prev {
-                mv.fetch_add(1, Ordering::SeqCst);
-            }
-            // current should not exceed total (if total is known)
-            if let Some(t) = total
-                && t > 0
-                && current > t
-            {
-                mv.fetch_add(1, Ordering::SeqCst);
-            }
+            seen.lock().unwrap().push((current, total));
             std::ops::ControlFlow::Continue(())
         },
     );
 
     archive.extract_all(options).unwrap();
-
-    assert_eq!(
-        monotonic_violation.load(Ordering::SeqCst),
-        0,
-        "Progress values should be monotonically non-decreasing"
-    );
+    let samples = samples.lock().unwrap().clone();
+    assert_progress_monotonic(&samples);
 }
 
 // ── Contract 3: Cancellation via ControlFlow::Break ──
@@ -189,34 +189,13 @@ fn contract_progress_cancellation() {
         processed_at_vote < total,
         "the Break vote must arrive while work remains ({processed_at_vote} of {total} bytes)"
     );
-    let written = regular_files_under(temp.path());
+    let written = common::regular_files_under(temp.path());
     let written_bytes: u64 = written.iter().map(|(_, len)| len).sum();
     assert!(
         written_bytes <= processed_at_vote,
         "no entry may be written after the Break vote: {processed_at_vote} bytes were \
          processed at the vote, the destination holds {written:?}"
     );
-}
-
-/// Every regular file under `dir`, with its length, for checking what an
-/// extraction left behind.
-#[cfg(feature = "rar-support")]
-fn regular_files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64)> {
-    let mut found = Vec::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(current) = pending.pop() {
-        for entry in std::fs::read_dir(&current).expect("read extraction destination") {
-            let entry = entry.expect("destination entry");
-            let file_type = entry.file_type().expect("destination entry type");
-            if file_type.is_dir() {
-                pending.push(entry.path());
-            } else if file_type.is_file() {
-                let len = entry.metadata().expect("destination entry metadata").len();
-                found.push((entry.path(), len));
-            }
-        }
-    }
-    found
 }
 
 // ── Contract 4: Callback does not cause crashes ──
@@ -278,18 +257,5 @@ fn contract_progress_encrypted_rar() {
         !samples.is_empty(),
         "encrypted RAR extraction must report progress"
     );
-    for pair in samples.windows(2) {
-        assert!(
-            pair[1].0 >= pair[0].0,
-            "processed must not decrease: {samples:?}"
-        );
-    }
-    for &(processed, total) in &samples {
-        if let Some(total) = total {
-            assert!(
-                processed <= total,
-                "processed must not exceed total: {samples:?}"
-            );
-        }
-    }
+    assert_progress_monotonic(&samples);
 }

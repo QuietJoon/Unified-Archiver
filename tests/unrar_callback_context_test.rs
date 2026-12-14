@@ -44,7 +44,7 @@ mod common;
 
 use std::fs;
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -61,17 +61,6 @@ const GAP_PARTS: [&str; 3] = [
 const HEAD: &[u8] = b"Hello, RAR World!\n";
 /// Entry 2, wholly inside volume 3.
 const TAIL: &[u8] = b"tail marker after the split file\n";
-
-/// Copy the set into a fresh directory; return it and the path of volume 1.
-fn stage_gap_set() -> (PathBuf, PathBuf) {
-    let dir = common::temp_test_dir();
-    for name in GAP_PARTS {
-        fs::copy(common::fixture(name), dir.join(name))
-            .unwrap_or_else(|e| panic!("staging {name}: {e}"));
-    }
-    let first = dir.join(GAP_PARTS[0]);
-    (dir, first)
-}
 
 /// Open the staged set and check the listing is the fixture's construction.
 fn open_gap_set(first: &Path) -> ReadArchive {
@@ -109,7 +98,7 @@ fn assert_measured(report: &MemberFingerprintReport, id: usize, data: &[u8]) {
 /// The scan is first run on the complete set, so the failure cannot be a setup
 /// problem or a route that never worked.
 fn check_volume_removed_after_first_member(removed: usize) {
-    let (dir, first) = stage_gap_set();
+    let (dir, first) = common::stage_fixtures(&GAP_PARTS);
     let archive = open_gap_set(&first);
 
     let complete = archive
