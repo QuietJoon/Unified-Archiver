@@ -70,6 +70,20 @@ exit status:
 USAGE
 }
 
+# The documented refusal (see "exit status" in usage): prints
+# `release-gate: refused (<cause>): <first line>` on stderr, each further
+# argument on its own line indented by two spaces, and exits 2.
+refuse() {
+    local cause="$1" line
+    shift
+    echo "release-gate: refused (${cause}): $1" >&2
+    shift
+    for line in "$@"; do
+        echo "  ${line}" >&2
+    done
+    exit 2
+}
+
 with_windows=0
 with_cross=0
 allow_contention=0
@@ -127,25 +141,14 @@ if [[ -n "${artifacts}" ]]; then
     mkdir -p "$(dirname "${artifacts}")"
     if ! mkdir_err="$(mkdir "${artifacts}" 2>&1)"; then
         if [[ ! -d "${artifacts}" ]]; then
-            echo "release-gate: refused (artifacts-uncreatable): cannot create the" >&2
-            echo "  artifacts directory ${artifacts}" >&2
-            echo "  reason: ${mkdir_err}" >&2
-            exit 2
+            refuse artifacts-uncreatable "cannot create the" "artifacts directory ${artifacts}" "reason: ${mkdir_err}"
         elif ! listing="$(ls -A "${artifacts}" 2>&1)"; then
             # An unlistable directory is not known to be empty.
-            echo "release-gate: refused (artifacts-unlistable): cannot list the" >&2
-            echo "  artifacts directory ${artifacts}" >&2
-            echo "  reason: ${listing}" >&2
-            exit 2
+            refuse artifacts-unlistable "cannot list the" "artifacts directory ${artifacts}" "reason: ${listing}"
         elif [[ -z "${listing}" ]]; then
             : # empty: claimable, by whichever run creates SUMMARY.md first
         else
-            echo "release-gate: refused (artifacts-not-empty): the artifacts directory" >&2
-            echo "  ${artifacts}" >&2
-            echo "  already exists and is not empty. Pass a path that does not exist yet," >&2
-            echo "  or an empty directory, so this run's evidence cannot be mixed with" >&2
-            echo "  another run's." >&2
-            exit 2
+            refuse artifacts-not-empty "the artifacts directory" "${artifacts}" "already exists and is not empty. Pass a path that does not exist yet," "or an empty directory, so this run's evidence cannot be mixed with" "another run's."
         fi
     fi
 else
@@ -198,10 +201,14 @@ target_dir="$(cargo metadata --format-version 1 --no-deps 2>/dev/null \
 # loop's last test is false whenever .cargo/config.toml is absent, and that
 # used to be the function's status.
 fingerprint_inputs() {
-    local commit="$1" f
+    local commit="$1" status="$2" f
     printf 'commit %s\n' "${commit}" || return 1
-    git status --porcelain \
-        || { echo "fingerprint: git status failed" >&2; return 1; }
+    # $2 is the caller's one `git status --porcelain` read. Command
+    # substitution dropped only the newline that ends its last line, so this
+    # prints the bytes git printed; a clean tree printed nothing, and so does this.
+    if [[ -n "${status}" ]]; then
+        printf '%s\n' "${status}" || return 1
+    fi
     git diff --binary --full-index --no-ext-diff --no-textconv "${commit}" -- \
         || { echo "fingerprint: git diff against ${commit} failed" >&2; return 1; }
     # Untracked, respecting .gitignore: content, not just names.
@@ -224,39 +231,38 @@ fingerprint_inputs() {
     return 0
 }
 
-# Prints "<commit> <digest>", or fails with the reason on stderr. `pipefail` is
-# set inside the substitution, so a failed input fails the digest whatever the
+# Prints "<commit> <digest> <clean|DIRTY>", or fails with the reason on stderr.
+# The label comes from the same `git status --porcelain` read the digest
+# hashes, so the label and the hashed status cannot disagree. `pipefail` is set
+# inside the substitution, so a failed input fails the digest whatever the
 # options at the top of this file say.
 fingerprint() {
-    local commit sum
+    local commit sum status state
     commit="$(git rev-parse --verify HEAD)" \
         || { echo "fingerprint: cannot resolve HEAD to a commit" >&2; return 1; }
-    sum="$(set -o pipefail; fingerprint_inputs "${commit}" | shasum -a 256)" || return 1
+    status="$(git status --porcelain)" \
+        || { echo "fingerprint: git status failed" >&2; return 1; }
+    state=clean
+    [[ -n "${status}" ]] && state=DIRTY
+    sum="$(set -o pipefail; fingerprint_inputs "${commit}" "${status}" | shasum -a 256)" || return 1
     sum="${sum%% *}"
     if [[ ! "${sum}" =~ ^[0-9a-f]{64}$ ]]; then
         echo "fingerprint: shasum produced no digest" >&2
         return 1
     fi
-    printf '%s %s\n' "${commit}" "${sum}"
+    printf '%s %s %s\n' "${commit}" "${sum}" "${state}"
 }
 
 if ! start_fingerprint="$(fingerprint)"; then
-    echo "release-gate: refused (fingerprint-unavailable): the starting input" >&2
-    echo "  fingerprint could not be collected (reason above). No lane has run:" >&2
-    echo "  a digest of inputs that were not read certifies nothing." >&2
-    exit 2
+    refuse fingerprint-unavailable "the starting input" "fingerprint could not be collected (reason above). No lane has run:" "a digest of inputs that were not read certifies nothing."
 fi
+# Parameter expansion, not `read <<<`: bash 3.2 backs a here-string with a
+# temp file, and splitting three words needs no I/O.
 start_commit="${start_fingerprint%% *}"
+worktree_state="${start_fingerprint##* }"
 tree_digest="${start_fingerprint#* }"
-if ! dirty="$(git status --porcelain)"; then
-    echo "release-gate: refused (worktree-status-unavailable): git status failed," >&2
-    echo "  so the record could not say whether the worktree is clean." >&2
-    exit 2
-fi
-dirty_digest="clean sha256=${tree_digest}"
-if [[ -n "${dirty}" ]]; then
-    dirty_digest="DIRTY sha256=${tree_digest}"
-fi
+tree_digest="${tree_digest%% *}"
+dirty_digest="${worktree_state} sha256=${tree_digest}"
 
 preamble="$(
     echo "# Release gate — ${today}"
@@ -287,28 +293,22 @@ preamble="$(
 # write, because a group of echoes reports only the status of its last one.
 if ! claim_err="$( (set -o noclobber; : > "${summary}") 2>&1 )"; then
     if [[ -e "${summary}" || -L "${summary}" ]]; then
-        echo "release-gate: refused (artifacts-claimed): another run already created" >&2
-        echo "  ${summary}" >&2
-        echo "  so that directory is its evidence. Pass a path that does not exist yet." >&2
+        refuse artifacts-claimed "another run already created" "${summary}" "so that directory is its evidence. Pass a path that does not exist yet."
     else
-        echo "release-gate: refused (summary-uncreatable): cannot create ${summary}" >&2
-        echo "  reason: ${claim_err}" >&2
+        refuse summary-uncreatable "cannot create ${summary}" "reason: ${claim_err}"
     fi
-    exit 2
 fi
 if ! write_err="$(printf '%s\n\n' "${preamble}" 2>&1 >> "${summary}")"; then
-    echo "release-gate: refused (summary-unwritable): cannot write the starting" >&2
-    echo "  fingerprint to ${summary}" >&2
-    echo "  reason: ${write_err}" >&2
     # This run created the file a moment ago, so it is this run's to remove: a
     # summary with no complete fingerprint must not outlive the refusal.
+    rm_note=""
     if ! rm -f -- "${summary}"; then
-        echo "  and the incomplete ${summary} could not be removed." >&2
+        rm_note="and the incomplete ${summary} could not be removed."
     fi
-    exit 2
+    refuse summary-unwritable "cannot write the starting" "fingerprint to ${summary}" "reason: ${write_err}" ${rm_note:+"${rm_note}"}
 fi
 
-if [[ -n "${dirty}" ]]; then
+if [[ "${worktree_state}" == DIRTY ]]; then
     echo "WARNING: worktree is dirty. The record will say so; a dirty record is" >&2
     echo "         evidence for nothing but the moment it was taken." >&2
 fi
@@ -548,8 +548,7 @@ run_lane check-default cargo check --all-targets
 # metadata and dependency directories cargo's JSON report names for that
 # build. It refuses metadata that names another checkout's src/lib.rs, a
 # feature set other than its own, or inputs newer than the build, so a stale or
-# foreign library turns this lane red, not silently green (R0003-0017). The
-# leading `cargo build` predates that and is now redundant but harmless.
+# foreign library turns this lane red, not silently green (R0003-0017).
 #
 # Default features, not --all-features: the user manual is written for the
 # crate `cargo add` gives a reader, and --all-features adds only
@@ -558,11 +557,10 @@ run_lane check-default cargo check --all-targets
 #
 # Cost, measured 2026-10-15 on macOS with the library already built: about 4 s
 # wall, about 1.4 s of it the single batched rustc. When the default-feature
-# library is not yet built, the `cargo build` half also pays for that compile.
+# library is not yet built, the lane also pays for that compile.
 # Two test threads rather than the four the lanes above use: there are only two
 # tests here, and the count for everything else is ticgit cb344fde's question.
-run_lane manual-snippets bash -c \
-    'cargo build && cargo test --test manual_snippets -- --ignored --test-threads=2'
+run_lane manual-snippets cargo test --test manual_snippets -- --ignored --test-threads=2
 
 # L6: Windows cfg-compile. OWNER-INVOKED ONLY — see --with-windows-check.
 if [[ "${with_windows}" -eq 1 ]]; then
@@ -652,6 +650,7 @@ if ! end_fingerprint="$(fingerprint)"; then
 else
     end_commit="${end_fingerprint%% *}"
     tree_digest_after="${end_fingerprint#* }"
+    tree_digest_after="${tree_digest_after%% *}"
     if [[ "${tree_digest_after}" != "${tree_digest}" ]]; then
         {
             echo

@@ -35,6 +35,8 @@ BUILD_INPUTS = [
 ]
 # How long a stopped child's process group has after SIGTERM before it gets SIGKILL.
 STOP_GRACE_SECONDS = 10
+# Size of every generated file in the "many" input shape; verify() checks each member against it.
+MANY_FILE_BYTES = 4096
 
 
 def save(path, value):
@@ -118,6 +120,14 @@ def stop(proc, metadata):
         metadata["escalated_to_sigkill"] = "SIGKILL" in sent
 
 
+def start_identity(pid):
+    """The process's start time as `ps -o lstart=` prints it; with the pid, its identity."""
+    return subprocess.run(
+        ["ps", "-p", str(pid), "-o", "lstart="],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+
 def command(argv, record, cwd=ROOT):
     """Retain native status and identity; the invoking session owns observation.
 
@@ -140,10 +150,7 @@ def command(argv, record, cwd=ROOT):
     try:
         metadata["pid"] = proc.pid
         metadata["pgid"] = os.getpgid(proc.pid)
-        metadata["start_identity"] = subprocess.run(
-            ["ps", "-p", str(proc.pid), "-o", "lstart="],
-            capture_output=True, text=True, check=True,
-        ).stdout.strip()
+        metadata["start_identity"] = start_identity(proc.pid)
         save(record, metadata)
         print(f"START {record.stem}: pid={proc.pid} pgid={metadata['pgid']}", flush=True)
         stdout, stderr = proc.communicate()
@@ -244,7 +251,7 @@ def verify(path, shape, source, byte_count, file_count):
                     if block.strip(b"\0"):
                         raise VerificationError("payload-bytes", f"payload differs from generated zero bytes: {name}")
                     size += len(block)
-            expected_size = byte_count if shape == "single" else 4096
+            expected_size = byte_count if shape == "single" else MANY_FILE_BYTES
             if size != expected_size:
                 raise VerificationError("payload-size", f"wrong payload size for {name}: {size}")
             actual_bytes += size
@@ -272,7 +279,7 @@ def main():
     # Inputs are sparse zero files; reserve conservatively for full TAR output and all repeats.
     single_sizes = [4 << 20, 16 << 20] if args.quick else [1 << 30, 4 << 30]
     counts = [64, 256] if args.quick else [16_384, 65_536]
-    required = 2 * (sum(single_sizes) + sum(counts) * 4096) * (args.repeats + 1)
+    required = 2 * (sum(single_sizes) + sum(counts) * MANY_FILE_BYTES) * (args.repeats + 1)
     if shutil.disk_usage(scratch).free < required:
         parser.error(f"need at least {required} free bytes in TMPDIR")
     run = Path(tempfile.mkdtemp(prefix="creation-memory-", dir=scratch))
@@ -330,8 +337,8 @@ def main():
                 total, count = amount, 1
             else:
                 for index in range(amount):
-                    (source / f"file-{index:06}.bin").write_bytes(bytes(4096))
-                total, count = amount * 4096, amount
+                    (source / f"file-{index:06}.bin").write_bytes(bytes(MANY_FILE_BYTES))
+                total, count = amount * MANY_FILE_BYTES, amount
             inputs.append((shape, source, total, count))
     for shape, source, total, count in [("empty", run, 0, 0), *inputs]:
         for fmt in ["zip", "tar"]:

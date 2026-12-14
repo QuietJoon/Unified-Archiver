@@ -77,8 +77,10 @@ def kill_group(pid):
 
 def kill_if_still_running(record):
     """SIGKILL a recorded child's group only while that same process (pid and start) still runs."""
-    now = subprocess.run(["ps", "-p", str(record["pid"]), "-o", "lstart="],
-                         capture_output=True, text=True).stdout.strip()
+    try:
+        now = probe.start_identity(record["pid"])
+    except subprocess.CalledProcessError:  # ps exits non-zero once the pid is gone
+        return
     if now and now == record["start_identity"]:
         kill_group(record["pid"])
 
@@ -394,14 +396,14 @@ def tar_archive(path, members):
                 archive.addfile(info, io.BytesIO(payload))
 
 
-BLOCK = bytes(4096)
+BLOCK = bytes(probe.MANY_FILE_BYTES)
 MANY = [("input-many-3/", None)] + [(f"input-many-3/file-{i:06}.bin", BLOCK) for i in range(3)]
 
 
 class MemberPathTests(unittest.TestCase):
     """R0003-0045: full member paths and directories are checked, not leaf names."""
 
-    def check(self, fmt, members, shape="many", byte_count=3 * 4096, file_count=3):
+    def check(self, fmt, members, shape="many", byte_count=3 * probe.MANY_FILE_BYTES, file_count=3):
         source = Path("/generated", "input-many-3" if shape == "many" else "input-single-5/large.bin")
         with scratch() as tmp:
             path = Path(tmp, f"case.{fmt}")
@@ -419,7 +421,7 @@ class MemberPathTests(unittest.TestCase):
         for fmt in ["zip", "tar"]:
             with self.subTest(fmt=fmt):
                 self.assertEqual(self.check(fmt, MANY), {
-                    "files": 3, "directories": 1, "payload_bytes": 3 * 4096, "all_payloads_checked": True})
+                    "files": 3, "directories": 1, "payload_bytes": 3 * probe.MANY_FILE_BYTES, "all_payloads_checked": True})
                 dotted = [(f"./{name}", payload) for name, payload in MANY]
                 self.assertEqual(self.check(fmt, dotted)["files"], 3)
                 self.assertEqual(self.check(fmt, [("large.bin", bytes(5))], "single", 5, 1)["files"], 1)

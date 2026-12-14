@@ -210,7 +210,7 @@ volume_set_problem() {
 # bound (R0003-0037) — so the volumes themselves are read: the set must be
 # contiguous and its last part must be the one that ends it.
 want_volume_set() {
-    local first="$1" glob="$2"
+    local first="$1" glob="${1%1.rar}*.rar"
     local problem
     [[ $force -eq 0 ]] || return 0
     problem=$(volume_set_problem "${first%1.rar}")
@@ -227,6 +227,20 @@ want_volume_set() {
 run_rar() {
     echo "rar   $*"
     ( cd "$staging" && "$RAR_BIN" "$@" )
+}
+
+# Build the volume set <stem>.part1.rar, <stem>.part2.rar, … in staging with
+# `rar a <args…>` and add every part to `made`, unless want_volume_set finds the
+# committed set complete. Staging is cleared first for the reason run_rar gives.
+build_volume_set() {
+    local stem="$1" part
+    shift
+    want_volume_set "$stem.part1.rar" || return 0
+    rm -f "$staging/$stem".part*.rar
+    run_rar a "$@"
+    for part in "$staging/$stem".part*.rar; do
+        made+=("$(basename "$part")")
+    done
 }
 
 made=()
@@ -349,13 +363,7 @@ fi
 # with no fixture and nothing to recover from. Staging is cleared instead, and
 # the install at the end of the script is the only writer into `$fixtures`.
 # Obsolete parts from a set that shrank are retired there, after publication.
-if want_volume_set "test_multivol.part1.rar" "test_multivol.part*.rar"; then
-    rm -f "$staging"/test_multivol.part*.rar
-    run_rar a -m0 -v20k -ep -idq test_multivol.rar volume_payload.bin
-    for part in "$staging"/test_multivol.part*.rar; do
-        made+=("$(basename "$part")")
-    done
-fi
+build_volume_set test_multivol -m0 -v20k -ep -idq test_multivol.rar volume_payload.bin
 
 # 5. test_multivol_tail.part1.rar .. — a volume set whose FIRST entry is
 #    split across volumes and whose SECOND entry follows it. This is the
@@ -367,13 +375,7 @@ fi
 #    test_multivol.part1.rar cannot show this because it holds one entry.
 #    Argument order is storage order, so volume_payload.bin splits and
 #    tail_marker.txt lands after it (ticgit 3b4d15 remainder).
-if want_volume_set "test_multivol_tail.part1.rar" "test_multivol_tail.part*.rar"; then
-    rm -f "$staging"/test_multivol_tail.part*.rar
-    run_rar a -m0 -v20k -ep -idq test_multivol_tail.rar volume_payload.bin tail_marker.txt
-    for part in "$staging"/test_multivol_tail.part*.rar; do
-        made+=("$(basename "$part")")
-    done
-fi
+build_volume_set test_multivol_tail -m0 -v20k -ep -idq test_multivol_tail.rar volume_payload.bin tail_marker.txt
 
 # 6. test_multivol_boundary.part1.rar / .part2.rar — two whole files, the
 #    first exactly filling volume 1 (`-v3044b`, tuned to these names and
@@ -388,13 +390,7 @@ fi
 #    it from these bytes at test time: delete the stub block from volume 1,
 #    clear split-before on volume 2's header and refresh its CRC (ticgit
 #    f8a4c499).
-if want_volume_set "test_multivol_boundary.part1.rar" "test_multivol_boundary.part*.rar"; then
-    rm -f "$staging"/test_multivol_boundary.part*.rar
-    run_rar a -m0 -ma5 -v3044b -ep -idq test_multivol_boundary.rar first.bin second.bin
-    for part in "$staging"/test_multivol_boundary.part*.rar; do
-        made+=("$(basename "$part")")
-    done
-fi
+build_volume_set test_multivol_boundary -m0 -ma5 -v3044b -ep -idq test_multivol_boundary.rar first.bin second.bin
 
 # 7. test_multivol_gap.part1.rar .. — a whole entry in volume 1 BEFORE the
 #    split one, and the tail entry after it. A member-fingerprint scan only
@@ -409,13 +405,7 @@ fi
 #    tests/unrar_callback_context_test.rs removes a later volume once entry 0
 #    has been decoded and checks that the missing volume is named (ticgit
 #    e14287ce). Argument order is storage order.
-if want_volume_set "test_multivol_gap.part1.rar" "test_multivol_gap.part*.rar"; then
-    rm -f "$staging"/test_multivol_gap.part*.rar
-    run_rar a -m0 -ma5 -v20k -ep -idq test_multivol_gap.rar test_file.txt volume_payload.bin tail_marker.txt
-    for part in "$staging"/test_multivol_gap.part*.rar; do
-        made+=("$(basename "$part")")
-    done
-fi
+build_volume_set test_multivol_gap -m0 -ma5 -v20k -ep -idq test_multivol_gap.rar test_file.txt volume_payload.bin tail_marker.txt
 
 if [[ ${#made[@]} -eq 0 ]]; then
     echo "nothing to do."
@@ -436,21 +426,9 @@ if command -v "$UNRAR_BIN" >/dev/null 2>&1; then
     echo "=== unrar verification (staging, before install) ==="
     for name in "${made[@]}"; do
         case "$name" in
-            test_multivol.part1.rar)
+            *.part1.rar)
                 "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
-            test_multivol.part*)
-                : ;;  # covered by part1
-            test_multivol_tail.part1.rar)
-                "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
-            test_multivol_tail.part*)
-                : ;;  # covered by part1
-            test_multivol_boundary.part1.rar)
-                "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
-            test_multivol_boundary.part*)
-                : ;;  # covered by part1
-            test_multivol_gap.part1.rar)
-                "$UNRAR_BIN" t "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
-            test_multivol_gap.part*)
+            *.part*.rar)
                 : ;;  # covered by part1
             test_encrypted_recovery.rar|test_encrypted_data_recovery.rar)
                 "$UNRAR_BIN" t "-p$PASSWORD" "$staging/$name" || verify_failures=$((verify_failures + 1)) ;;
@@ -484,17 +462,10 @@ done
 # staging at all, and without this check every one of its committed parts
 # looked "no longer part of the set" and was deleted (found adding the
 # boundary set, ticgit f8a4c499).
-for glob in "test_multivol.part*.rar" "test_multivol_tail.part*.rar" "test_multivol_boundary.part*.rar" \
-    "test_multivol_gap.part*.rar"; do
-    regenerated=0
-    for name in "${made[@]}"; do
-        # shellcheck disable=SC2053 # $glob is a pattern on purpose
-        if [[ "$name" == $glob ]]; then
-            regenerated=1
-            break
-        fi
-    done
-    [[ $regenerated -eq 1 ]] || continue
+# A set was regenerated by this run exactly when its part1 is in `made`.
+for first in "${made[@]}"; do
+    [[ "$first" == *.part1.rar ]] || continue
+    glob="${first%1.rar}*.rar"
     while IFS= read -r stale; do
         base="$(basename "$stale")"
         [[ -e "$staging/$base" ]] || { echo "retire $base (no longer part of the set)"; rm -f "$stale"; }

@@ -70,15 +70,15 @@ made=()
 split_parts=(test_split.7z.001 test_split.7z.002 test_split.7z.003 test_split.7z.004)
 split_glob='test_split.7z.[0-9][0-9][0-9]'
 
-# Files in the split set's namespace that the set does not name. A later part
-# carries no header to say which archive it belongs to, so the crate reads
-# whatever numbered siblings it finds as the continuation of `.001`.
+# Files in the split set's namespace that are not among the names given. A
+# later part carries no header to say which archive it belongs to, so the crate
+# reads whatever numbered siblings it finds as the continuation of `.001`.
 stray_split_parts() {
     local path base name known
     while IFS= read -r path; do
         base="$(basename "$path")"
         known=0
-        for name in "${split_parts[@]}"; do
+        for name in "$@"; do
             [[ "$name" == "$base" ]] && known=1
         done
         [[ $known -eq 1 ]] || echo "$base"
@@ -108,7 +108,7 @@ stray_split_parts() {
 # R0003-0042: a numbered file the set does not name makes it incomplete as
 # surely as a missing one, so it is regenerated, and the retire step after
 # publication removes what the new set does not contain.
-split_stray="$(stray_split_parts | tr '\n' ' ')"
+split_stray="$(stray_split_parts "${split_parts[@]}" | tr '\n' ' ')"
 regenerate_split=0
 if [[ $force -eq 0 && -n "$split_stray" ]]; then
     echo "note  regenerating the whole set — not part of it: ${split_stray% }"
@@ -165,12 +165,12 @@ done
 # R0003-0042: retire numbered parts the new set no longer has — after
 # publication, so a failure above never removes a committed part (R0002-0048),
 # and only for a set this run regenerated: a skipped set has no parts in
-# staging, so every committed part would look stale.
+# `made`, so every committed part would look stale.
 if [[ $regenerate_split -eq 1 ]]; then
     while IFS= read -r stale; do
-        base="$(basename "$stale")"
-        [[ -e "$staging/$base" ]] || { echo "retire $base (no longer part of the set)"; rm -f "$stale"; }
-    done < <(find "$fixtures" -maxdepth 1 -name "$split_glob" 2>/dev/null)
+        echo "retire $stale (no longer part of the set)"
+        rm -f "$fixtures/$stale"
+    done < <(stray_split_parts "${made[@]}")
 fi
 
 echo

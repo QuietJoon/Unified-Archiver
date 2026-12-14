@@ -62,7 +62,9 @@ Testing     tail_marker.txt                                           OK
 
 
 def snapshot(directory):
-    return {path.name: path.read_bytes() for path in sorted(directory.iterdir())}
+    """Each entry's bytes, or its link target for a symlink, so a replaced link shows up."""
+    return {path.name: os.readlink(path) if path.is_symlink() else path.read_bytes()
+            for path in sorted(directory.iterdir())}
 
 
 class JudgeTests(unittest.TestCase):
@@ -142,12 +144,12 @@ class PublishTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def failing_on(self, call, real):
+    def failing_on(self, calls, real):
         count = [0]
 
         def wrapper(*args):
             count[0] += 1
-            if count[0] == call:
+            if count[0] in calls:
                 raise OSError(28, "No space left on device (injected)")
             return real(*args)
 
@@ -165,7 +167,7 @@ class PublishTests(unittest.TestCase):
         # Two existing targets need two renames each, the new one needs one.
         for call in range(1, 6):
             with self.subTest(call=call):
-                with mock.patch.object(generator.os, "replace", self.failing_on(call, os.replace)):
+                with mock.patch.object(generator.os, "replace", self.failing_on({call}, os.replace)):
                     with self.assertRaises(generator.FixtureError) as caught:
                         generator.publish(self.out, self.fixtures, self.NAMES)
                 self.assertEqual((caught.exception.code, caught.exception.status), ("publish", 3))
@@ -174,7 +176,7 @@ class PublishTests(unittest.TestCase):
     def test_a_failed_copy_at_any_point_restores_the_directory(self):
         for call in range(1, 4):
             with self.subTest(call=call):
-                with mock.patch.object(generator.shutil, "copyfile", self.failing_on(call, shutil.copyfile)):
+                with mock.patch.object(generator.shutil, "copyfile", self.failing_on({call}, shutil.copyfile)):
                     with self.assertRaises(generator.FixtureError) as caught:
                         generator.publish(self.out, self.fixtures, self.NAMES)
                 self.assertEqual((caught.exception.code, caught.exception.status), ("publish", 3))
@@ -183,25 +185,15 @@ class PublishTests(unittest.TestCase):
     def test_a_symlinked_target_is_refused_before_anything_is_written(self):
         (self.fixtures / "c.rar").unlink()
         (self.fixtures / "c.rar").symlink_to(self.fixtures / "unrelated.txt")
-        before = {path.name: os.readlink(path) if path.is_symlink() else path.read_bytes() for path in self.fixtures.iterdir()}
+        before = snapshot(self.fixtures)
         with self.assertRaises(generator.FixtureError) as caught:
             generator.publish(self.out, self.fixtures, self.NAMES)
         self.assertEqual((caught.exception.code, caught.exception.status), ("symlink-target", 1))
-        after = {path.name: os.readlink(path) if path.is_symlink() else path.read_bytes() for path in self.fixtures.iterdir()}
-        self.assertEqual(after, before)
+        self.assertEqual(snapshot(self.fixtures), before)
 
     def test_an_incomplete_rollback_names_what_is_left(self):
-        real = os.replace
-        calls = [0]
-
-        def replace(src, dst):
-            calls[0] += 1
-            # 1-2 install a.rar, 3 installs b.rar, 4 fails c.rar's backup; 5 is a.rar's restore.
-            if calls[0] in (4, 5):
-                raise OSError(5, "Input/output error (injected)")
-            return real(src, dst)
-
-        with mock.patch.object(generator.os, "replace", replace):
+        # 1-2 install a.rar, 3 installs b.rar, 4 fails c.rar's backup; 5 is a.rar's restore.
+        with mock.patch.object(generator.os, "replace", self.failing_on({4, 5}, os.replace)):
             with self.assertRaises(generator.FixtureError) as caught:
                 generator.publish(self.out, self.fixtures, self.NAMES)
         self.assertEqual((caught.exception.code, caught.exception.status), ("rollback", 4))
