@@ -637,9 +637,6 @@ pub fn regular_file_siblings(source: &Path) -> crate::error::Result<Vec<PathBuf>
     use crate::error::ArchiveError;
 
     let dir = crate::inspection::sibling_scan_dir(source);
-    // Read at most once, and only if an entry's name differs from the
-    // source's in letter case alone. See `is_source_entry`.
-    let mut source_identity = None;
     std::fs::read_dir(dir)
         .map_err(|e| ArchiveError::io("read_dir", dir.to_path_buf(), e))?
         .map(|entry| {
@@ -649,8 +646,7 @@ pub fn regular_file_siblings(source: &Path) -> crate::error::Result<Vec<PathBuf>
             let file_type = entry
                 .file_type()
                 .map_err(|e| ArchiveError::io("file_type", path.clone(), e))?;
-            let keep =
-                file_type.is_file() && !is_source_entry(source, &path, &mut source_identity)?;
+            let keep = file_type.is_file() && !is_source_entry(source, &path)?;
             Ok(keep.then_some(path))
         })
         .collect::<crate::error::Result<Vec<_>>>()
@@ -681,15 +677,10 @@ pub fn regular_file_siblings(source: &Path) -> crate::error::Result<Vec<PathBuf>
 /// case alone compares the files ([`FileKey`]); a directory holding no
 /// case-variant of the source is never stat'd.
 ///
-/// `source_identity` caches the source's key across the entries of one
-/// listing. A failure to read either key propagates, like the enumeration
+/// A failure to read either key propagates, like the enumeration
 /// failures in [`regular_file_siblings`]: an entry that could not be
 /// identified is not evidence that it is a different file.
-fn is_source_entry(
-    source: &Path,
-    entry: &Path,
-    source_identity: &mut Option<FileKey>,
-) -> crate::error::Result<bool> {
+fn is_source_entry(source: &Path, entry: &Path) -> crate::error::Result<bool> {
     let (Some(source_name), Some(name)) = (source.file_name(), entry.file_name()) else {
         return Ok(false);
     };
@@ -702,10 +693,7 @@ fn is_source_entry(
     {
         return Ok(false);
     }
-    if source_identity.is_none() {
-        *source_identity = Some(file_key(source)?);
-    }
-    Ok(source_identity.as_ref() == Some(&file_key(entry)?))
+    Ok(file_key(source)? == file_key(entry)?)
 }
 
 /// What identifies the file a path resolves to, for telling one file under
@@ -1030,25 +1018,18 @@ mod source_entry_tests {
 
     #[test]
     fn an_equal_name_or_a_different_name_is_decided_without_reading_a_file() {
-        let mut source_identity = None;
         // Neither path exists, so a read would fail: the name answers alone.
         assert!(
-            is_source_entry(
-                Path::new("set.7z.001"),
-                Path::new("./set.7z.001"),
-                &mut source_identity,
-            )
-            .expect("an equal name is the source")
+            is_source_entry(Path::new("set.7z.001"), Path::new("./set.7z.001"))
+                .expect("an equal name is the source")
         );
         assert!(
             !is_source_entry(
                 Path::new("missing/set.7z.001"),
                 Path::new("missing/set.7z.002"),
-                &mut source_identity,
             )
             .expect("another name is another file")
         );
-        assert!(source_identity.is_none(), "nothing was read");
     }
 
     /// Two directories stand in for one where case does not fold: the names
@@ -1060,7 +1041,7 @@ mod source_entry_tests {
         let other = b.path().join("set.7z.001");
         fs::write(&source, b"source").unwrap();
         fs::write(&other, b"other").unwrap();
-        assert!(!is_source_entry(&source, &other, &mut None).expect("both identify"));
+        assert!(!is_source_entry(&source, &other).expect("both identify"));
     }
 
     /// A hard link under a case-variant name is one file under two spellings
@@ -1074,9 +1055,7 @@ mod source_entry_tests {
         let spelled = b.path().join("set.7z.001");
         fs::write(&source, b"source").unwrap();
         fs::hard_link(&source, &spelled).unwrap();
-        let mut source_identity = None;
-        assert!(is_source_entry(&source, &spelled, &mut source_identity).expect("both identify"));
-        assert!(source_identity.is_some(), "the source's identity is kept");
+        assert!(is_source_entry(&source, &spelled).expect("both identify"));
     }
 
     #[test]
@@ -1084,7 +1063,7 @@ mod source_entry_tests {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("SET.7Z.001");
         let entry = dir.path().join("set.7z.001");
-        match is_source_entry(&source, &entry, &mut None) {
+        match is_source_entry(&source, &entry) {
             Err(ArchiveError::Io {
                 operation,
                 path,
