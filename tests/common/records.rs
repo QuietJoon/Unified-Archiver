@@ -363,7 +363,7 @@ pub const LEDGER_FILES: &[(&str, LedgerForm)] = &[
 pub fn declared_ledger_ids(text: &str, form: LedgerForm) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for line in text.lines() {
-        let candidate = match form {
+        match form {
             LedgerForm::Headings => {
                 let hashes = line.bytes().take_while(|b| *b == b'#').count();
                 if hashes == 0 || hashes > 6 {
@@ -372,7 +372,14 @@ pub fn declared_ledger_ids(text: &str, form: LedgerForm) -> BTreeSet<String> {
                 let Some(heading) = line[hashes..].strip_prefix(' ') else {
                     continue;
                 };
-                heading.trim_start()
+                let heading = heading.trim_start();
+                // The id must open the heading: `## OI-0058-001: ...`, not
+                // `## Notes on OI-0058-001`.
+                if let Some(m) = scan_ids(heading, &["OI", "DEF"], 0).first()
+                    && m.offset == 0
+                {
+                    out.insert(m.id.clone());
+                }
             }
             LedgerForm::TableRows => {
                 let Some(row) = line.trim_start().strip_prefix('|') else {
@@ -388,18 +395,12 @@ pub fn declared_ledger_ids(text: &str, form: LedgerForm) -> BTreeSet<String> {
                     .unwrap_or(cell)
                     .trim();
                 // The id must be the whole cell, not a mention inside one.
-                match scan_ids(cell, &["OI", "DEF"], 0).as_slice() {
-                    [m] if m.raw == cell => cell,
-                    _ => continue,
+                if let [m] = scan_ids(cell, &["OI", "DEF"], 0).as_slice()
+                    && m.raw == cell
+                {
+                    out.insert(m.id.clone());
                 }
             }
-        };
-        // The id must open the heading or cell: `## OI-0058-001: ...`, not
-        // `## Notes on OI-0058-001`.
-        if let Some(m) = scan_ids(candidate, &["OI", "DEF"], 0).first()
-            && m.offset == 0
-        {
-            out.insert(m.id.clone());
         }
     }
     out
