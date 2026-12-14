@@ -187,6 +187,58 @@ pub fn try_walk_manual_at(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
+/// Restores a path's permission bits when dropped, so a fixture made
+/// unreadable can still be cleaned up when an assertion fails.
+#[cfg(unix)]
+pub struct ModeGuard {
+    path: PathBuf,
+    mode: u32,
+}
+
+#[cfg(unix)]
+impl ModeGuard {
+    pub fn set(path: &Path, mode: u32) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let old = fs::metadata(path).unwrap().permissions().mode();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        Self {
+            path: path.to_path_buf(),
+            mode: old,
+        }
+    }
+
+    /// Makes `path` mode 000 for the life of the guard. Returns `None`, with
+    /// the mode already restored, when this user can still read it (root can),
+    /// so the caller skips its unreadable-path case.
+    pub fn deny_all(path: &Path) -> Option<Self> {
+        let is_dir = fs::metadata(path).unwrap().is_dir();
+        let guard = Self::set(path, 0o000);
+        let readable = if is_dir {
+            fs::read_dir(path).is_ok()
+        } else {
+            fs::read(path).is_ok()
+        };
+        if readable {
+            eprintln!(
+                "skipped: this user can still read mode-000 {} (running as root?)",
+                path.display()
+            );
+            return None; // drops `guard`, restoring the mode
+        }
+        Some(guard)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ModeGuard {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = fs::set_permissions(&self.path, fs::Permissions::from_mode(self.mode)) {
+            eprintln!("could not restore the mode of {}: {e}", self.path.display());
+        }
+    }
+}
+
 /// Files the manual profile reserves: the bundle index, every sub-index, and
 /// the log. They carry no concept frontmatter and are excluded from the page
 /// checks.
@@ -281,22 +333,15 @@ pub fn parse_frontmatter(text: &str) -> Result<Option<(Frontmatter, usize)>, Str
             if section.as_deref() == Some("sources") {
                 entry_keys.clear();
                 let inner = item.trim_start_matches('{').trim_end_matches('}');
-                let mut id = String::new();
-                let mut resource = String::new();
+                let mut entry = (String::new(), String::new());
                 for part in inner.split(',') {
                     if let Some((k, v)) = part.split_once(':') {
                         let k = k.trim();
-                        if let Some(first) = entry_keys.insert(k.to_string(), lineno) {
-                            return Err(repeated_key(lineno, k, "one `sources:` entry", first));
-                        }
-                        match k {
-                            "id" => id = strip_quotes(v),
-                            "resource" => resource = strip_quotes(v),
-                            _ => {}
-                        }
+                        claim(&mut entry_keys, k, lineno, "one `sources:` entry")?;
+                        set_source_field(&mut entry, k, v);
                     }
                 }
-                fm.sources.push((id, resource));
+                fm.sources.push(entry);
             } else if section.as_deref() == Some("checks_exempt") {
                 // tolerated but unused; the repo keeps exemptions test-side
             }
@@ -306,23 +351,15 @@ pub fn parse_frontmatter(text: &str) -> Result<Option<(Frontmatter, usize)>, Str
             if let Some((k, v)) = kv.split_once(':') {
                 let k = k.trim();
                 if section.as_deref() == Some("generated") {
-                    if let Some(first) = generated_keys.insert(k.to_string(), lineno) {
-                        return Err(repeated_key(lineno, k, "`generated:`", first));
-                    }
+                    claim(&mut generated_keys, k, lineno, "`generated:`")?;
                     fm.generated.insert(k.to_string(), strip_quotes(v));
                 } else if section.as_deref() == Some("sources")
                     && let Some(last) = fm.sources.last_mut()
                 {
                     // Block form: `  - id: x` opened the entry above, and its
                     // remaining fields follow on their own lines.
-                    if let Some(first) = entry_keys.insert(k.to_string(), lineno) {
-                        return Err(repeated_key(lineno, k, "one `sources:` entry", first));
-                    }
-                    match k {
-                        "id" => last.0 = strip_quotes(v),
-                        "resource" => last.1 = strip_quotes(v),
-                        _ => {}
-                    }
+                    claim(&mut entry_keys, k, lineno, "one `sources:` entry")?;
+                    set_source_field(last, k, v);
                 }
             }
             continue;
@@ -331,9 +368,7 @@ pub fn parse_frontmatter(text: &str) -> Result<Option<(Frontmatter, usize)>, Str
             continue;
         };
         let key = k.trim().to_string();
-        if let Some(first) = top_keys.insert(key.clone(), lineno) {
-            return Err(repeated_key(lineno, &key, "the frontmatter", first));
-        }
+        claim(&mut top_keys, &key, lineno, "the frontmatter")?;
         let val = v.trim();
         if val.is_empty() {
             section = Some(key);
@@ -354,8 +389,26 @@ pub fn parse_frontmatter(text: &str) -> Result<Option<(Frontmatter, usize)>, Str
     Ok(None)
 }
 
-fn repeated_key(line: usize, key: &str, mapping: &str, first: usize) -> String {
-    format!("line {line}: key `{key}` is repeated in {mapping} (first set on line {first})")
+fn claim(
+    keys: &mut BTreeMap<String, usize>,
+    key: &str,
+    line: usize,
+    mapping: &str,
+) -> Result<(), String> {
+    match keys.insert(key.to_string(), line) {
+        Some(first) => Err(format!(
+            "line {line}: key `{key}` is repeated in {mapping} (first set on line {first})"
+        )),
+        None => Ok(()),
+    }
+}
+
+fn set_source_field(entry: &mut (String, String), key: &str, value: &str) {
+    match key {
+        "id" => entry.0 = strip_quotes(value),
+        "resource" => entry.1 = strip_quotes(value),
+        _ => {}
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -483,19 +536,6 @@ pub struct Fence {
     pub offset: usize,
 }
 
-/// One fenced code block, located by line, as [`scan_fences`] finds it.
-struct FenceSpan {
-    info: String,
-    /// 0-based line of the opening fence.
-    open_line: usize,
-    /// Byte offset of the opening fence.
-    open_offset: usize,
-    content: String,
-    /// 0-based line of the closing fence; `None` when the block runs to the
-    /// end of the body.
-    close_line: Option<usize>,
-}
-
 /// An opening code fence: a run of at least three backticks or three tildes,
 /// then an info string. Returns the fence character, the run's length and
 /// the trimmed info string.
@@ -542,40 +582,44 @@ fn fence_closes(line: &str, ch: u8, len: usize) -> bool {
 /// they cannot disagree about where a block ends; each used to carry its own
 /// three-backtick rule, which stopped a longer block at the first inner
 /// three-backtick line and never saw a tilde block at all.
-fn scan_fences(body: &str) -> Vec<FenceSpan> {
+///
+/// Each element pairs the fence with the 0-based index of the last body line
+/// the block covers: its closing fence, or the body's last line when the
+/// block is unterminated.
+fn scan_fences(body: &str) -> Vec<(Fence, usize)> {
     let mut out = Vec::new();
-    let mut open: Option<(u8, usize, FenceSpan)> = None;
+    let mut open: Option<(u8, usize, Fence)> = None;
     let mut offset = 0usize;
+    let mut last_line = 0usize;
     for (i, line) in body.split_inclusive('\n').enumerate() {
+        last_line = i;
         let text = line.trim_end_matches('\n');
-        if let Some((ch, len, span)) = open.as_mut() {
+        if let Some((ch, len, fence)) = open.as_mut() {
             if fence_closes(text, *ch, *len) {
-                span.close_line = Some(i);
-                if let Some((_, _, span)) = open.take() {
-                    out.push(span);
+                if let Some((_, _, fence)) = open.take() {
+                    out.push((fence, i));
                 }
             } else {
-                span.content.push_str(text);
-                span.content.push('\n');
+                fence.content.push_str(text);
+                fence.content.push('\n');
             }
         } else if let Some((ch, len, info)) = fence_opening(text) {
             open = Some((
                 ch,
                 len,
-                FenceSpan {
+                Fence {
                     info: info.to_string(),
-                    open_line: i,
-                    open_offset: offset,
+                    body_line: i + 1,
                     content: String::new(),
-                    close_line: None,
+                    offset,
                 },
             ));
         }
         offset += line.len();
     }
     // An unterminated fence is still reported, so it can be diagnosed.
-    if let Some((_, _, span)) = open {
-        out.push(span);
+    if let Some((_, _, fence)) = open {
+        out.push((fence, last_line));
     }
     out
 }
@@ -583,12 +627,7 @@ fn scan_fences(body: &str) -> Vec<FenceSpan> {
 pub fn fences(body: &str) -> Vec<Fence> {
     scan_fences(body)
         .into_iter()
-        .map(|s| Fence {
-            info: s.info,
-            body_line: s.open_line + 1,
-            content: s.content,
-            offset: s.open_offset,
-        })
+        .map(|(fence, _)| fence)
         .collect()
 }
 
@@ -597,9 +636,8 @@ pub fn fences(body: &str) -> Vec<Fence> {
 pub fn strip_fences(body: &str) -> String {
     let lines = body.split_inclusive('\n').count();
     let mut fenced = vec![false; lines];
-    for span in scan_fences(body) {
-        let last = span.close_line.unwrap_or(lines.saturating_sub(1));
-        for slot in &mut fenced[span.open_line..=last] {
+    for (fence, last) in scan_fences(body) {
+        for slot in &mut fenced[fence.body_line - 1..=last] {
             *slot = true;
         }
     }

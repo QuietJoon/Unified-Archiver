@@ -424,16 +424,9 @@ const STATUS_ARGS: &[&str] = &["status", "--porcelain=v1", "-z", "--untracked-fi
 
 /// `git log` with each commit's committer time (strict ISO 8601, which
 /// [`parse_rfc3339`] reads) behind a `\x01` marker, then the paths it
-/// touched; see [`parse_log_z`].
-fn log_args(since: &str) -> Vec<String> {
-    vec![
-        "log".to_string(),
-        "-z".to_string(),
-        "--name-only".to_string(),
-        "--format=%x01%cI".to_string(),
-        format!("--since={since}"),
-    ]
-}
+/// touched; see [`parse_log_z`]. The census appends a `--since=` bound, and
+/// [`git_failure_reason`] re-runs it unbounded.
+const LOG_ARGS: &[&str] = &["log", "-z", "--name-only", "--format=%x01%cI"];
 
 /// Paths named by `git status --porcelain=v1 -z` output.
 ///
@@ -469,7 +462,7 @@ fn parse_status_z(out: &[u8]) -> Result<BTreeSet<String>, String> {
     Ok(set)
 }
 
-/// Last commit instant (Unix seconds) per path, from [`log_args`] output.
+/// Last commit instant (Unix seconds) per path, from [`LOG_ARGS`] output.
 ///
 /// The layout `git log -z --name-only` produces: a commit's header field is
 /// `\x01` and its date; when the commit touched files, the next field opens
@@ -651,7 +644,7 @@ fn git_failure_reason() -> String {
     // history walk is the one that traverses parents, so it is the one that
     // surfaces an unreadable object; report its own words.
     match Command::new("git")
-        .args(["log", "-z", "--name-only", "--format=%x01%cI"])
+        .args(LOG_ARGS)
         .current_dir(&root)
         .output()
     {
@@ -681,9 +674,8 @@ fn dirty_paths() -> Result<BTreeSet<String>, String> {
 /// Last commit instant per path, for commits at or after `since`. One
 /// `git log` for the whole bundle, not one per source.
 fn last_commit_times(since: &str) -> Result<BTreeMap<String, i64>, String> {
-    let args = log_args(since);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = git(&args).ok_or_else(git_failure_reason)?;
+    let since_arg = format!("--since={since}");
+    let out = git(&[LOG_ARGS, &[since_arg.as_str()]].concat()).ok_or_else(git_failure_reason)?;
     parse_log_z(&out)
 }
 
@@ -923,37 +915,6 @@ fn korean_mirrors_are_never_read() {
     );
 }
 
-/// Restores a path's permission bits when dropped, so a fixture made
-/// unreadable can still be cleaned up when an assertion fails.
-#[cfg(unix)]
-struct ModeGuard {
-    path: std::path::PathBuf,
-    mode: u32,
-}
-
-#[cfg(unix)]
-impl ModeGuard {
-    fn set(path: &Path, mode: u32) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-        let old = fs::metadata(path).unwrap().permissions().mode();
-        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-        Self {
-            path: path.to_path_buf(),
-            mode: old,
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for ModeGuard {
-    fn drop(&mut self) {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = fs::set_permissions(&self.path, fs::Permissions::from_mode(self.mode)) {
-            eprintln!("could not restore the mode of {}: {e}", self.path.display());
-        }
-    }
-}
-
 #[test]
 fn unreadable_manual_entries_are_reported() {
     // R0003-0057: the walker returned early on a directory it could not
@@ -997,46 +958,30 @@ fn unreadable_manual_entries_are_reported() {
         let locked = root.join("how-to/user/en");
         fs::create_dir_all(&locked).unwrap();
         fs::write(locked.join("hidden.md"), b"hidden\n").unwrap();
-        {
-            let _restore = ModeGuard::set(&locked, 0o000);
-            if fs::read_dir(&locked).is_ok() {
-                eprintln!(
-                    "skipped the unreadable-directory case: this user can list a mode-000 \
-                     directory (running as root?)"
-                );
-            } else {
-                let err = manual_pages::try_walk_manual_at(&root).unwrap_err();
-                assert!(
-                    err.contains(&locked.display().to_string()) && err.contains("os error"),
-                    "{err}"
-                );
-            }
+        if let Some(_restore) = manual_pages::ModeGuard::deny_all(&locked) {
+            let err = manual_pages::try_walk_manual_at(&root).unwrap_err();
+            assert!(
+                err.contains(&locked.display().to_string()) && err.contains("os error"),
+                "{err}"
+            );
         }
 
         // A page that cannot be read.
         let locked_page = root.join("reference/user/en/locked.md");
         fs::write(&locked_page, b"---\ntitle: x\n---\n").unwrap();
-        {
-            let _restore = ModeGuard::set(&locked_page, 0o000);
-            if fs::read(&locked_page).is_ok() {
-                eprintln!(
-                    "skipped the unreadable-page case: this user can read a mode-000 file \
-                     (running as root?)"
-                );
-            } else {
-                let err = manual_pages::try_load_page(&locked_page).unwrap_err();
-                assert!(
-                    err.contains(&locked_page.display().to_string()) && err.contains("os error"),
-                    "{err}"
-                );
-            }
+        if let Some(_restore) = manual_pages::ModeGuard::deny_all(&locked_page) {
+            let err = manual_pages::try_load_page(&locked_page).unwrap_err();
+            assert!(
+                err.contains(&locked_page.display().to_string()) && err.contains("os error"),
+                "{err}"
+            );
         }
 
         // A translation mirror is still rejected by path before anything
         // about it is read, so an unreadable one is not an error.
         let mirror = root.join("reference/user/ko");
         fs::create_dir_all(&mirror).unwrap();
-        let _restore = ModeGuard::set(&mirror, 0o000);
+        let _restore = manual_pages::ModeGuard::set(&mirror, 0o000);
         let walked = manual_pages::try_walk_manual_at(&root).unwrap();
         assert!(walked.iter().all(|p| !p.starts_with(&mirror)), "{walked:?}");
     }
@@ -1116,8 +1061,7 @@ fn every_manual_page_loads() {
     // R0003-0057 / R0003-0078 against the live bundle: every English page,
     // reserved files included, is listed, read and parsed without error.
     require_bundle();
-    let root = bundle_root().unwrap();
-    let paths = manual_pages::try_walk_manual_at(&root).unwrap_or_else(|e| panic!("{e}"));
+    let paths = manual_pages::walk_manual();
     assert!(
         paths.len() >= MIN_CONCEPT_PAGES,
         "only {} pages walked",
@@ -1706,19 +1650,15 @@ fn page_frontmatter_and_sources_are_structurally_sound() {
                 problems.push(format!("{}: missing frontmatter key `{key}:`", page.rel));
             }
         }
-        match fm.generated.get("at") {
-            Some(at) if at.ends_with('Z') && parse_rfc3339(at).is_ok() => {}
-            Some(at) if at.ends_with('Z') => problems.push(format!(
-                "{}: `generated.at` is unparseable: {}",
-                page.rel,
-                parse_rfc3339(at).unwrap_err()
-            )),
-            other => problems.push(format!(
-                "{}: `generated.at` is missing or not a UTC (`Z`) timestamp: {other:?}",
+        match generated_stamp(fm) {
+            Ok((_, at)) if !at.ends_with('Z') => problems.push(format!(
+                "{}: `generated.at` is not a UTC (`Z`) timestamp: {at:?}",
                 page.rel
             )),
+            Ok(_) => {}
+            Err(e) => problems.push(format!("{}: `generated.at` {e}", page.rel)),
         }
-        problems.extend(source_findings(&page, &root));
+        problems.extend(source_findings(&page.rel, &fm.sources, &root));
     }
     for page in reserved_pages() {
         if page.rel == "manual/index.md" {
@@ -1780,21 +1720,18 @@ impl SourceProblem {
 
 /// The structure check's findings for a page's `sources:` list, each naming
 /// the page and the entry.
-fn source_findings(page: &Page, root: &Path) -> Vec<String> {
-    let Some(fm) = &page.frontmatter else {
-        return Vec::new();
-    };
-    if fm.sources.is_empty() {
-        return vec![format!("{}: declares no `sources:`", page.rel)];
+fn source_findings(rel: &str, sources: &[(String, String)], root: &Path) -> Vec<String> {
+    if sources.is_empty() {
+        return vec![format!("{rel}: declares no `sources:`")];
     }
-    fm.sources
+    sources
         .iter()
         .enumerate()
         .filter_map(|(n, (id, resource))| {
             let problem = source_entry_problem(root, id, resource)?;
             Some(format!(
                 "{}: `sources:` entry {} (id {id:?}, resource {resource:?}) {}",
-                page.rel,
+                rel,
                 n + 1,
                 problem.describe()
             ))
@@ -1879,6 +1816,13 @@ fn earliest_by_instant<'a>(stamps: impl IntoIterator<Item = (i64, &'a str)>) -> 
         .map(|(_, value)| value)
 }
 
+/// A page's `generated.at` as (instant, value as written), or why it is
+/// not one: `is missing`, or the [`parse_rfc3339`] error.
+fn generated_stamp(fm: &manual_pages::Frontmatter) -> Result<(i64, &str), String> {
+    let at = fm.generated.get("at").ok_or("is missing")?;
+    parse_rfc3339(at).map(|t| (t, at.as_str()))
+}
+
 struct Census {
     lines: Vec<String>,
     counts: BTreeMap<&'static str, usize>,
@@ -1894,33 +1838,21 @@ struct Census {
 fn census() -> Census {
     let pages = concept_pages();
     let mut malformed = Vec::new();
-    let generated: Vec<Option<i64>> = pages
+    let generated: Vec<Option<(i64, &str)>> = pages
         .iter()
-        .map(|p| {
-            let at = p.frontmatter.as_ref()?.generated.get("at");
-            match at.map(|at| parse_rfc3339(at)) {
-                Some(Ok(t)) => Some(t),
-                Some(Err(e)) => {
-                    malformed.push(format!("{}: `generated.at` {e}", p.rel));
-                    None
-                }
-                None => {
-                    malformed.push(format!("{}: `generated.at` is missing", p.rel));
-                    None
-                }
+        .map(|p| match generated_stamp(p.frontmatter.as_ref()?) {
+            Ok(stamp) => Some(stamp),
+            Err(e) => {
+                malformed.push(format!("{}: `generated.at` {e}", p.rel));
+                None
             }
         })
         .collect();
     // The `--since` bound is the earliest page, chosen by instant. git parses
     // the value itself, so it is passed as written.
-    let earliest = earliest_by_instant(pages.iter().zip(&generated).filter_map(|(p, t)| {
-        Some((
-            *t.as_ref()?,
-            p.frontmatter.as_ref()?.generated.get("at")?.as_str(),
-        ))
-    }))
-    .unwrap_or("2020-01-01T00:00:00Z")
-    .to_string();
+    let earliest = earliest_by_instant(generated.iter().flatten().copied())
+        .unwrap_or("2020-01-01T00:00:00Z")
+        .to_string();
 
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut lines = Vec::new();
@@ -1931,9 +1863,13 @@ fn census() -> Census {
     // offered it for non-git checkouts, and in a git worktree it flagged all
     // 27 pages with no signal at all. Outside a worktree we emit exactly one
     // `unknown` line naming the reason and stop; we never guess.
-    let (dirty, commits) = match (dirty_paths(), last_commit_times(&earliest)) {
-        (Ok(dirty), Ok(commits)) => (dirty, commits),
-        (Err(why), _) | (_, Err(why)) => {
+    //
+    // Stop at the first query that fails: its reason is the one reported, so
+    // running and diagnosing the other query would be wasted.
+    let queried = dirty_paths().and_then(|dirty| Ok((dirty, last_commit_times(&earliest)?)));
+    let (dirty, commits) = match queried {
+        Ok(pair) => pair,
+        Err(why) => {
             return Census {
                 lines: vec![format!(
                     "unknown: source drift is not decidable ({why}); no mtime guess is made"
@@ -1962,7 +1898,13 @@ fn census() -> Census {
             detail.push("generated.at=not a timestamp".to_string());
         }
         for (_, resource) in &fm.sources {
-            let (state, problem) = source_state(&root, resource, *generated_at, &dirty, &commits);
+            let (state, problem) = source_state(
+                &root,
+                resource,
+                generated_at.map(|(t, _)| t),
+                &dirty,
+                &commits,
+            );
             match &problem {
                 Some(p) => detail.push(format!("{resource:?}={state:?} ({})", p.describe())),
                 None if state != SourceState::Ok => detail.push(format!("{resource}={state:?}")),
@@ -2254,8 +2196,7 @@ fn drift_queries_read_awkward_paths_from_a_real_worktree() {
     run(&["add", "-A"]);
     run(&["commit", "-q", "--no-verify", "-m", "one"]);
 
-    let log = log_args("2026-01-01T00:00:00Z");
-    let log: Vec<&str> = log.iter().map(String::as_str).collect();
+    let log = [LOG_ARGS, &["--since=2026-01-01T00:00:00Z"]].concat();
     let times = parse_log_z(&run(&log)).unwrap();
     let committed = parse_rfc3339("2026-10-22T09:00:00+09:00").unwrap();
     for path in ["docs/with space.md", "docs/café.md", "docs/plain.md"] {
@@ -2318,15 +2259,7 @@ fn malformed_sources_are_named_and_never_ok() {
     );
 
     // The structure check names the page and the entry for each.
-    let page = Page {
-        path: root.join("manual/synthetic.md"),
-        rel: "manual/synthetic.md".to_string(),
-        text: text.to_string(),
-        frontmatter: Some(fm),
-        canonical_body: String::new(),
-        body_offset: text.len(),
-    };
-    let findings = source_findings(&page, &root);
+    let findings = source_findings("manual/synthetic.md", &fm.sources, &root);
     assert_eq!(findings.len(), 8, "{findings:#?}");
     for (n, finding) in (1..=8).zip(&findings) {
         assert!(

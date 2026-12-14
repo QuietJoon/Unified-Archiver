@@ -32,9 +32,8 @@
 //! actually compile. Only the `--ignored` run answers that.
 //!
 //! `scripts/release-gate.sh` runs the compiled half as its `manual-snippets`
-//! lane (ticgit 3783d441), as `cargo build` followed by the command below.
-//! The test builds the library itself, so by hand the second command is
-//! enough; with default features it checks the crate a reader gets:
+//! lane (ticgit 3783d441) with the command below. The test builds the
+//! library itself; with default features it checks the crate a reader gets:
 //!
 //! ```text
 //! cargo test --test manual_snippets -- --ignored --test-threads=2
@@ -742,9 +741,9 @@ fn library_artifact(report: &str, manifest: &Path) -> Result<Artifact, String> {
         if line.trim().is_empty() {
             continue;
         }
-        let msg =
-            parse_json(line).map_err(|e| format!("cargo report line {}: {e}: {line}", n + 1))?;
-        if msg.get("reason").and_then(Json::as_str) != Some("compiler-artifact") {
+        let msg = serde_json::from_str::<serde_json::Value>(line)
+            .map_err(|e| format!("cargo report line {}: {e}: {line}", n + 1))?;
+        if msg.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
             continue;
         }
         let at = n + 1;
@@ -753,11 +752,11 @@ fn library_artifact(report: &str, manifest: &Path) -> Result<Artifact, String> {
             .ok_or_else(|| format!("cargo report line {at}: an artifact with no `target`"))?;
         let name = target
             .get("name")
-            .and_then(Json::as_str)
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| format!("cargo report line {at}: an artifact with no `target.name`"))?;
         let kinds = target
             .get("kind")
-            .and_then(Json::as_array)
+            .and_then(serde_json::Value::as_array)
             .ok_or_else(|| format!("cargo report line {at}: an artifact with no `target.kind`"))?;
         let is_lib = |accepted: &[&str]| {
             kinds
@@ -767,16 +766,7 @@ fn library_artifact(report: &str, manifest: &Path) -> Result<Artifact, String> {
         if name == "unified_archive" && is_lib(&["lib", "rlib"]) {
             found.push((at, msg));
         } else if is_lib(&["lib", "rlib", "dylib", "proc-macro"]) {
-            let files = msg
-                .get("filenames")
-                .and_then(Json::as_array)
-                .ok_or_else(|| {
-                    format!("cargo report line {at}: an artifact with no `filenames`")
-                })?;
-            for file in files {
-                let file = file.as_str().ok_or_else(|| {
-                    format!("cargo report line {at}: `filenames` holds a non-string")
-                })?;
+            for file in string_array(&msg, "filenames", at)? {
                 if let Some(dir) = Path::new(file).parent() {
                     dependency_dirs.insert(dir.to_path_buf());
                 }
@@ -790,21 +780,9 @@ fn library_artifact(report: &str, manifest: &Path) -> Result<Artifact, String> {
             found.len()
         ));
     };
-    let strings = |key: &str| -> Result<Vec<String>, String> {
-        msg.get(key)
-            .and_then(Json::as_array)
-            .ok_or_else(|| format!("cargo report line {line}: no `{key}` array"))?
-            .iter()
-            .map(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .ok_or_else(|| format!("cargo report line {line}: `{key}` holds a non-string"))
-            })
-            .collect()
-    };
     let reported = msg
         .get("manifest_path")
-        .and_then(Json::as_str)
+        .and_then(serde_json::Value::as_str)
         .ok_or_else(|| format!("cargo report line {line}: no `manifest_path`"))?;
     let same = Path::new(reported) == manifest
         || matches!(
@@ -818,13 +796,33 @@ fn library_artifact(report: &str, manifest: &Path) -> Result<Artifact, String> {
         ));
     }
     Ok(Artifact {
-        features: strings("features")?.into_iter().collect(),
-        filenames: strings("filenames")?
+        features: string_array(msg, "features", *line)?
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+        filenames: string_array(msg, "filenames", *line)?
             .into_iter()
             .map(PathBuf::from)
             .collect(),
         dependency_dirs,
     })
+}
+
+/// The array of strings under `key` in one cargo report message.
+fn string_array<'a>(
+    msg: &'a serde_json::Value,
+    key: &str,
+    line: usize,
+) -> Result<Vec<&'a str>, String> {
+    msg.get(key)
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| format!("cargo report line {line}: no `{key}` array"))?
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .ok_or_else(|| format!("cargo report line {line}: `{key}` holds a non-string"))
+        })
+        .collect()
 }
 
 /// The library must be built with exactly the features this binary has.
@@ -1023,238 +1021,6 @@ fn prepare() -> (&'static LibraryBuild, PathBuf) {
     (lib, dir)
 }
 
-// ---------------------------------------------------------------------------
-// A small JSON reader for cargo's `--message-format=json` report. The crate
-// carries no JSON dependency, and the report is one object per line.
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-enum Json {
-    Null,
-    Bool(bool),
-    /// Kept as written; nothing here does arithmetic on a number.
-    Number(String),
-    Str(String),
-    Array(Vec<Json>),
-    Object(Vec<(String, Json)>),
-}
-
-impl Json {
-    fn get(&self, key: &str) -> Option<&Json> {
-        match self {
-            Json::Object(fields) => fields.iter().find(|(k, _)| k == key).map(|(_, v)| v),
-            _ => None,
-        }
-    }
-    fn as_str(&self) -> Option<&str> {
-        match self {
-            Json::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-    fn as_array(&self) -> Option<&[Json]> {
-        match self {
-            Json::Array(items) => Some(items),
-            _ => None,
-        }
-    }
-}
-
-fn parse_json(text: &str) -> Result<Json, String> {
-    let mut p = JsonReader { text, at: 0 };
-    let value = p.value()?;
-    p.skip_space();
-    if p.at != text.len() {
-        return Err(format!("unexpected text after the value at byte {}", p.at));
-    }
-    Ok(value)
-}
-
-struct JsonReader<'a> {
-    text: &'a str,
-    at: usize,
-}
-
-impl JsonReader<'_> {
-    fn peek(&self) -> Option<u8> {
-        self.text.as_bytes().get(self.at).copied()
-    }
-    fn skip_space(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.at += 1;
-        }
-    }
-    fn expect(&mut self, c: u8) -> Result<(), String> {
-        self.skip_space();
-        if self.peek() == Some(c) {
-            self.at += 1;
-            Ok(())
-        } else {
-            Err(format!("expected `{}` at byte {}", c as char, self.at))
-        }
-    }
-    fn value(&mut self) -> Result<Json, String> {
-        self.skip_space();
-        match self.peek() {
-            Some(b'{') => self.object(),
-            Some(b'[') => self.array(),
-            Some(b'"') => self.string().map(Json::Str),
-            Some(b't') => self.word("true", Json::Bool(true)),
-            Some(b'f') => self.word("false", Json::Bool(false)),
-            Some(b'n') => self.word("null", Json::Null),
-            Some(b'-' | b'0'..=b'9') => {
-                let start = self.at;
-                while matches!(
-                    self.peek(),
-                    Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
-                ) {
-                    self.at += 1;
-                }
-                Ok(Json::Number(self.text[start..self.at].to_string()))
-            }
-            Some(c) => Err(format!("unexpected `{}` at byte {}", c as char, self.at)),
-            None => Err("unexpected end of input".to_string()),
-        }
-    }
-    fn word(&mut self, word: &str, value: Json) -> Result<Json, String> {
-        if self.text[self.at..].starts_with(word) {
-            self.at += word.len();
-            Ok(value)
-        } else {
-            Err(format!("unexpected text at byte {}", self.at))
-        }
-    }
-    fn object(&mut self) -> Result<Json, String> {
-        self.at += 1;
-        let mut fields = Vec::new();
-        self.skip_space();
-        if self.peek() == Some(b'}') {
-            self.at += 1;
-            return Ok(Json::Object(fields));
-        }
-        loop {
-            self.skip_space();
-            if self.peek() != Some(b'"') {
-                return Err(format!("expected a key at byte {}", self.at));
-            }
-            let key = self.string()?;
-            self.expect(b':')?;
-            fields.push((key, self.value()?));
-            self.skip_space();
-            match self.peek() {
-                Some(b',') => self.at += 1,
-                Some(b'}') => {
-                    self.at += 1;
-                    return Ok(Json::Object(fields));
-                }
-                _ => return Err(format!("expected `,` or `}}` at byte {}", self.at)),
-            }
-        }
-    }
-    fn array(&mut self) -> Result<Json, String> {
-        self.at += 1;
-        let mut items = Vec::new();
-        self.skip_space();
-        if self.peek() == Some(b']') {
-            self.at += 1;
-            return Ok(Json::Array(items));
-        }
-        loop {
-            items.push(self.value()?);
-            self.skip_space();
-            match self.peek() {
-                Some(b',') => self.at += 1,
-                Some(b']') => {
-                    self.at += 1;
-                    return Ok(Json::Array(items));
-                }
-                _ => return Err(format!("expected `,` or `]` at byte {}", self.at)),
-            }
-        }
-    }
-    fn hex4(&mut self) -> Result<u32, String> {
-        let digits = self
-            .text
-            .get(self.at..self.at + 4)
-            .ok_or_else(|| format!("a short \\u escape at byte {}", self.at))?;
-        if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("a bad \\u escape at byte {}", self.at));
-        }
-        let value = u32::from_str_radix(digits, 16)
-            .map_err(|e| format!("a bad \\u escape at byte {}: {e}", self.at))?;
-        self.at += 4;
-        Ok(value)
-    }
-    fn string(&mut self) -> Result<String, String> {
-        self.at += 1;
-        let mut out = String::new();
-        loop {
-            let start = self.at;
-            while let Some(c) = self.peek() {
-                if c == b'"' || c == b'\\' {
-                    break;
-                }
-                if c < 0x20 {
-                    return Err(format!(
-                        "a control character in a string at byte {}",
-                        self.at
-                    ));
-                }
-                self.at += 1;
-            }
-            // `"` and `\` are ASCII, so `start..at` falls on char boundaries.
-            out.push_str(&self.text[start..self.at]);
-            match self.peek() {
-                Some(b'"') => {
-                    self.at += 1;
-                    return Ok(out);
-                }
-                Some(b'\\') => {
-                    let escape = self.text.as_bytes().get(self.at + 1).copied();
-                    self.at += 2;
-                    match escape {
-                        Some(b'"') => out.push('"'),
-                        Some(b'\\') => out.push('\\'),
-                        Some(b'/') => out.push('/'),
-                        Some(b'b') => out.push('\u{8}'),
-                        Some(b'f') => out.push('\u{c}'),
-                        Some(b'n') => out.push('\n'),
-                        Some(b'r') => out.push('\r'),
-                        Some(b't') => out.push('\t'),
-                        Some(b'u') => {
-                            let high = self.hex4()?;
-                            let code = if (0xD800..0xDC00).contains(&high) {
-                                if !self.text[self.at..].starts_with("\\u") {
-                                    return Err(format!(
-                                        "an unpaired surrogate at byte {}",
-                                        self.at
-                                    ));
-                                }
-                                self.at += 2;
-                                let low = self.hex4()?;
-                                if !(0xDC00..0xE000).contains(&low) {
-                                    return Err(format!(
-                                        "an unpaired surrogate at byte {}",
-                                        self.at
-                                    ));
-                                }
-                                0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
-                            } else {
-                                high
-                            };
-                            out.push(char::from_u32(code).ok_or_else(|| {
-                                format!("an invalid \\u escape before byte {}", self.at)
-                            })?);
-                        }
-                        _ => return Err(format!("a bad escape at byte {}", self.at - 1)),
-                    }
-                }
-                _ => return Err("an unterminated string".to_string()),
-            }
-        }
-    }
-}
-
 /// Compiles the control fixture and asserts `rustc` rejects it for the
 /// expected reason.
 ///
@@ -1280,8 +1046,8 @@ fn positive_control(lib: &LibraryBuild, scratch: &Path) {
 
 #[test]
 #[ignore = "starts `cargo build` for the library and then `rustc`; the release gate's \
-            `manual-snippets` lane runs it as `cargo build && cargo test --test manual_snippets \
-            -- --ignored --test-threads=2`"]
+            `manual-snippets` lane runs it as `cargo test --test manual_snippets -- --ignored \
+            --test-threads=2`"]
 fn checked_snippets_type_check() {
     let (lib, scratch) = prepare();
     // Prove the compile step can still go red before believing anything it
@@ -1400,8 +1166,8 @@ fn checked_snippets_type_check() {
 
 #[test]
 #[ignore = "starts `cargo build` for the library and then `rustc`; the release gate's \
-            `manual-snippets` lane runs it as `cargo build && cargo test --test manual_snippets \
-            -- --ignored --test-threads=2`"]
+            `manual-snippets` lane runs it as `cargo test --test manual_snippets -- --ignored \
+            --test-threads=2`"]
 fn broken_snippet_fixture_is_rejected() {
     // The positive control, as its own named test so a failure here reads as
     // "the control is broken" rather than "a manual snippet is broken".
@@ -1562,37 +1328,6 @@ fn declares_main_reads_tokens_not_text() {
     assert!(!wrapped.contains("fn _snippet()"), "{wrapped}");
 }
 
-/// Restores a path's permission bits when dropped, so a fixture made
-/// unreadable can still be cleaned up when an assertion fails.
-#[cfg(unix)]
-struct ModeGuard {
-    path: PathBuf,
-    mode: u32,
-}
-
-#[cfg(unix)]
-impl ModeGuard {
-    fn set(path: &Path, mode: u32) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-        let old = fs::metadata(path).unwrap().permissions().mode();
-        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-        Self {
-            path: path.to_path_buf(),
-            mode: old,
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for ModeGuard {
-    fn drop(&mut self) {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = fs::set_permissions(&self.path, fs::Permissions::from_mode(self.mode)) {
-            eprintln!("could not restore the mode of {}: {e}", self.path.display());
-        }
-    }
-}
-
 #[test]
 fn freshness_walk_fails_on_unreadable_inputs() {
     // R0003-0018: the walk skipped a directory it could not list, an entry
@@ -1656,20 +1391,12 @@ fn freshness_walk_fails_on_unreadable_inputs() {
         let locked = src.join("locked");
         fs::create_dir_all(&locked).unwrap();
         fs::write(locked.join("hidden.rs"), "").unwrap();
-        {
-            let _restore = ModeGuard::set(&locked, 0o000);
-            if fs::read_dir(&locked).is_ok() {
-                eprintln!(
-                    "skipped the unreadable-directory case: this user can list a mode-000 \
-                     directory (running as root?)"
-                );
-            } else {
-                let err = newest_input(std::slice::from_ref(&src), &files).unwrap_err();
-                assert!(
-                    err.contains(&locked.display().to_string()) && err.contains("os error"),
-                    "{err}"
-                );
-            }
+        if let Some(_restore) = manual_pages::ModeGuard::deny_all(&locked) {
+            let err = newest_input(std::slice::from_ref(&src), &files).unwrap_err();
+            assert!(
+                err.contains(&locked.display().to_string()) && err.contains("os error"),
+                "{err}"
+            );
         }
     }
     common::cleanup(&scratch);
@@ -1780,46 +1507,6 @@ fn cargo_artifact_report_is_read_exactly() {
         .metadata()
         .unwrap_err();
     assert!(err.contains("no .rmeta"), "{err}");
-}
-
-#[test]
-fn json_reader_handles_cargo_messages() {
-    let value = parse_json(
-        r#" {"a": [1, -2.5e3, true, false, null], "s": "q\"\\\/\b\f\n\r\t\u00e9\ud83d\ude00", "o": {}, "e": []} "#,
-    )
-    .unwrap();
-    assert_eq!(
-        value.get("a"),
-        Some(&Json::Array(vec![
-            Json::Number("1".to_string()),
-            Json::Number("-2.5e3".to_string()),
-            Json::Bool(true),
-            Json::Bool(false),
-            Json::Null,
-        ]))
-    );
-    assert_eq!(
-        value.get("s").and_then(Json::as_str),
-        Some("q\"\\/\u{8}\u{c}\n\r\t\u{e9}\u{1F600}")
-    );
-    assert_eq!(value.get("o"), Some(&Json::Object(Vec::new())));
-    assert_eq!(value.get("e").and_then(Json::as_array), Some(&[][..]));
-    assert_eq!(value.get("missing"), None);
-    for bad in [
-        "",
-        "{",
-        "{\"a\" 1}",
-        "{\"a\": 1,}",
-        "[1,]",
-        "\"unterminated",
-        "{\"a\": 1} trailing",
-        "\"\\ud83d\"",
-        "\"\\x\"",
-        "tru",
-        "\"\u{1}\"",
-    ] {
-        assert!(parse_json(bad).is_err(), "{bad:?} must not parse");
-    }
 }
 
 #[test]
