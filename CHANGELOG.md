@@ -847,11 +847,11 @@ reinterpreted as response files).
   to — and the case that consumed temp-volume space — and `InPlace` is exactly the case it did
   not. Budget off that, not off the limit value.
 
-- **A declared-versus-actual length mismatch is `ArchiveError::Corruption` on all three commit
-  routes.** It promised `Corruption` and delivered two other variants depending on which backend
+- **A declared-versus-actual length mismatch is `ArchiveError::Corruption` on every commit
+  route.** It promised `Corruption` and delivered two other variants depending on which backend
   committed: ZIP raised `Format` ("over-produced" / "under-produced"), libarchive raised `Io`
   ("Stream length mismatch"). Detection was never broken, classification was — so
-  `match err { Corruption { .. } => … }` fired on no backend at all. All three routes now call one
+  `match err { Corruption { .. } => … }` fired on no backend at all. Both writers now call one
   `ArchiveError::declared_length_mismatch(path, declared, actual)`, which carries both numbers and
   says which direction it went. *Migration:* stop matching on `Format`/`Io` for this condition, and
   stop matching on the `"Stream length mismatch"` string — the message is gone.
