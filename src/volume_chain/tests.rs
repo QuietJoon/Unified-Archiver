@@ -96,7 +96,8 @@ fn a_negative_seek_is_refused() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
 }
 
-/// A chain whose parts claim `lens` bytes each, backed by one empty file.
+/// A chain whose parts claim `lens` bytes each, each part backed by its own
+/// empty file.
 ///
 /// Seeking reads only `total_len` and `pos`, never a part's descriptor, so
 /// a chain with synthetic part lengths answers every seek exactly as a real
@@ -105,28 +106,15 @@ fn a_negative_seek_is_refused() {
 /// for seeking only: a read would find the backing file shorter than its
 /// claimed length.
 fn chain_with_synthetic_lengths(lens: &[u64]) -> (tempfile::TempDir, VolumeChain) {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("part.001");
-    std::fs::File::create(&path).expect("create backing file");
-    let mut parts = Vec::with_capacity(lens.len());
+    // A real chain of empty parts; only the claimed lengths are synthetic.
+    let (dir, mut chain) = chain_of(&vec![&b""[..]; lens.len()]);
     let mut start = 0u64;
-    for &len in lens {
-        let file = std::fs::File::open(&path).expect("open backing file");
-        let meta = file.metadata().expect("fstat backing file");
-        parts.push(Part {
-            file,
-            start,
-            len,
-            identity: crate::fs_identity::FileIdentity::from_metadata(&meta),
-        });
+    for (part, &len) in chain.parts.iter_mut().zip(lens) {
+        part.start = start;
+        part.len = len;
         start = start.checked_add(len).expect("synthetic total fits in u64");
     }
-    let chain = VolumeChain {
-        parts,
-        total_len: start,
-        pos: 0,
-        synced: None,
-    };
+    chain.total_len = start;
     (dir, chain)
 }
 
