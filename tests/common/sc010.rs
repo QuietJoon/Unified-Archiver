@@ -51,15 +51,21 @@ pub const MAX_RATIO: f64 = 1.2;
 /// question. An absent baseline is now a setup error.
 pub const BASELINE_CANDIDATES: [&str; 2] = ["7zz", "7z"];
 
-/// Discarded warm-up passes and measured samples per side (R0002-0081).
+/// Discarded warm-up pairs and measured pairs per shape (R0002-0081, R0003-0064).
 ///
-/// `benches/extraction_ratio.rs` runs them as pairs that time both sides once
-/// and alternate which side goes first, so each order needs the same count:
-/// it rounds both up to the next even number, which makes 2 warm-up pairs and
-/// 6 measured pairs today (R0003-0064). Its baseline-startup probe has no
-/// order to balance and takes [`SAMPLES`] samples as written.
-pub const WARMUPS: usize = 1;
-pub const SAMPLES: usize = 5;
+/// A pair times both sides once, and `benches/extraction_ratio.rs` alternates
+/// which side goes first, so each count must be even for both orders to get
+/// the same number of pairs; the assertion below enforces it.
+pub const WARMUP_PAIRS: usize = 2;
+pub const SAMPLE_PAIRS: usize = 6;
+const _: () = assert!(
+    WARMUP_PAIRS.is_multiple_of(2) && SAMPLE_PAIRS.is_multiple_of(2),
+    "pairs alternate run order, so each count must be even"
+);
+
+/// Samples the baseline-startup probe takes. It times the baseline alone, so
+/// it has no run order to balance.
+pub const STARTUP_SAMPLES: usize = 5;
 
 /// The container format a lane measures.
 ///
@@ -180,9 +186,8 @@ pub const RECORDED_ON: &str = "Apple arm64, macOS 25.6; 7-Zip 26.03 (arm64); \
 /// The defined SC-010 fixture set.
 ///
 /// Sizes are bounded deliberately. The bench extracts each shape once per
-/// side in every warm-up and measured pair, and rounds [`WARMUPS`] and
-/// [`SAMPLES`] up to even pair counts, so it writes
-/// `total_bytes * (WARMUPS.next_multiple_of(2) + SAMPLES.next_multiple_of(2)) * 2`:
+/// side in every warm-up and measured pair, so it writes
+/// `total_bytes * (WARMUP_PAIRS + SAMPLE_PAIRS) * 2`:
 /// sixteen copies of each shape with today's constants. It is normally run
 /// against `/Volumes/Temp`, so a 1 GiB shape — which `research.md` prescribes
 /// for the full-scale measurement — would exhaust the destination before it

@@ -54,28 +54,7 @@ use unified_archive::{Archive, ExtractionOptions};
 #[path = "../tests/common/sc010.rs"]
 mod sc010;
 
-use sc010::Shape;
-
-/// Warm-up and measured pairs per shape (R0003-0064).
-///
-/// A pair times both sides once, and the order alternates: the library runs
-/// first in even pairs and the baseline first in odd ones. Whatever the first
-/// extraction of a pair leaves for the second — page cache, write-back of its
-/// output and of that output's removal, heat, other load — therefore falls on
-/// each side equally often, where a fixed order put all of it on the
-/// baseline. Equal counts need an even number of pairs, so `sc010::WARMUPS`
-/// and `sc010::SAMPLES` are rounded up to the next even value: 1 and 5 become
-/// 2 and 6.
-const WARMUP_PAIRS: usize = sc010::WARMUPS.next_multiple_of(2);
-const SAMPLE_PAIRS: usize = sc010::SAMPLES.next_multiple_of(2);
-
-/// Samples the baseline-startup probe takes.
-///
-/// The probe times the baseline alone, so it has no order to balance and no
-/// reason to follow the rounding above. It keeps `sc010::SAMPLES`, the count
-/// it has always used, as a choice of its own rather than as a side effect of
-/// sharing a constant with the pairs.
-const STARTUP_SAMPLES: usize = sc010::SAMPLES;
+use sc010::{SAMPLE_PAIRS, STARTUP_SAMPLES, Shape, WARMUP_PAIRS};
 
 /// Seed of every fixture member's payload (with the `0x9E37_79B9` offset
 /// [`fixture_payload`] adds, as the fixtures always had).
@@ -411,8 +390,9 @@ fn build_with_baseline(
     type_switch: &str,
 ) {
     let staging = dir.join("staging");
-    let _ = fs::remove_dir_all(&staging);
-    fs::create_dir_all(&staging).expect("create fixture staging dir");
+    // `dir` is run_shape's freshly created shape directory (R0003-0033),
+    // so the staging directory cannot exist yet.
+    fs::create_dir(&staging).expect("create fixture staging dir");
 
     for i in 0..shape.members {
         fs::write(staging.join(sc010::member_name(i)), payload).expect("write fixture member");
@@ -468,7 +448,7 @@ enum Side {
 }
 
 impl Side {
-    /// The name a failed output check reports.
+    /// The side's name, in report rows and in failed output checks.
     fn label(self) -> &'static str {
         match self {
             Side::Library => "unified-archive",
@@ -496,6 +476,13 @@ impl Order {
     const BOTH: [Order; 2] = [Order::LibraryFirst, Order::BaselineFirst];
 
     /// AB/BA: even pairs run the library first, odd pairs the baseline.
+    ///
+    /// Whatever the first extraction of a pair leaves for the second — page
+    /// cache, write-back of its output and of that output's removal, heat,
+    /// other load — therefore falls on each side equally often, where a fixed
+    /// order put all of it on the baseline. Equal counts need an even number
+    /// of pairs, which `sc010` asserts for [`WARMUP_PAIRS`] and
+    /// [`SAMPLE_PAIRS`].
     fn of_pair(i: usize) -> Self {
         if i.is_multiple_of(2) {
             Order::LibraryFirst
@@ -535,7 +522,6 @@ fn ratio_of_medians(pairs: &[Pair], order: Option<Order>) -> f64 {
 struct Report {
     pairs: Vec<Pair>,
     ratio: f64,
-    ratio_of_minima: f64,
     archive_bytes: u64,
 }
 
@@ -575,8 +561,8 @@ impl Report {
         // was hand-padded spaces inside two format strings with no shared
         // source of truth, so widening one silently misaligned the other.
         for (who, lo, mid, hi) in [
-            ("unified-archive", lo_l, mid_l, hi_l),
-            ("baseline", lo_b, mid_b, hi_b),
+            (Side::Library.label(), lo_l, mid_l, hi_l),
+            (Side::Baseline.label(), lo_b, mid_b, hi_b),
         ] {
             println!(
                 "  {who:<16} min {lo:8.3} ms  median {mid:8.3} ms  max {hi:8.3} ms  \
@@ -584,10 +570,12 @@ impl Report {
                 mbps(mid)
             );
         }
+        // The minima are the `min` column of the rows above, so the ms unit
+        // cancels.
         println!(
             "  ratio of medians {:.2}x   ratio of minima {:.2}x   [{}]",
             self.ratio,
-            self.ratio_of_minima,
+            lo_l / lo_b,
             if shape.in_scope {
                 "in scope for SC-010"
             } else {
@@ -692,22 +680,12 @@ fn run_shape(shape: &Shape, baseline: &Baseline, scratch: &Path) -> Report {
     let pairs: Vec<Pair> = (0..SAMPLE_PAIRS).map(|i| pair("", i)).collect();
 
     let ratio = ratio_of_medians(&pairs, None);
-    let fastest = |side: fn(&Pair) -> Duration| {
-        pairs
-            .iter()
-            .map(side)
-            .min()
-            .expect("at least one measured pair")
-    };
-    let ratio_of_minima =
-        fastest(|p| p.library).as_secs_f64() / fastest(|p| p.baseline).as_secs_f64();
 
     let _ = fs::remove_dir_all(&dir);
 
     Report {
         pairs,
         ratio,
-        ratio_of_minima,
         archive_bytes,
     }
 }
@@ -796,31 +774,26 @@ fn incomplete(side: Side, shape: &Shape, difference: impl Display) -> ! {
 }
 
 /// Offset of the first byte at which the file at `path` differs from
-/// `expected`, read through `buf`, or `None` if the two are equal. A file
-/// that is shorter or longer differs where the shorter of the two ends.
+/// `expected`, read through `buf`, or `None` if the two are equal.
+///
+/// The caller (`verify_extraction`) has already required the file to be
+/// exactly `expected.len()` bytes, so only the contents are compared here; a
+/// file that shrank in between fails the read and is reported as "cannot
+/// read".
 fn first_difference(
     path: &Path,
     expected: &[u8],
     buf: &mut [u8],
 ) -> std::io::Result<Option<usize>> {
     let mut file = fs::File::open(path)?;
-    let mut pos = 0;
-    loop {
-        let n = file.read(buf)?;
-        if n == 0 {
-            return Ok((pos != expected.len()).then_some(pos));
+    for (k, want) in expected.chunks(buf.len()).enumerate() {
+        let got = &mut buf[..want.len()];
+        file.read_exact(got)?;
+        if let Some(i) = got.iter().zip(want).position(|(a, b)| a != b) {
+            return Ok(Some(k * buf.len() + i));
         }
-        let end = (pos + n).min(expected.len());
-        let (got, want) = (&buf[..end - pos], &expected[pos..end]);
-        if got != want {
-            let i = got.iter().zip(want).position(|(a, b)| a != b);
-            return Ok(Some(pos + i.expect("unequal slices of one length differ")));
-        }
-        if end < pos + n {
-            return Ok(Some(end));
-        }
-        pos = end;
     }
+    Ok(None)
 }
 
 /// The median; for an even count, the mean of the two middle values.

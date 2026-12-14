@@ -68,6 +68,16 @@ fn assert_sfx_at(file: &NamedTempFile, offset: usize) {
     assert_eq!(result.data_offset(), Some(offset as u64));
 }
 
+/// Detect `file` and require it NOT to be an SFX: its signature at `offset`
+/// is not wholly inside the scan window.
+fn assert_no_sfx_at(file: &NamedTempFile, offset: usize) {
+    let result = Archive::detect_sfx(black_box(file.path())).unwrap();
+    assert!(
+        !result.is_sfx(),
+        "a signature at {offset} is not wholly inside the scan window"
+    );
+}
+
 /// Create a non-executable file for early-exit testing
 fn create_text_file(size: usize) -> NamedTempFile {
     let mut temp = NamedTempFile::new().unwrap();
@@ -144,41 +154,42 @@ fn bench_large_stub_sfx_detection(c: &mut Criterion) {
 
 /// Benchmark: Signatures at the edge of the 1 MiB scan window (R0003-0035)
 ///
-/// States the detector's boundary as well as timing it: a signature whose
-/// last byte is the window's last byte is found, and one that crosses the
-/// edge or starts past it is not, because the scan only matches a signature
-/// that lies wholly inside the window.
+/// Checks the detector's boundary once per run, outside the timer: a
+/// signature whose last byte is the window's last byte is found, and one that
+/// crosses the edge or starts past it is not, because the scan only matches a
+/// signature that lies wholly inside the window.
+///
+/// Only one case is timed, a full-window scan with no match. Every
+/// not-detected case reads and scans the same bytes, so timing each of them
+/// would repeat one measurement, and the detected edge case is already
+/// timed by `sfx_large_stub`'s `offset_{LAST_DETECTABLE_OFFSET}B`.
 fn bench_scan_window_boundary(c: &mut Criterion) {
+    let past_limit = create_test_sfx(SCAN_WINDOW, 1024);
+
+    for (offset, detected) in [
+        (LAST_DETECTABLE_OFFSET, true),
+        (LAST_DETECTABLE_OFFSET + 1, false),
+        (LAST_DETECTABLE_OFFSET + 2, false),
+        (LAST_DETECTABLE_OFFSET + 3, false),
+    ] {
+        let file = create_test_sfx(offset, 1024);
+        if detected {
+            assert_sfx_at(&file, offset);
+        } else {
+            assert_no_sfx_at(&file, offset);
+        }
+    }
+    assert_no_sfx_at(&past_limit, SCAN_WINDOW);
+
     let mut group = c.benchmark_group("sfx_scan_window_boundary");
 
-    let cases = [
-        (LAST_DETECTABLE_OFFSET, "ends_at_limit", true),
-        (LAST_DETECTABLE_OFFSET + 1, "straddles_limit", false),
-        (LAST_DETECTABLE_OFFSET + 2, "straddles_limit", false),
-        (LAST_DETECTABLE_OFFSET + 3, "straddles_limit", false),
-        (SCAN_WINDOW, "past_limit", false),
-    ];
-    for (offset, edge, detected) in cases {
-        let file = create_test_sfx(offset, 1024);
-
-        group.bench_with_input(
-            BenchmarkId::from_parameter(format!("offset_{offset}B_{edge}")),
-            &offset,
-            |b, &offset| {
-                b.iter(|| {
-                    if detected {
-                        assert_sfx_at(&file, offset);
-                    } else {
-                        let result = Archive::detect_sfx(black_box(file.path())).unwrap();
-                        assert!(
-                            !result.is_sfx(),
-                            "a signature at {offset} is not wholly inside the scan window"
-                        );
-                    }
-                });
-            },
-        );
-    }
+    group.bench_with_input(
+        BenchmarkId::from_parameter(format!("offset_{SCAN_WINDOW}B_past_limit")),
+        &SCAN_WINDOW,
+        |b, &offset| {
+            b.iter(|| assert_no_sfx_at(&past_limit, offset));
+        },
+    );
 
     group.finish();
 }

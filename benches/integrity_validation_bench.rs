@@ -7,22 +7,15 @@ use std::time::Duration;
 use unified_archive::Archive;
 
 fn bench_validation_zip(c: &mut Criterion) {
-    let mut group = c.benchmark_group("validation_zip");
-    group.measurement_time(Duration::from_secs(10));
-
-    let archive =
-        Archive::open("tests/fixtures/batch_test.zip").expect("Failed to open batch test ZIP");
-
-    group.bench_function("batch_test_zip_5_files", |b| {
-        b.iter(|| {
-            let report = archive
-                .validate_integrity()
-                .expect("Validation should succeed");
-            black_box(report);
-        });
-    });
-
-    group.finish();
+    // batch_test.zip holds 5 regular files plus a `subdir/` entry; validated() counts
+    // regular files only.
+    bench_clean_validation(
+        c,
+        "validation_zip",
+        "tests/fixtures/batch_test.zip",
+        "batch_test_zip_5_files",
+        5,
+    );
 }
 
 // R0002-0055: a benchmark must time SUCCESSFUL, COMPLETE work.
@@ -36,20 +29,31 @@ fn bench_validation_zip(c: &mut Criterion) {
 //
 // The gate is now the Cargo feature, which is the real precondition, and the
 // work itself must succeed and validate the expected member count.
-#[cfg(feature = "rar-support")]
-fn bench_validation_rar(c: &mut Criterion) {
-    let mut group = c.benchmark_group("validation_rar");
+/// The shared body of the ZIP, RAR and 7z validation benches (R0002-0055,
+/// R0003-0039): the committed fixture must open, and every sample's
+/// validation must succeed with no failures and exactly `members` validated.
+fn bench_clean_validation(
+    c: &mut Criterion,
+    group_name: &str,
+    fixture: &str,
+    id: &str,
+    members: usize,
+) {
+    let mut group = c.benchmark_group(group_name);
     group.measurement_time(Duration::from_secs(10));
 
-    let archive = Archive::open("tests/fixtures/test_rar5.rar")
-        .expect("the committed RAR5 fixture must open for this benchmark to mean anything");
-    group.bench_function("test_rar5_1_file", |b| {
+    let archive = Archive::open(fixture).unwrap_or_else(|e| {
+        panic!(
+            "the committed fixture {fixture} must open for this benchmark to mean anything: {e:?}"
+        )
+    });
+    group.bench_function(id, |b| {
         b.iter(|| {
             let report = archive
                 .validate_integrity()
                 .expect("validating a valid fixture must succeed");
             assert!(
-                report.failed().is_empty() && report.validated() > 0,
+                report.failed().is_empty() && report.validated() == members,
                 "a benchmark sample must cover complete work: {report:?}"
             );
             black_box(report);
@@ -57,6 +61,18 @@ fn bench_validation_rar(c: &mut Criterion) {
     });
 
     group.finish();
+}
+
+#[cfg(feature = "rar-support")]
+fn bench_validation_rar(c: &mut Criterion) {
+    // `tests/fixtures/test_rar5.rar` holds a single member.
+    bench_clean_validation(
+        c,
+        "validation_rar",
+        "tests/fixtures/test_rar5.rar",
+        "test_rar5_1_file",
+        1,
+    );
 }
 
 #[cfg(not(feature = "rar-support"))]
@@ -71,28 +87,14 @@ fn bench_validation_rar(_c: &mut Criterion) {}
 // alone would not check.
 #[cfg(feature = "sevenzip")]
 fn bench_validation_7z(c: &mut Criterion) {
-    let mut group = c.benchmark_group("validation_7z");
-    group.measurement_time(Duration::from_secs(10));
-
     // `tests/fixtures/test.7z` holds a single member, `test_file.txt`.
-    const MEMBERS: usize = 1;
-
-    let archive = Archive::open("tests/fixtures/test.7z")
-        .expect("the committed 7z fixture must open for this benchmark to mean anything");
-    group.bench_function("test_7z_1_file", |b| {
-        b.iter(|| {
-            let report = archive
-                .validate_integrity()
-                .expect("validating a valid fixture must succeed");
-            assert!(
-                report.failed().is_empty() && report.validated() == MEMBERS,
-                "a benchmark sample must cover complete work: {report:?}"
-            );
-            black_box(report);
-        });
-    });
-
-    group.finish();
+    bench_clean_validation(
+        c,
+        "validation_7z",
+        "tests/fixtures/test.7z",
+        "test_7z_1_file",
+        1,
+    );
 }
 
 #[cfg(not(feature = "sevenzip"))]
