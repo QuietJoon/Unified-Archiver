@@ -103,6 +103,18 @@ mod directory_metadata {
         std::fs::metadata(path).unwrap().modified().unwrap()
     }
 
+    /// Open `archive_path` and extract all of it into `dest` with the two flags.
+    fn extract_from(archive_path: &Path, dest: &Path, permissions: bool, times: bool) {
+        ReadArchive::open(archive_path)
+            .unwrap()
+            .extract_all(
+                ExtractionOptions::new(dest)
+                    .with_preserve_permissions(permissions)
+                    .with_preserve_times(times),
+            )
+            .unwrap();
+    }
+
     /// Extract the tree with the two flags and return the destination.
     fn extract(root: &Path, label: &str, permissions: bool, times: bool) -> PathBuf {
         let archive_path = root.join("tree.zip");
@@ -110,14 +122,7 @@ mod directory_metadata {
             build_tree_zip(&archive_path);
         }
         let dest = root.join(label);
-        let archive = ReadArchive::open(&archive_path).unwrap();
-        archive
-            .extract_all(
-                ExtractionOptions::new(&dest)
-                    .with_preserve_permissions(permissions)
-                    .with_preserve_times(times),
-            )
-            .unwrap();
+        extract_from(&archive_path, &dest, permissions, times);
         dest
     }
 
@@ -216,14 +221,7 @@ mod directory_metadata {
         let default_mode = default_dir_mode(temp.path());
 
         let dest = temp.path().join("out");
-        ReadArchive::open(&archive_path)
-            .unwrap()
-            .extract_all(
-                ExtractionOptions::new(&dest)
-                    .with_preserve_permissions(true)
-                    .with_preserve_times(true),
-            )
-            .unwrap();
+        extract_from(&archive_path, &dest, true, true);
 
         let plain = dest.join("plain");
         assert_eq!(mode_of(&plain), default_mode);
@@ -278,14 +276,7 @@ mod directory_metadata {
         }
 
         let dest = temp.path().join("out");
-        ReadArchive::open(&archive_path)
-            .unwrap()
-            .extract_all(
-                ExtractionOptions::new(&dest)
-                    .with_preserve_permissions(true)
-                    .with_preserve_times(true),
-            )
-            .unwrap();
+        extract_from(&archive_path, &dest, true, true);
 
         let outer = dest.join("outer");
         assert_eq!(mode_of(&outer), OUTER_MODE);

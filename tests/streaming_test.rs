@@ -20,6 +20,26 @@ fn fixtures_dir() -> PathBuf {
 /// full buffer against an independent source (R0003-0046).
 const TEST_FILE_PAYLOAD: &[u8] = b"Hello, RAR World!\n";
 
+/// Read `stream` to EOF through a `chunk`-byte buffer, returning the bytes
+/// read and the number of reads that returned data.
+#[cfg(feature = "rar-support")]
+fn read_in_chunks(stream: &mut impl Read, chunk: usize) -> (Vec<u8>, usize) {
+    let mut buffer = vec![0u8; chunk];
+    let mut content = Vec::new();
+    let mut chunks = 0;
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => break, // EOF
+            Ok(n) => {
+                content.extend_from_slice(&buffer[..n]);
+                chunks += 1;
+            }
+            Err(e) => panic!("Read error: {}", e),
+        }
+    }
+    (content, chunks)
+}
+
 #[cfg(feature = "rar-support")]
 #[test]
 #[serial_test::file_serial(rar)]
@@ -201,20 +221,7 @@ fn test_streaming_chunked_reading() {
         .expect("Failed to create stream");
 
     // Read in very small chunks
-    let mut content = Vec::new();
-    let mut chunks = 0;
-    let mut buffer = [0u8; 3]; // Very small buffer
-
-    loop {
-        match stream.read(&mut buffer) {
-            Ok(0) => break, // EOF
-            Ok(n) => {
-                content.extend_from_slice(&buffer[..n]);
-                chunks += 1;
-            }
-            Err(e) => panic!("Read error: {}", e),
-        }
-    }
+    let (content, chunks) = read_in_chunks(&mut stream, 3);
 
     assert!(chunks > 1, "Should have read multiple chunks");
 
@@ -243,22 +250,8 @@ fn test_streaming_chunked_read_processing() {
         .extract_to_stream("test_file.txt", StreamBound::Unbounded)
         .expect("Failed to create stream");
 
-    // Process in small chunks, accumulating only for the final check
-    let mut chunks_processed = 0;
-    let buffer_size = 8; // Small buffer to exercise incremental reads
-    let mut buffer = vec![0u8; buffer_size];
-    let mut content = Vec::new();
-
-    loop {
-        match stream.read(&mut buffer) {
-            Ok(0) => break, // EOF
-            Ok(n) => {
-                content.extend_from_slice(&buffer[..n]);
-                chunks_processed += 1;
-            }
-            Err(e) => panic!("Read error: {}", e),
-        }
-    }
+    // Process in 8-byte chunks to exercise incremental reads
+    let (content, chunks_processed) = read_in_chunks(&mut stream, 8);
 
     // An 8-byte buffer over an 18-byte entry must take several reads,
     // and the chunks must reassemble into the exact entry content.

@@ -47,10 +47,7 @@ fn modification_options(preserve: bool) -> ModificationOptions {
 }
 
 fn archive_name(format: ArchiveFormat, stem: &str) -> String {
-    match format {
-        ArchiveFormat::Zip => format!("{stem}.zip"),
-        _ => format!("{stem}.7z"),
-    }
+    format!("{stem}.{}", format.extensions()[0])
 }
 
 /// `<root>/tree/kept/f.txt`, with `kept` given a distinctive mode and mtime
@@ -353,6 +350,12 @@ fn many_entry_archive(root: &Path, format: ArchiveFormat, files: usize) -> PathB
     path
 }
 
+/// The `i` of a `d{:03}/f{i:04}.txt` name `many_entry_archive` writes, or
+/// `None` for any other name (a directory record).
+fn file_index(name: &str) -> Option<usize> {
+    name.rsplit_once("/f")?.1.strip_suffix(".txt")?.parse().ok()
+}
+
 /// Remove every seventh file and one directory record from a many-entry
 /// archive, commit, and check that every other entry came through with its
 /// own payload. `ordered` additionally pins the output order to the source's,
@@ -372,12 +375,7 @@ fn a_rewrite_keeps_every_retained_entry(format: ArchiveFormat, preserve: bool, o
         .collect();
     assert_eq!(source.len(), FILES + FILES / 10, "fixture shape");
 
-    let removed_file = |name: &str| {
-        name.rsplit_once("/f")
-            .and_then(|(_, n)| n.strip_suffix(".txt"))
-            .and_then(|n| n.parse::<usize>().ok())
-            .is_some_and(|i| i % 7 == 3)
-    };
+    let removed_file = |name: &str| file_index(name).is_some_and(|i| i % 7 == 3);
     let removed_dir = |name: &str| name.trim_end_matches('/') == "d004";
 
     let mut archive =
@@ -404,11 +402,7 @@ fn a_rewrite_keeps_every_retained_entry(format: ArchiveFormat, preserve: bool, o
         if *kind != EntryType::File {
             continue;
         }
-        let i: usize = name
-            .rsplit_once("/f")
-            .and_then(|(_, n)| n.strip_suffix(".txt"))
-            .and_then(|n| n.parse().ok())
-            .expect("fixture file name");
+        let i = file_index(name).expect("fixture file name");
         assert_eq!(
             reopened
                 .extract_to_memory(name)

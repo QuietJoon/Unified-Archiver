@@ -322,28 +322,8 @@ fn test_path_getter_consistency() {
 #[test]
 #[serial_test::file_serial(rar)]
 fn test_is_encrypted_consistency() {
-    // Test that is_encrypted() works consistently across formats
-    let unencrypted_files = vec!["test.rar", "test.zip", "test.7z"];
-    let unencrypted_files: Vec<&str> = unencrypted_files
-        .into_iter()
-        .filter(|f| common::backend_available(f))
-        .collect();
-
-    for filename in unencrypted_files {
-        let path = require_fixture(filename);
-
-        let archive =
-            Archive::open(&path).unwrap_or_else(|_| panic!("Failed to open {}", filename));
-
-        let is_encrypted = archive
-            .is_encrypted()
-            .unwrap_or_else(|_| panic!("Failed to check encryption for {}", filename));
-
-        // These test archives should not be encrypted
-        assert!(!is_encrypted, "{} should not be encrypted", filename);
-    }
-
-    // Test encrypted archives.
+    // Every fixture opens without a password and answers is_encrypted()
+    // with its expected value.
     //
     // R0003-0055: both fixtures encrypt member data only, never headers
     // (`test_encrypted_data.rar` is a `-p` archive per tests/fixtures/README.md;
@@ -352,16 +332,17 @@ fn test_is_encrypted_consistency() {
     // error is a failure: there is no reopen-with-password fallback, because
     // a header-encrypted fixture would belong in a separate list rather than
     // excuse an error here.
-    let encrypted_files = vec![
+    let fixtures = [
+        ("test.rar", false),
+        ("test.zip", false),
+        ("test.7z", false),
         ("test_encrypted_data.rar", true),
         ("test_encrypted.zip", true),
     ];
-    let encrypted_files: Vec<(&str, bool)> = encrypted_files
+    for (filename, expected) in fixtures
         .into_iter()
-        .filter(|f| common::backend_available(f.0))
-        .collect();
-
-    for (filename, should_be_encrypted) in encrypted_files {
+        .filter(|(f, _)| common::backend_available(f))
+    {
         let path = require_fixture(filename);
 
         // Opening without a password must succeed for these header-unencrypted
@@ -377,9 +358,8 @@ fn test_is_encrypted_consistency() {
         });
 
         assert_eq!(
-            is_encrypted, should_be_encrypted,
-            "{} encryption detection mismatch",
-            filename
+            is_encrypted, expected,
+            "{filename}: encryption detection mismatch"
         );
     }
 }

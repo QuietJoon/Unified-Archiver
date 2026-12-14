@@ -43,15 +43,12 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "create")]
 /// Build input independently of the optional production ZIP writer.
-fn create_test_zip(path: &Path, content: &str) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut writer = zip::ZipWriter::new(std::fs::File::create(path)?);
-    writer
-        .start_file("test.txt", zip::write::SimpleFileOptions::default())
-        .map_err(std::io::Error::other)?;
-    writer.write_all(content.as_bytes())?;
-    writer.finish().map_err(std::io::Error::other)?;
-    Ok(())
+fn create_test_zip(path: &Path, content: &str) {
+    common::build_zip(
+        path,
+        &[common::ZipMember::File("test.txt", content.as_bytes())],
+        false,
+    );
 }
 
 #[cfg(feature = "create")]
@@ -65,8 +62,7 @@ fn test_concurrent_archive_open() {
     let archive_paths: Vec<_> = (0..num_archives)
         .map(|i| {
             let path = temp_dir.path().join(format!("test_{}.zip", i));
-            create_test_zip(&path, &format!("Content for archive {}", i))
-                .expect("Failed to create test ZIP");
+            create_test_zip(&path, &format!("Content for archive {}", i));
             path
         })
         .collect();
@@ -120,7 +116,7 @@ fn test_concurrent_list_files() {
     let archives: Vec<_> = (0..num_archives)
         .map(|i| {
             let path = temp_dir.path().join(format!("list_test_{}.zip", i));
-            create_test_zip(&path, &format!("File content {}", i)).expect("Failed to create ZIP");
+            create_test_zip(&path, &format!("File content {}", i));
             unified_archive::Archive::open(&path).expect("Failed to open archive")
         })
         .collect();
@@ -166,8 +162,7 @@ fn test_concurrent_extraction_different_archives() {
             let extract_path = temp_dir.path().join(format!("output_{}", i));
             fs::create_dir_all(&extract_path).expect("Failed to create output dir");
 
-            create_test_zip(&archive_path, &format!("Extract content {}", i))
-                .expect("Failed to create ZIP");
+            create_test_zip(&archive_path, &format!("Extract content {}", i));
 
             (archive_path, extract_path)
         })
@@ -250,7 +245,7 @@ fn test_no_data_races_on_repeated_access() {
     // Test that repeated concurrent access doesn't cause data races
     let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
     let archive_path = temp_dir.path().join("race_test.zip");
-    create_test_zip(&archive_path, "Race test content").expect("Failed to create ZIP");
+    create_test_zip(&archive_path, "Race test content");
 
     // R0001-0092: the previous body discarded `list_files()` and bumped the
     // counter unconditionally, so forty consecutive listing failures — or
@@ -408,7 +403,7 @@ fn test_concurrent_performance_no_excessive_blocking() {
         .map(|i| {
             let path = temp_dir.path().join(format!("perf_test_{}.zip", i));
             let content = format!("Performance test content {}", i);
-            create_test_zip(&path, &content).expect("Failed to create ZIP");
+            create_test_zip(&path, &content);
             let expected: Vec<EntryFacts> = vec![(
                 "test.txt".to_string(),
                 Some(content.len() as u64),

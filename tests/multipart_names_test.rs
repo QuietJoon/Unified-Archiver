@@ -209,6 +209,14 @@ fn report_for(source: &Path) -> VolumeSetReport {
     parse_volume_set_for(source, &candidates)
 }
 
+/// The volume numbers of `report`'s set, or none when it has no set.
+fn numbers_of(report: &VolumeSetReport) -> Vec<u32> {
+    report
+        .set()
+        .map(|set| set.volumes.iter().map(|v| v.number).collect())
+        .unwrap_or_default()
+}
+
 /// Opening the first volume as `SET.7Z.001` where the directory lists
 /// `set.7z.001` names the same file, so the listing must leave it out exactly
 /// as it does under the stored spelling. Kept in, the caller's own spelling
@@ -261,10 +269,8 @@ fn a_first_volume_opened_under_another_case_is_not_listed_twice() {
     let stored_report = report_for(&stored);
     assert!(stored_report.is_complete(), "{stored_report:?}");
     assert_eq!(
-        stored_report
-            .set()
-            .map(|set| set.volumes.iter().map(|v| v.number).collect::<Vec<_>>()),
-        Some(set.volumes.iter().map(|v| v.number).collect::<Vec<_>>()),
+        numbers_of(&stored_report),
+        numbers_of(&report),
         "either spelling numbers the same volumes"
     );
 }
@@ -377,11 +383,26 @@ mod opened {
         entries
     }
 
-    fn numbers_of(report: &VolumeSetReport) -> Vec<u32> {
-        report
-            .set()
-            .map(|set| set.volumes.iter().map(|v| v.number).collect())
-            .unwrap_or_default()
+    /// Open the set under the spelling its directory stores and under a
+    /// case variant, and check the variant reads and reports as the stored
+    /// spelling does: the same listing, a complete volume-set report, and
+    /// the volume numbers `volumes`. Returns both handles, stored first, for
+    /// the caller's `consumed_volumes` checks.
+    fn open_both_spellings(
+        stored_path: &Path,
+        variant_path: &Path,
+        volumes: &[u32],
+    ) -> (ReadArchive, ReadArchive) {
+        let stored = ReadArchive::open(stored_path).expect("open the stored spelling");
+        let variant = ReadArchive::open(variant_path).expect("open a case-variant spelling");
+
+        assert_eq!(listing_of(&variant), listing_of(&stored));
+        let stored_report = stored.volume_set_report().expect("report, stored");
+        let variant_report = variant.volume_set_report().expect("report, variant");
+        assert!(variant_report.is_complete(), "{variant_report:?}");
+        assert_eq!(numbers_of(&variant_report), numbers_of(&stored_report));
+        assert_eq!(numbers_of(&variant_report), volumes);
+        (stored, variant)
     }
 
     /// A 7z `.001` set: the extraction path and the inspection path both build
@@ -406,16 +427,9 @@ mod opened {
         ];
         stage(dir, &parts.map(|name| (name, name)));
 
-        let stored = ReadArchive::open(dir.join(parts[0])).expect("open the stored spelling");
         let variant_path = dir.join("TEST_SPLIT.7Z.001");
-        let variant = ReadArchive::open(&variant_path).expect("open a case-variant spelling");
-
-        assert_eq!(listing_of(&variant), listing_of(&stored));
-        let stored_report = stored.volume_set_report().expect("report, stored");
-        let variant_report = variant.volume_set_report().expect("report, variant");
-        assert!(variant_report.is_complete(), "{variant_report:?}");
-        assert_eq!(numbers_of(&variant_report), numbers_of(&stored_report));
-        assert_eq!(numbers_of(&variant_report), [1, 2, 3, 4]);
+        let (stored, variant) =
+            open_both_spellings(&dir.join(parts[0]), &variant_path, &[1, 2, 3, 4]);
 
         // The chain read every part, volume 1 under the caller's spelling and
         // the rest as their directory lists them.
@@ -454,16 +468,9 @@ mod opened {
             ],
         );
 
-        let stored = ReadArchive::open(dir.join("x.part1.rar")).expect("open the stored spelling");
         let variant_path = dir.join("X.PART1.RAR");
-        let variant = ReadArchive::open(&variant_path).expect("open a case-variant spelling");
-
-        assert_eq!(listing_of(&variant), listing_of(&stored));
-        let stored_report = stored.volume_set_report().expect("report, stored");
-        let variant_report = variant.volume_set_report().expect("report, variant");
-        assert!(variant_report.is_complete(), "{variant_report:?}");
-        assert_eq!(numbers_of(&variant_report), numbers_of(&stored_report));
-        assert_eq!(numbers_of(&variant_report), [1, 2, 3]);
+        let (_stored, variant) =
+            open_both_spellings(&dir.join("x.part1.rar"), &variant_path, &[1, 2, 3]);
 
         // UnRAR names the next volumes after the open one — `X.PART2.RAR`,
         // `X.PART3.RAR` — and each is reported as its directory spells it.

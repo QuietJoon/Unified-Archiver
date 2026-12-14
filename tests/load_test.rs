@@ -41,15 +41,14 @@ fn entry_contents(index: usize) -> Vec<u8> {
 
 #[cfg(feature = "create")]
 fn build_large_zip_archive(path: &std::path::Path) {
-    use std::io::Write as _;
-    let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-    let options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for index in 0..ENTRY_COUNT {
-        writer.start_file(entry_path(index), options).unwrap();
-        writer.write_all(&entry_contents(index)).unwrap();
-    }
-    writer.finish().unwrap();
+    let names: Vec<String> = (0..ENTRY_COUNT).map(entry_path).collect();
+    let contents: Vec<Vec<u8>> = (0..ENTRY_COUNT).map(entry_contents).collect();
+    let members: Vec<common::ZipMember<'_>> = names
+        .iter()
+        .zip(&contents)
+        .map(|(name, data)| common::ZipMember::File(name.as_str(), data.as_slice()))
+        .collect();
+    common::build_zip(path, &members, true);
 }
 
 #[cfg_attr(not(any(feature = "create", feature = "modify")), allow(dead_code))]

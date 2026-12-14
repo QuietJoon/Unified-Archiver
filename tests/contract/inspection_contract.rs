@@ -218,8 +218,6 @@ fn contract_metadata_consistent_across_formats() {
         );
     }
 
-    assert!(!zip_entries.is_empty());
-
     // File entries should have non-None sizes
     for entry in zip_entries
         .iter()

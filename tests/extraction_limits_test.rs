@@ -203,44 +203,6 @@ fn tar_entry_points_apply_the_entry_count_limit_in_both_handle_states() {
     assert_fresh_handles_refuse(&archive, temp.path());
 }
 
-/// The single-file call and the multi-entry call give the same refusal in
-/// each handle state, and the two states share the variant and the
-/// "Too many entries" reason.
-#[cfg(feature = "zip-read")]
-#[test]
-fn extract_file_refuses_like_extract_files_in_both_handle_states() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let archive = two_entry_zip(temp.path());
-    let dest = temp.path().join("out");
-
-    let fresh = |listed: bool| {
-        let handle = ReadArchive::open(&archive).expect("open");
-        if listed {
-            handle.list_files().expect("list");
-        }
-        handle
-    };
-
-    for listed in [false, true] {
-        let single = blocked(
-            fresh(listed)
-                .extract_file("a.txt", count_limited(&dest, 1))
-                .expect_err("extract_file must refuse"),
-        );
-        let multi = blocked(
-            fresh(listed)
-                .extract_files(&["a.txt"], count_limited(&dest, 1))
-                .map(drop)
-                .expect_err("extract_files must refuse"),
-        );
-        assert_eq!(single, multi, "listed = {listed}");
-        assert!(
-            single.1.starts_with("Too many entries"),
-            "listed = {listed}: {single:?}"
-        );
-    }
-}
-
 /// The limit is a ceiling, not an off-by-one: an archive holding exactly
 /// `max_entry_count` entries still extracts through every single-entry
 /// call after it has been listed.

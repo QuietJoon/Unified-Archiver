@@ -231,35 +231,37 @@ fn an_interrupted_read_is_retried_when_the_size_is_declared() {
     assert_progress_counts_real_bytes(&reports);
 }
 
-/// The public modify route: a reader-source entry with a declared size goes
-/// through the same ZIP copy loop on commit.
+/// The public modify route for a reader entry with a declared size: a ZIP
+/// commit streams it through the ZIP writer's copy loop, a 7z commit through
+/// the libarchive copy loop. (TAR is not modifiable.)
 #[test]
-fn an_interrupted_read_is_retried_by_a_zip_modify_commit() {
+fn an_interrupted_read_is_retried_by_a_modify_commit_with_a_declared_size() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("modified.zip");
-    let mut base = WriteArchive::create(
-        &path,
-        CompressionOptions::try_new(ArchiveFormat::Zip).expect("ZIP is creatable"),
-    )
-    .expect("create");
-    base.add_file_from_data("kept.txt", b"kept")
-        .expect("add the retained entry");
-    base.finish().expect("finish");
+    for (format, ext) in modify_formats() {
+        let path = dir.path().join(format!("modified.{ext}"));
+        base_archive(&path, format);
+        let reader = ScriptedReader::interrupted(payload(), &[0, 70_000]);
+        let interruptions = Arc::clone(&reader.failures_returned);
 
-    let mut archive = ModifyArchive::open(&path).expect("open for modification");
-    archive
-        .add_entry_from_reader(
-            "added.bin",
-            ScriptedReader::interrupted(payload(), &[0, 70_000]),
-            Some(PAYLOAD_LEN as u64),
-        )
-        .expect("queue the reader entry");
-    archive
-        .commit_changes()
-        .expect("an interrupted read is retried during the commit");
+        let mut archive = ModifyArchive::open(&path).expect("open for modification");
+        archive
+            .add_entry_from_reader("added.bin", reader, Some(PAYLOAD_LEN as u64))
+            .expect("queue the reader entry");
+        archive.commit_changes().unwrap_or_else(|e| {
+            panic!(
+                "{format:?}: an interrupted read is retried and the declared size \
+                 still holds, got {e:?}"
+            )
+        });
 
-    assert_eq!(read_back(&path, "added.bin"), payload());
-    assert_eq!(read_back(&path, "kept.txt"), b"kept");
+        assert_eq!(
+            *interruptions.lock().unwrap(),
+            2,
+            "{format:?}: both interruptions were served"
+        );
+        assert_eq!(read_back(&path, "added.bin"), payload(), "{format:?}");
+        assert_eq!(read_back(&path, "kept.txt"), b"kept", "{format:?}");
+    }
 }
 
 /// Only `Interrupted` is retried: any other read error fails the entry with
@@ -309,35 +311,6 @@ fn an_interrupted_read_is_retried_by_libarchive_creation() {
         assert_eq!(read_back(&path, "data.bin"), payload(), "{format:?}");
         assert_progress_counts_real_bytes(&reports);
     }
-}
-
-/// A 7z modify commit streams a reader entry with a declared size through the
-/// same libarchive copy loop. (A ZIP commit uses the ZIP writer's loop, covered
-/// above; TAR is not modifiable.)
-#[cfg(feature = "sevenzip")]
-#[test]
-fn an_interrupted_read_is_retried_by_a_7z_modify_commit() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("modified.7z");
-    base_archive(&path, ArchiveFormat::SevenZip);
-    let reader = ScriptedReader::interrupted(payload(), &[0, 70_000]);
-    let interruptions = Arc::clone(&reader.failures_returned);
-
-    let mut archive = ModifyArchive::open(&path).expect("open for modification");
-    archive
-        .add_entry_from_reader("added.bin", reader, Some(PAYLOAD_LEN as u64))
-        .expect("queue the reader entry");
-    archive
-        .commit_changes()
-        .expect("an interrupted read is retried and the declared size still holds");
-
-    assert_eq!(
-        *interruptions.lock().unwrap(),
-        2,
-        "both interruptions were served"
-    );
-    assert_eq!(read_back(&path, "added.bin"), payload());
-    assert_eq!(read_back(&path, "kept.txt"), b"kept");
 }
 
 /// A reader entry added without a size is drained into a staging file by the

@@ -18,6 +18,8 @@ use unified_archive::{
     v2::{ReadArchive, WriteArchive},
 };
 
+const PAYLOAD_LEN: usize = 256 * 1024;
+
 fn payload(len: usize) -> Vec<u8> {
     let mut state = 0x1234_5678_u32;
     (0..len)
@@ -33,7 +35,7 @@ fn payload(len: usize) -> Vec<u8> {
 fn fixture(path: &Path, format: WritableFormat) -> ReadArchive {
     let mut writer = WriteArchive::create(path, CompressionOptions::for_writable(format)).unwrap();
     writer
-        .add_file_from_data("payload.bin", &payload(256 * 1024))
+        .add_file_from_data("payload.bin", &payload(PAYLOAD_LEN))
         .unwrap();
     writer.add_file_from_data("later.txt", b"later").unwrap();
     writer.finish().unwrap();
@@ -42,7 +44,14 @@ fn fixture(path: &Path, format: WritableFormat) -> ReadArchive {
     archive
 }
 
-fn loop_boundary_cancellation(extension: &str, format: WritableFormat) {
+/// Runs `extract_all` over the two-entry fixture, returning `Break` from the
+/// progress callback once `stop(bytes)` holds. Asserts the shared cancellation
+/// contract and returns every `bytes` value the callback saw.
+fn cancelled_extract_all(
+    extension: &str,
+    format: WritableFormat,
+    stop: fn(u64) -> bool,
+) -> Vec<u64> {
     let temp = tempfile::tempdir().unwrap();
     let archive = fixture(&temp.path().join(format!("input.{extension}")), format);
     let calls = Arc::new(Mutex::new(Vec::new()));
@@ -52,7 +61,11 @@ fn loop_boundary_cancellation(extension: &str, format: WritableFormat) {
         .extract_all(
             ExtractionOptions::new(&destination).with_progress(move |bytes, _| {
                 observed.lock().unwrap().push(bytes);
-                ControlFlow::Break(())
+                if stop(bytes) {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
             }),
         )
         .unwrap_err();
@@ -65,13 +78,17 @@ fn loop_boundary_cancellation(extension: &str, format: WritableFormat) {
         ),
         "{extension}: {error:?}"
     );
+    assert!(!destination.join("payload.bin").exists());
+    assert!(!destination.join("later.txt").exists());
+    calls.lock().unwrap().clone()
+}
+
+fn loop_boundary_cancellation(extension: &str, format: WritableFormat) {
     assert_eq!(
-        *calls.lock().unwrap(),
+        cancelled_extract_all(extension, format, |_| true),
         vec![0],
         "{extension}: first boundary must cancel before payload copying"
     );
-    assert!(!destination.join("payload.bin").exists());
-    assert!(!destination.join("later.txt").exists());
 }
 
 #[test]
@@ -90,44 +107,16 @@ fn review_0076_loop_cancel_tar() {
 }
 
 fn mid_entry_cancellation(extension: &str, format: WritableFormat) {
-    let temp = tempfile::tempdir().unwrap();
-    let archive = fixture(&temp.path().join(format!("input.{extension}")), format);
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let observed = Arc::clone(&calls);
-    let destination = temp.path().join("out");
-    let error = archive
-        .extract_all(
-            ExtractionOptions::new(&destination).with_progress(move |bytes, _| {
-                observed.lock().unwrap().push(bytes);
-                if bytes > 0 {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            }),
-        )
-        .unwrap_err();
-    assert!(
-        matches!(
-            error,
-            ArchiveError::Cancelled {
-                operation: "extract_all"
-            }
-        ),
-        "{extension}: {error:?}"
-    );
-    let recorded = calls.lock().unwrap();
+    let recorded = cancelled_extract_all(extension, format, |bytes| bytes > 0);
     let first_nonzero = recorded
         .iter()
         .copied()
         .find(|&bytes| bytes > 0)
         .expect("copy must report a nonempty chunk");
     assert!(
-        first_nonzero < 256 * 1024,
+        first_nonzero < PAYLOAD_LEN as u64,
         "{extension}: cancelled only after the entire entry: {recorded:?}"
     );
-    assert!(!destination.join("payload.bin").exists());
-    assert!(!destination.join("later.txt").exists());
 }
 
 #[test]
